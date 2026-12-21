@@ -1,0 +1,147 @@
+{
+  "entities": {
+    "Testimony": {
+      "title": "Testimony",
+      "description": "A community testimony submitted by a fellowship member. Starts in 'pending' status and is only visible to the public after an admin edits and approves it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Full display name of the person sharing the testimony (compulsory).",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "description": "Role or relation to the fellowship (e.g., Fellowship Member).",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "excerpt": {
+          "type": "string",
+          "description": "Optional short highlight quote curated by an admin before publishing.",
+          "maxLength": 260
+        },
+        "body": {
+          "type": "string",
+          "description": "Full testimony prose text (compulsory).",
+          "minLength": 20,
+          "maxLength": 5000
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional compressed portrait photo data URL (max ~130 KB JPEG/PNG/WebP).",
+          "pattern": "^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$",
+          "maxLength": 180000
+        },
+        "status": {
+          "type": "string",
+          "description": "Moderation lifecycle state. Public visitors may only read 'approved' testimonies and only create 'pending' ones.",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the testimony was submitted (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the testimony was last modified."
+        },
+        "approvedBy": {
+          "type": "string",
+          "description": "Verified lowercase email of the admin who approved or last moderated the testimony.",
+          "maxLength": 254
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the testimony was last approved."
+        }
+      },
+      "required": ["name", "role", "excerpt", "body", "status", "createdAt", "updatedAt"]
+    },
+    "TestimonyMeta": {
+      "title": "TestimonyMeta",
+      "description": "Private admin-only intake details submitted alongside a testimony (age, how they heard about the fellowship, and who invited them).",
+      "type": "object",
+      "properties": {
+        "age": {
+          "type": "integer",
+          "description": "Age of the person submitting the testimony (compulsory, 5–120).",
+          "minimum": 5,
+          "maximum": 120
+        },
+        "howHeard": {
+          "type": "string",
+          "description": "How they got to know about The Great Awakening Fellowship (compulsory).",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "invitedBy": {
+          "type": "string",
+          "description": "Who brought them to the group (compulsory).",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp matching the paired testimony submission (immutable)."
+        }
+      },
+      "required": ["age", "howHeard", "invitedBy", "createdAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized fellowship administrator document keyed by lowercase Google email address. Grants full moderation and team continuity rights.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Lowercase Google email address of the authorized admin.",
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Human-readable name or role note for the admin (e.g., Minister Joel Mugalya).",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "addedBy": {
+          "type": "string",
+          "description": "Verified lowercase email of the admin who granted access (immutable).",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted (immutable)."
+        }
+      },
+      "required": ["email", "displayName", "addedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/testimonies/{testimonyId}": {
+      "schema": {
+        "$ref": "#/entities/Testimony"
+      },
+      "description": "Community testimonies submitted publicly as 'pending', moderated/edited by admins, and publicly readable only when status is 'approved'."
+    },
+    "/testimonyMeta/{testimonyId}": {
+      "schema": {
+        "$ref": "#/entities/TestimonyMeta"
+      },
+      "description": "Admin-only private intake metadata paired 1:1 with each submitted testimony so age and referral details are never exposed publicly."
+    },
+    "/admins/{adminEmail}": {
+      "schema": {
+        "$ref": "#/entities/AdminMember"
+      },
+      "description": "Allowlist of authorized admin emails (PII isolated to admins only) so multiple trusted leaders share stewardship."
+    }
+  }
+}

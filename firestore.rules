@@ -1,0 +1,210 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Reusable Hardened Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() >= 5 && email.size() <= 254 && email.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isValidPhotoUrl(data) {
+      return !('photoUrl' in data.keys()) || (
+        data.photoUrl is string &&
+        (
+          data.photoUrl.size() == 0 ||
+          (
+            data.photoUrl.size() <= 180000 &&
+            data.photoUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+          )
+        )
+      );
+    }
+
+    // Bootstrapped primary owner + any delegated admin listed in /admins/{lowercaseEmail}
+    // Always requires verified email to prevent spoofing attacks.
+    function isAdmin() {
+      return isVerifiedUser() && (
+        callerEmail() == 'jkpem44@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(callerEmail()))
+      );
+    }
+
+    // ---------- Validation Blueprints (verbatim sync with firebase-blueprint.json) ----------
+    function isValidTestimonyFields(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.role is string && data.role.size() >= 2 && data.role.size() <= 60 &&
+             data.excerpt is string && data.excerpt.size() <= 260 &&
+             data.body is string && data.body.size() >= 20 && data.body.size() <= 5000 &&
+             isValidPhotoUrl(data) &&
+             data.status in ['pending', 'approved', 'rejected'];
+    }
+
+    function isValidTestimonyCreate(data) {
+      return data.keys().hasAll(['name', 'role', 'excerpt', 'body', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'role', 'excerpt', 'body', 'photoUrl', 'status', 'createdAt', 'updatedAt']) &&
+             isValidTestimonyFields(data) &&
+             data.status == 'pending' &&
+             data.createdAt == request.time &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidTestimonyUpdate(data) {
+      return data.keys().hasAll(['name', 'role', 'excerpt', 'body', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'role', 'excerpt', 'body', 'photoUrl', 'status', 'createdAt', 'updatedAt', 'approvedBy', 'approvedAt']) &&
+             isValidTestimonyFields(data) &&
+             data.createdAt is timestamp &&
+             data.updatedAt == request.time &&
+             (
+               !('approvedBy' in data.keys()) ||
+               (data.approvedBy is string && data.approvedBy.size() <= 254)
+             ) &&
+             (
+               !('approvedAt' in data.keys()) ||
+               data.approvedAt is timestamp
+             );
+    }
+
+    function isValidTestimonyMetaFields(data) {
+      return data.age is int && data.age >= 5 && data.age <= 120 &&
+             data.howHeard is string && data.howHeard.size() >= 2 && data.howHeard.size() <= 200 &&
+             data.invitedBy is string && data.invitedBy.size() >= 2 && data.invitedBy.size() <= 120 &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidTestimonyMetaCreate(data) {
+      return data.keys().hasAll(['age', 'howHeard', 'invitedBy', 'createdAt']) &&
+             data.keys().hasOnly(['age', 'howHeard', 'invitedBy', 'createdAt']) &&
+             isValidTestimonyMetaFields(data) &&
+             data.createdAt == request.time;
+    }
+
+    function isValidTestimonyMetaUpdate(data) {
+      return data.keys().hasAll(['age', 'howHeard', 'invitedBy', 'createdAt']) &&
+             data.keys().hasOnly(['age', 'howHeard', 'invitedBy', 'createdAt']) &&
+             isValidTestimonyMetaFields(data);
+    }
+
+    function isValidAdminMember(data, docId) {
+      return data.keys().hasAll(['email', 'displayName', 'addedBy', 'createdAt']) &&
+             data.keys().hasOnly(['email', 'displayName', 'addedBy', 'createdAt']) &&
+             isValidEmail(data.email) &&
+             data.email == docId &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+             data.addedBy is string && data.addedBy.size() <= 254 &&
+             data.createdAt is timestamp;
+    }
+
+    // ---------- /testimonies/{testimonyId} ----------
+    // Public visitors may submit new 'pending' testimonies and read ONLY 'approved' ones.
+    // Verified admins can read all testimonies, edit, approve/unpublish/reject, and delete.
+    match /testimonies/{testimonyId} {
+      allow get: if isValidId(testimonyId) && (
+        existing().status == 'approved' ||
+        isAdmin()
+      );
+
+      allow list: if resource.data.status == 'approved' || isAdmin();
+
+      // Public submission allowed (strictly forced to status == 'pending', zero shadow fields, server timestamps)
+      allow create: if isValidId(testimonyId) && isValidTestimonyCreate(incoming());
+
+      // Admin-only moderation & editing (evaluation order: auth -> static -> relational)
+      allow update: if isSignedIn() &&
+        isValidId(testimonyId) &&
+        isValidTestimonyUpdate(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'role',
+          'excerpt',
+          'body',
+          'photoUrl',
+          'status',
+          'updatedAt',
+          'approvedBy',
+          'approvedAt'
+        ]) &&
+        (!('approvedBy' in incoming().diff(existing()).affectedKeys()) || incoming().approvedBy == callerEmail()) &&
+        (!('approvedAt' in incoming().diff(existing()).affectedKeys()) || incoming().approvedAt == request.time) &&
+        isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(testimonyId) && isAdmin();
+    }
+
+    // ---------- /testimonyMeta/{testimonyId} ----------
+    // Private intake metadata (age, howHeard, invitedBy) — strictly readable ONLY by verified admins.
+    // Public creation must be paired atomically with a valid /testimonies/{testimonyId} doc via existsAfter.
+    match /testimonyMeta/{testimonyId} {
+      allow get: if isSignedIn() && isValidId(testimonyId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(testimonyId) &&
+        isValidTestimonyMetaCreate(incoming()) &&
+        existsAfter(/databases/$(database)/documents/testimonies/$(testimonyId));
+
+      allow update: if isSignedIn() &&
+        isValidId(testimonyId) &&
+        isValidTestimonyMetaUpdate(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['age', 'howHeard', 'invitedBy']) &&
+        isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(testimonyId) && isAdmin();
+    }
+
+    // ---------- /admins/{adminEmail} ----------
+    // PII isolated: ONLY verified admins can view, add, update, or remove co-admins.
+    // Multiple admins ensure stewardship continues even if the original owner loses access.
+    match /admins/{adminEmail} {
+      allow get: if isSignedIn() && isValidEmail(adminEmail) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidEmail(adminEmail) &&
+        isValidAdminMember(incoming(), adminEmail) &&
+        incoming().addedBy == callerEmail() &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if isSignedIn() &&
+        isValidEmail(adminEmail) &&
+        isValidAdminMember(incoming(), adminEmail) &&
+        incoming().email == existing().email &&
+        incoming().addedBy == existing().addedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName']) &&
+        isAdmin();
+
+      allow delete: if isSignedIn() && isValidEmail(adminEmail) && isAdmin();
+    }
+  }
+}

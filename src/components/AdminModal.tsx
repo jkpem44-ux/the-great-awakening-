@@ -1,0 +1,1158 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  Check,
+  Loader2,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { auth, FIREBASE_CONSOLE_DB_URL, googleProvider, PRIMARY_OWNER_EMAIL } from '../lib/firebase';
+import { formatFriendlyFirestoreError, isQuotaExceededError } from '../lib/firestoreErrors';
+import {
+  addAdminMember,
+  ADMIN_LIMITS,
+  checkIsCurrentUserAdmin,
+  deleteTestimonyAdmin,
+  deriveExcerpt,
+  fetchAdmins,
+  fetchAllTestimoniesAdmin,
+  fetchAllTestimonyMetaAdmin,
+  removeAdminMember,
+  TESTIMONY_LIMITS,
+  updateTestimonyAdmin,
+  validateAdminEditInput,
+  validateAdminMemberInput,
+  type AdminMemberRecord,
+  type TestimonyMetaRecord,
+  type TestimonyRecord,
+  type TestimonyStatus,
+} from '../lib/testimoniesService';
+
+interface AdminModalProps {
+  open: boolean;
+  onClose: () => void;
+  onApprovedChanged: () => void;
+}
+
+type AdminTab = 'testimonies' | 'admins';
+type StatusFilter = 'pending' | 'approved' | 'rejected' | 'all';
+
+function formatTimestamp(ts: { toDate: () => Date } | null | undefined): string {
+  if (!ts) return 'Just now';
+  try {
+    return ts.toDate().toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+}
+
+export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps) {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [checkingAdmin, setCheckingAdmin] = useState(false);
+  const [authActionLoading, setAuthActionLoading] = useState(false);
+
+  const [tab, setTab] = useState<AdminTab>('testimonies');
+  const [filter, setFilter] = useState<StatusFilter>('pending');
+
+  const [testimonies, setTestimonies] = useState<TestimonyRecord[]>([]);
+  const [testimonyMetaMap, setTestimonyMetaMap] = useState<Record<string, TestimonyMetaRecord>>({});
+  const [admins, setAdmins] = useState<AdminMemberRecord[]>([]);
+  const [loadingData, setLoadingData] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editRole, setEditRole] = useState('');
+  const [editExcerpt, setEditExcerpt] = useState('');
+  const [editBody, setEditBody] = useState('');
+  const [editPhotoUrl, setEditPhotoUrl] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminName, setNewAdminName] = useState('');
+  const [confirmRemoveEmail, setConfirmRemoveEmail] = useState<string | null>(null);
+
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isQuotaError, setIsQuotaError] = useState(false);
+
+  // Sync Firebase Auth readiness
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Verify admin role whenever modal opens or user changes
+  useEffect(() => {
+    if (!open || !authReady) return;
+    if (!user) {
+      setIsAdmin(false);
+      setCheckingAdmin(false);
+      return;
+    }
+
+    let cancelled = false;
+    setCheckingAdmin(true);
+    setError(null);
+    setIsQuotaError(false);
+
+    checkIsCurrentUserAdmin(user)
+      .then((allowed) => {
+        if (!cancelled) setIsAdmin(allowed);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setIsAdmin(false);
+          setIsQuotaError(isQuotaExceededError(err));
+          setError(formatFriendlyFirestoreError(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingAdmin(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, authReady, user]);
+
+  const populateEditor = useCallback((record: TestimonyRecord | null) => {
+    setConfirmDeleteId(null);
+    if (!record) {
+      setSelectedId(null);
+      setEditName('');
+      setEditRole('');
+      setEditExcerpt('');
+      setEditBody('');
+      setEditPhotoUrl('');
+      return;
+    }
+    setSelectedId(record.id);
+    setEditName(record.name);
+    setEditRole(record.role);
+    setEditExcerpt(record.excerpt);
+    setEditBody(record.body);
+    setEditPhotoUrl(record.photoUrl || '');
+  }, []);
+
+  const loadDashboardData = useCallback(async () => {
+    setLoadingData(true);
+    setError(null);
+    setIsQuotaError(false);
+    try {
+      const [allTestimonies, metaMap, adminList] = await Promise.all([
+        fetchAllTestimoniesAdmin(),
+        fetchAllTestimonyMetaAdmin(),
+        fetchAdmins(),
+      ]);
+      setTestimonies(allTestimonies);
+      setTestimonyMetaMap(metaMap);
+      setAdmins(adminList);
+      setSelectedId((prev) => {
+        if (prev && allTestimonies.some((t) => t.id === prev)) {
+          return prev;
+        }
+        const firstPending = allTestimonies.find((t) => t.status === 'pending');
+        return firstPending ? firstPending.id : allTestimonies[0]?.id ?? null;
+      });
+    } catch (err) {
+      setIsQuotaError(isQuotaExceededError(err));
+      setError(formatFriendlyFirestoreError(err));
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open || !authReady || !user || !isAdmin) return;
+    void loadDashboardData();
+  }, [open, authReady, user, isAdmin, loadDashboardData]);
+
+  // Keep editor synced when selectedId changes
+  useEffect(() => {
+    if (!selectedId) {
+      populateEditor(null);
+      return;
+    }
+    const found = testimonies.find((item) => item.id === selectedId) ?? null;
+    populateEditor(found);
+  }, [selectedId, testimonies, populateEditor]);
+
+  // Lock body scroll & Escape handler
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busyAction) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, busyAction, onClose]);
+
+  if (!open) return null;
+
+  const selectedRecord = testimonies.find((item) => item.id === selectedId) ?? null;
+
+  const counts = {
+    pending: testimonies.filter((t) => t.status === 'pending').length,
+    approved: testimonies.filter((t) => t.status === 'approved').length,
+    rejected: testimonies.filter((t) => t.status === 'rejected').length,
+    all: testimonies.length,
+  };
+
+  const filteredTestimonies =
+    filter === 'all' ? testimonies : testimonies.filter((t) => t.status === filter);
+
+  const handleSignIn = async () => {
+    setAuthActionLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setError(formatFriendlyFirestoreError(err));
+    } finally {
+      setAuthActionLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthActionLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await signOut(auth);
+      setTestimonies([]);
+      setAdmins([]);
+      setIsAdmin(false);
+      populateEditor(null);
+    } catch (err) {
+      setError(formatFriendlyFirestoreError(err));
+    } finally {
+      setAuthActionLoading(false);
+    }
+  };
+
+  const handleSaveStatus = async (targetStatus: TestimonyStatus, successMessage: string) => {
+    if (!selectedRecord || !user?.email || busyAction) return;
+
+    const payload = {
+      name: editName,
+      role: editRole,
+      excerpt: editExcerpt,
+      body: editBody,
+      photoUrl: editPhotoUrl,
+      status: targetStatus,
+    };
+
+    const validationError = validateAdminEditInput(payload);
+    if (validationError) {
+      setError(validationError);
+      setNotice(null);
+      return;
+    }
+
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    setIsQuotaError(false);
+
+    try {
+      await updateTestimonyAdmin(selectedRecord.id, payload, user.email, selectedRecord.status);
+      await loadDashboardData();
+      onApprovedChanged();
+      setNotice(successMessage);
+    } catch (err) {
+      setIsQuotaError(isQuotaExceededError(err));
+      setError(formatFriendlyFirestoreError(err));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleDeleteTestimony = async (id: string) => {
+    if (busyAction) return;
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    setIsQuotaError(false);
+
+    try {
+      await deleteTestimonyAdmin(id);
+      setConfirmDeleteId(null);
+      setSelectedId(null);
+      await loadDashboardData();
+      onApprovedChanged();
+      setNotice('Testimony permanently deleted.');
+    } catch (err) {
+      setIsQuotaError(isQuotaExceededError(err));
+      setError(formatFriendlyFirestoreError(err));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleAddAdmin = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!user?.email || busyAction) return;
+
+    const validationError = validateAdminMemberInput(newAdminEmail, newAdminName);
+    if (validationError) {
+      setError(validationError);
+      setNotice(null);
+      return;
+    }
+
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    setIsQuotaError(false);
+
+    try {
+      await addAdminMember(newAdminEmail, newAdminName, user.email);
+      setNotice(`Admin access granted to ${newAdminEmail.trim().toLowerCase()}.`);
+      setNewAdminEmail('');
+      setNewAdminName('');
+      const refreshedAdmins = await fetchAdmins();
+      setAdmins(refreshedAdmins);
+    } catch (err) {
+      setIsQuotaError(isQuotaExceededError(err));
+      setError(formatFriendlyFirestoreError(err));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRemoveAdmin = async (email: string) => {
+    if (busyAction) return;
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    setIsQuotaError(false);
+
+    try {
+      await removeAdminMember(email);
+      setConfirmRemoveEmail(null);
+      setNotice(`Removed admin access for ${email}.`);
+      const refreshedAdmins = await fetchAdmins();
+      setAdmins(refreshedAdmins);
+    } catch (err) {
+      setIsQuotaError(isQuotaExceededError(err));
+      setError(formatFriendlyFirestoreError(err));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const statusTagStyles = (status: TestimonyStatus) => {
+    if (status === 'approved') {
+      return 'border-[#3F6212]/40 text-[#365314] bg-[#ECFCCB]/60';
+    }
+    if (status === 'rejected') {
+      return 'border-[#9A3412]/35 text-[#7C2D12] bg-[#FFEDD5]/60';
+    }
+    return 'border-[#7F5E10]/40 text-[#7F5E10] bg-[#FEF3C7]/50';
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#070705]/85 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="admin-desk-title"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busyAction) onClose();
+      }}
+    >
+      <div className="w-full max-w-5xl max-h-[92vh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/40 shadow-2xl overflow-hidden">
+        {/* Top dark sanctuary bar */}
+        <div className="bg-[#0B0A08] text-[#FAF5E9] px-5 sm:px-7 py-4 border-b border-[#D4AF37]/30 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <ShieldCheck className="w-5 h-5 text-[#D4AF37] shrink-0" />
+            <div className="min-w-0">
+              <p className="text-[11px] tracking-[0.16em] text-[#D4AF37] uppercase">
+                The Great Awakening Fellowship
+              </p>
+              <h2
+                id="admin-desk-title"
+                className="font-display text-lg sm:text-xl tracking-[0.04em] text-[#FAF5E9] truncate"
+              >
+                Admin Testimony Desk
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 sm:gap-4 ml-auto">
+            {user && (
+              <div className="hidden sm:flex items-center gap-3 text-xs text-[#CFC7B6]">
+                <span className="truncate max-w-[200px]" title={user.email ?? undefined}>
+                  {user.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={authActionLoading}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-white/20 text-[#E8DFCE] hover:border-[#D4AF37] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign Out
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busyAction}
+              aria-label="Close admin desk"
+              className="p-1.5 text-[#CFC7B6] hover:text-[#FAF5E9] transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto">
+          {!authReady || checkingAdmin ? (
+            <div className="py-20 px-6 flex flex-col items-center justify-center text-center text-[#575049]">
+              <Loader2 className="w-6 h-6 animate-spin text-[#7F5E10]" />
+              <p className="mt-3 text-sm">Checking authorization...</p>
+            </div>
+          ) : !user ? (
+            <div className="py-16 px-6 sm:px-10 max-w-lg mx-auto text-center">
+              <h3 className="font-display text-2xl tracking-[0.04em] text-[#1C1917]">
+                Authorized Admin Sign-In
+              </h3>
+              <p className="mt-4 text-[15px] leading-relaxed text-[#575049]">
+                Sign in with an authorized Google account to review, edit, and approve submitted
+                testimonies or manage fellowship co-admins.
+              </p>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="mt-6 border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12] text-left"
+                >
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSignIn}
+                disabled={authActionLoading}
+                className="mt-8 inline-flex items-center justify-center gap-2.5 px-7 py-3 text-sm font-medium tracking-[0.04em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-70"
+              >
+                {authActionLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Signing In...
+                  </>
+                ) : (
+                  'Sign In with Google'
+                )}
+              </button>
+            </div>
+          ) : !isAdmin ? (
+            <div className="py-16 px-6 sm:px-10 max-w-lg mx-auto text-center">
+              <h3 className="font-display text-2xl tracking-[0.04em] text-[#1C1917]">
+                Access Not Authorized
+              </h3>
+              <p className="mt-4 text-[15px] leading-relaxed text-[#575049]">
+                You are signed in as{' '}
+                <span className="font-medium text-[#1C1917]">{user.email}</span>, which is not
+                currently listed as an admin for The Great Awakening Fellowship.
+              </p>
+              <p className="mt-3 text-sm text-[#6B6257]">
+                Ask an existing fellowship admin to add your Google email in the Admin Team tab, or
+                sign in with a different account.
+              </p>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="mt-6 border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12] text-left"
+                >
+                  {error}
+                </div>
+              )}
+
+              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={authActionLoading}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm border border-[#1C1917] text-[#1C1917] hover:bg-[#1C1917] hover:text-[#FAF8F3] transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col min-h-[520px]">
+              {/* Tab header */}
+              <div className="px-5 sm:px-7 pt-4 bg-[#F3EFE6] border-b border-[#D9D1C2] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1" role="tablist" aria-label="Admin sections">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'testimonies'}
+                    onClick={() => {
+                      setTab('testimonies');
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className={`px-4 py-2.5 text-xs tracking-[0.08em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      tab === 'testimonies'
+                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
+                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
+                    }`}
+                  >
+                    Testimonies ({counts.pending} pending)
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'admins'}
+                    onClick={() => {
+                      setTab('admins');
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className={`px-4 py-2.5 text-xs tracking-[0.08em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      tab === 'admins'
+                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
+                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
+                    }`}
+                  >
+                    Admin Team ({admins.length + 1})
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3 pb-2">
+                  <button
+                    type="button"
+                    onClick={() => void loadDashboardData()}
+                    disabled={loadingData || busyAction}
+                    className="inline-flex items-center gap-1.5 text-xs text-[#575049] hover:text-[#1C1917] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="sm:hidden inline-flex items-center gap-1 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+
+              {/* Alerts */}
+              {(error || notice) && (
+                <div className="px-5 sm:px-7 pt-4">
+                  {error && (
+                    <div
+                      role="alert"
+                      className="border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12]"
+                    >
+                      <p>{error}</p>
+                      {isQuotaError && (
+                        <a
+                          href={FIREBASE_CONSOLE_DB_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1 inline-block underline text-xs text-[#9A3412]"
+                        >
+                          Open database usage in Firebase Console
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  {!error && notice && (
+                    <div
+                      role="status"
+                      className="border border-[#3F6212]/30 bg-[#ECFCCB]/60 px-4 py-2.5 text-sm text-[#365314] flex items-center gap-2"
+                    >
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>{notice}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 1: Testimonies Moderation */}
+              {tab === 'testimonies' && (
+                <div className="p-5 sm:p-7 flex-1">
+                  {/* Filter bar */}
+                  <div className="flex flex-wrap items-center gap-2 pb-5 border-b border-[#E4DDD0]">
+                    {(
+                      [
+                        { id: 'pending', label: `Pending (${counts.pending})` },
+                        { id: 'approved', label: `Approved (${counts.approved})` },
+                        { id: 'rejected', label: `Rejected (${counts.rejected})` },
+                        { id: 'all', label: `All (${counts.all})` },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setFilter(opt.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className={`px-3 py-1.5 text-xs tracking-[0.04em] transition-colors cursor-pointer ${
+                          filter === opt.id
+                            ? 'bg-[#1C1917] text-[#FAF8F3] font-medium'
+                            : 'border border-[#D9D1C2] text-[#575049] hover:text-[#1C1917] hover:border-[#7F5E10]/50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {loadingData && testimonies.length === 0 ? (
+                    <div className="py-16 text-center text-[#575049]">
+                      <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#7F5E10]" />
+                      <p className="mt-3 text-sm">Loading testimonies...</p>
+                    </div>
+                  ) : filteredTestimonies.length === 0 ? (
+                    <div className="py-16 text-center text-[#6B6257]">
+                      <p className="font-display text-lg text-[#1C1917]">
+                        No {filter === 'all' ? '' : `${filter} `}testimonies
+                      </p>
+                      <p className="mt-2 text-sm">
+                        {filter === 'pending'
+                          ? 'Everything submitted has been reviewed. New submissions will appear here privately.'
+                          : 'Switch filter tabs to view other submissions.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                      {/* Queue list */}
+                      <div className="lg:col-span-4 border border-[#D9D1C2] divide-y divide-[#E4DDD0] bg-white max-h-[520px] overflow-y-auto">
+                        {filteredTestimonies.map((item) => {
+                          const isSelected = item.id === selectedId;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedId(item.id);
+                                setError(null);
+                                setNotice(null);
+                              }}
+                              className={`w-full text-left p-4 transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#F3EFE6] border-b border-[#D9D1C2]'
+                                  : 'hover:bg-[#FAF8F3]'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="font-display text-sm text-[#1C1917] font-medium truncate">
+                                  {item.name}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] border shrink-0 ${statusTagStyles(
+                                    item.status
+                                  )}`}
+                                >
+                                  {item.status}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-xs text-[#6B6257] truncate">{item.role}</p>
+                              <p className="mt-2 text-xs text-[#4A443D] line-clamp-2 leading-relaxed">
+                                {item.body}
+                              </p>
+                              <p className="mt-2 text-[11px] text-[#8B8174]">
+                                {formatTimestamp(item.createdAt)}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Editor pane */}
+                      <div className="lg:col-span-8">
+                        {!selectedRecord ? (
+                          <div className="border border-dashed border-[#D9D1C2] p-10 text-center text-sm text-[#6B6257]">
+                            Select a testimony from the list to review, edit, or approve it.
+                          </div>
+                        ) : (
+                          <div className="border border-[#D9D1C2] bg-white p-5 sm:p-6 space-y-5">
+                            <div className="pb-4 border-b border-[#E4DDD0] flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <div className="flex items-center gap-2.5">
+                                  <span
+                                    className={`px-2 py-0.5 text-[10px] uppercase tracking-[0.08em] border ${statusTagStyles(
+                                      selectedRecord.status
+                                    )}`}
+                                  >
+                                    {selectedRecord.status}
+                                  </span>
+                                  <span className="text-xs text-[#6B6257]">
+                                    Submitted {formatTimestamp(selectedRecord.createdAt)}
+                                  </span>
+                                </div>
+                                {selectedRecord.approvedBy && (
+                                  <p className="mt-1.5 text-xs text-[#575049]">
+                                    Last approved by{' '}
+                                    <span className="font-medium text-[#1C1917]">
+                                      {selectedRecord.approvedBy}
+                                    </span>
+                                    {selectedRecord.approvedAt
+                                      ? ` on ${formatTimestamp(selectedRecord.approvedAt)}`
+                                      : ''}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Private admin-only submission details */}
+                            {testimonyMetaMap[selectedRecord.id] && (
+                              <div className="bg-[#FAF8F3] border border-[#E4DDD0] p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                                <div>
+                                  <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
+                                    Age (Private)
+                                  </span>
+                                  <span className="mt-1 block text-sm font-medium text-[#1C1917] tabular-nums">
+                                    {testimonyMetaMap[selectedRecord.id].age}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
+                                    How They Heard
+                                  </span>
+                                  <span className="mt-1 block text-sm text-[#1C1917]">
+                                    {testimonyMetaMap[selectedRecord.id].howHeard}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
+                                    Brought By
+                                  </span>
+                                  <span className="mt-1 block text-sm text-[#1C1917]">
+                                    {testimonyMetaMap[selectedRecord.id].invitedBy}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Optional submitted photo preview */}
+                            {editPhotoUrl && (
+                              <div className="flex items-center justify-between gap-4 border border-[#E4DDD0] bg-[#FAF8F3] p-3.5">
+                                <div className="flex items-center gap-3.5 min-w-0">
+                                  <img
+                                    src={editPhotoUrl}
+                                    alt={editName || 'Member portrait'}
+                                    className="w-16 h-16 object-cover border border-[#D4AF37]/45 shrink-0"
+                                  />
+                                  <div className="text-xs text-[#575049]">
+                                    <p className="font-medium text-[#1C1917]">Attached Photo</p>
+                                    <p className="mt-0.5">
+                                      Shown publicly only when this testimony is approved.
+                                    </p>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() => setEditPhotoUrl('')}
+                                  className="px-3 py-1.5 text-xs border border-[#D9D1C2] text-[#7C2D12] hover:bg-[#FFEDD5]/60 transition-colors cursor-pointer shrink-0"
+                                >
+                                  Remove Photo
+                                </button>
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                              <div>
+                                <label
+                                  htmlFor="admin-edit-name"
+                                  className="block text-[11px] uppercase tracking-[0.1em] text-[#575049] mb-1.5"
+                                >
+                                  Display Name
+                                </label>
+                                <input
+                                  id="admin-edit-name"
+                                  type="text"
+                                  value={editName}
+                                  onChange={(e) => setEditName(e.target.value)}
+                                  maxLength={TESTIMONY_LIMITS.NAME_MAX}
+                                  disabled={busyAction}
+                                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="admin-edit-role"
+                                  className="block text-[11px] uppercase tracking-[0.1em] text-[#575049] mb-1.5"
+                                >
+                                  Role / Relation
+                                </label>
+                                <input
+                                  id="admin-edit-role"
+                                  type="text"
+                                  value={editRole}
+                                  onChange={(e) => setEditRole(e.target.value)}
+                                  maxLength={TESTIMONY_LIMITS.ROLE_MAX}
+                                  disabled={busyAction}
+                                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="flex items-baseline justify-between gap-3 mb-1.5">
+                                <label
+                                  htmlFor="admin-edit-excerpt"
+                                  className="block text-[11px] uppercase tracking-[0.1em] text-[#575049]"
+                                >
+                                  Highlight Quote (Optional)
+                                </label>
+                                <span className="text-[11px] tabular-nums text-[#7A7063]">
+                                  {editExcerpt.length} / {TESTIMONY_LIMITS.EXCERPT_MAX}
+                                </span>
+                              </div>
+                              <input
+                                id="admin-edit-excerpt"
+                                type="text"
+                                value={editExcerpt}
+                                onChange={(e) => setEditExcerpt(e.target.value)}
+                                maxLength={TESTIMONY_LIMITS.EXCERPT_MAX}
+                                placeholder={deriveExcerpt(editBody)}
+                                disabled={busyAction}
+                                className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2 text-sm italic text-[#1C1917] placeholder:text-[#9A9184] focus:outline-none focus:border-[#7F5E10]"
+                              />
+                              <p className="mt-1 text-[11px] text-[#7A7063]">
+                                Shown in the left column beside the testimony. Leave blank to use
+                                the opening sentence automatically.
+                              </p>
+                            </div>
+
+                            <div>
+                              <div className="flex items-baseline justify-between gap-3 mb-1.5">
+                                <label
+                                  htmlFor="admin-edit-body"
+                                  className="block text-[11px] uppercase tracking-[0.1em] text-[#575049]"
+                                >
+                                  Full Testimony
+                                </label>
+                                <span className="text-[11px] tabular-nums text-[#7A7063]">
+                                  {editBody.trim().length} / {TESTIMONY_LIMITS.BODY_MAX}
+                                </span>
+                              </div>
+                              <textarea
+                                id="admin-edit-body"
+                                value={editBody}
+                                onChange={(e) => setEditBody(e.target.value)}
+                                maxLength={TESTIMONY_LIMITS.BODY_MAX}
+                                rows={8}
+                                disabled={busyAction}
+                                className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
+                              />
+                            </div>
+
+                            {/* Action bar */}
+                            <div className="pt-4 border-t border-[#E4DDD0] flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() =>
+                                    void handleSaveStatus(
+                                      'approved',
+                                      'Saved and approved. This testimony is now live on the website.'
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium tracking-[0.05em] uppercase bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-60"
+                                >
+                                  {busyAction ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Check className="w-3.5 h-3.5" />
+                                  )}
+                                  {selectedRecord.status === 'approved'
+                                    ? 'Save & Keep Live'
+                                    : 'Save & Approve'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() =>
+                                    void handleSaveStatus(
+                                      selectedRecord.status,
+                                      'Changes saved.'
+                                    )
+                                  }
+                                  className="px-3.5 py-2 text-xs border border-[#C9C0B0] text-[#3B352E] hover:border-[#7F5E10] hover:text-[#1C1917] transition-colors cursor-pointer disabled:opacity-60"
+                                >
+                                  Save Edits
+                                </button>
+
+                                {selectedRecord.status !== 'pending' && (
+                                  <button
+                                    type="button"
+                                    disabled={busyAction}
+                                    onClick={() =>
+                                      void handleSaveStatus(
+                                        'pending',
+                                        'Moved back to pending. It is now hidden from viewers.'
+                                      )
+                                    }
+                                    className="px-3.5 py-2 text-xs border border-[#D9D1C2] text-[#6B6257] hover:text-[#1C1917] hover:border-[#7F5E10] transition-colors cursor-pointer disabled:opacity-60"
+                                  >
+                                    Hide / Pending
+                                  </button>
+                                )}
+
+                                {selectedRecord.status !== 'rejected' && (
+                                  <button
+                                    type="button"
+                                    disabled={busyAction}
+                                    onClick={() =>
+                                      void handleSaveStatus(
+                                        'rejected',
+                                        'Testimony rejected and hidden from public viewers.'
+                                      )
+                                    }
+                                    className="px-3.5 py-2 text-xs border border-[#9A3412]/30 text-[#7C2D12] hover:bg-[#FFEDD5]/60 transition-colors cursor-pointer disabled:opacity-60"
+                                  >
+                                    Reject
+                                  </button>
+                                )}
+                              </div>
+
+                              <div>
+                                {confirmDeleteId === selectedRecord.id ? (
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={busyAction}
+                                      onClick={() => void handleDeleteTestimony(selectedRecord.id)}
+                                      className="px-3 py-1.5 text-xs bg-[#991B1B] text-white hover:bg-[#7F1D1D] transition-colors cursor-pointer"
+                                    >
+                                      Confirm Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      className="px-2.5 py-1.5 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busyAction}
+                                    onClick={() => setConfirmDeleteId(selectedRecord.id)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-[#7C2D12] hover:text-[#991B1B] transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    Delete
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 2: Admin Team & Continuity */}
+              {tab === 'admins' && (
+                <div className="p-5 sm:p-7 max-w-3xl space-y-8">
+                  <div>
+                    <h3 className="font-display text-xl tracking-[0.03em] text-[#1C1917]">
+                      Authorized Administrators
+                    </h3>
+                    <p className="mt-2 text-sm leading-relaxed text-[#575049]">
+                      Grant admin access to trusted fellowship leaders using their Google email
+                      address. Every admin listed here can edit, approve, and remove testimonies —
+                      and add or remove other admins — so the ministry continues smoothly even if
+                      one person loses access to their account.
+                    </p>
+                  </div>
+
+                  {/* Add Co-Admin Form */}
+                  <form
+                    onSubmit={handleAddAdmin}
+                    className="border border-[#D9D1C2] bg-white p-5 space-y-4"
+                    noValidate
+                  >
+                    <div className="flex items-center gap-2 text-xs uppercase tracking-[0.12em] text-[#7F5E10]">
+                      <UserPlus className="w-4 h-4" />
+                      Grant Access to a Co-Admin
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label
+                          htmlFor="new-admin-email"
+                          className="block text-[11px] uppercase tracking-[0.1em] text-[#575049] mb-1.5"
+                        >
+                          Google Email Address
+                        </label>
+                        <input
+                          id="new-admin-email"
+                          type="email"
+                          value={newAdminEmail}
+                          onChange={(e) => setNewAdminEmail(e.target.value)}
+                          maxLength={ADMIN_LIMITS.EMAIL_MAX}
+                          placeholder="leader@gmail.com"
+                          disabled={busyAction}
+                          className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2 text-sm text-[#1C1917] placeholder:text-[#9A9184] focus:outline-none focus:border-[#7F5E10]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="new-admin-name"
+                          className="block text-[11px] uppercase tracking-[0.1em] text-[#575049] mb-1.5"
+                        >
+                          Name / Title
+                        </label>
+                        <input
+                          id="new-admin-name"
+                          type="text"
+                          value={newAdminName}
+                          onChange={(e) => setNewAdminName(e.target.value)}
+                          maxLength={ADMIN_LIMITS.DISPLAY_NAME_MAX}
+                          placeholder="e.g. Minister Joel Mugalya"
+                          disabled={busyAction}
+                          className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2 text-sm text-[#1C1917] placeholder:text-[#9A9184] focus:outline-none focus:border-[#7F5E10]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <p className="text-xs text-[#6B6257]">
+                        They can sign in right away using Google Sign-In once added.
+                      </p>
+                      <button
+                        type="submit"
+                        disabled={busyAction}
+                        className="inline-flex items-center gap-2 px-5 py-2 text-xs font-medium tracking-[0.06em] uppercase bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        {busyAction ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <UserPlus className="w-3.5 h-3.5" />
+                        )}
+                        Add Admin
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Admin Roster */}
+                  <div className="border border-[#D9D1C2] bg-white divide-y divide-[#E4DDD0]">
+                    {/* Primary Owner Row */}
+                    <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="font-display text-sm text-[#1C1917]">
+                          Primary Owner Account
+                        </p>
+                        <p className="mt-0.5 text-xs text-[#575049]">{PRIMARY_OWNER_EMAIL}</p>
+                      </div>
+                      <span className="px-2 py-0.5 text-[10px] uppercase tracking-[0.1em] border border-[#7F5E10]/40 text-[#7F5E10] bg-[#FEF3C7]/40">
+                        Primary Owner
+                      </span>
+                    </div>
+
+                    {/* Delegated Admins */}
+                    {admins.length === 0 ? (
+                      <div className="p-5 text-sm text-[#6B6257]">
+                        No co-admins added yet. Add at least one trusted leader above so access is
+                        never tied to a single account.
+                      </div>
+                    ) : (
+                      admins.map((member) => (
+                        <div
+                          key={member.email}
+                          className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-display text-sm text-[#1C1917]">
+                              {member.displayName}
+                            </p>
+                            <p className="mt-0.5 text-xs text-[#575049] truncate">{member.email}</p>
+                            <p className="mt-1 text-[11px] text-[#8B8174]">
+                              Added by {member.addedBy}
+                              {member.createdAt ? ` · ${formatTimestamp(member.createdAt)}` : ''}
+                            </p>
+                          </div>
+
+                          <div className="shrink-0">
+                            {confirmRemoveEmail === member.email ? (
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() => void handleRemoveAdmin(member.email)}
+                                  className="px-3 py-1.5 text-xs bg-[#991B1B] text-white hover:bg-[#7F1D1D] cursor-pointer"
+                                >
+                                  Confirm Remove
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRemoveEmail(null)}
+                                  className="px-2 py-1.5 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => setConfirmRemoveEmail(member.email)}
+                                className="px-3 py-1.5 text-xs border border-[#D9D1C2] text-[#7C2D12] hover:bg-[#FFEDD5]/60 transition-colors cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

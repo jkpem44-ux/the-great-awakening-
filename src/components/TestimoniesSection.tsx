@@ -1,0 +1,205 @@
+import { useMemo, useState } from 'react';
+import { ArrowRight, Loader2, PenLine, ShieldCheck } from 'lucide-react';
+import { TESTIMONIES, type TestimonyItem } from '../data/fellowshipData';
+import {
+  deriveExcerpt,
+  splitTestimonyParagraphs,
+  type TestimonyRecord,
+} from '../lib/testimoniesService';
+
+interface TestimoniesSectionProps {
+  approvedTestimonies: TestimonyRecord[];
+  loadingCommunity: boolean;
+  onOpenSubmit: () => void;
+  onOpenAdmin: () => void;
+}
+
+export function TestimoniesSection({
+  approvedTestimonies,
+  loadingCommunity,
+  onOpenSubmit,
+  onOpenAdmin,
+}: TestimoniesSectionProps) {
+  const [activeId, setActiveId] = useState<string>('all');
+
+  const allTestimonies: TestimonyItem[] = useMemo(() => {
+    const communityItems: TestimonyItem[] = approvedTestimonies.map((record, index) => ({
+      id: `community-${record.id}`,
+      number: String(TESTIMONIES.length + index + 1).padStart(2, '0'),
+      name: record.name,
+      role: record.role,
+      excerpt: deriveExcerpt(record.body, record.excerpt),
+      paragraphs: splitTestimonyParagraphs(record.body),
+      photoUrl: record.photoUrl || undefined,
+    }));
+    return [...TESTIMONIES, ...communityItems];
+  }, [approvedTestimonies]);
+
+  const effectiveActiveId =
+    activeId === 'all' || allTestimonies.some((t) => t.id === activeId) ? activeId : 'all';
+
+  const visibleTestimonies =
+    effectiveActiveId === 'all'
+      ? allTestimonies
+      : allTestimonies.filter((t) => t.id === effectiveActiveId);
+
+  return (
+    <section
+      id="testimonies"
+      className="bg-[#F3EFE6] text-[#1C1917] py-20 md:py-28 border-t border-[#E4DDD0] scroll-mt-16"
+    >
+      <div className="max-w-6xl mx-auto px-6 md:px-10">
+        <div className="max-w-2xl">
+          <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
+            Chapter Five · Living Witnesses
+          </p>
+          <h2 className="mt-4 font-display text-3xl md:text-4xl tracking-[0.03em] text-[#1C1917] leading-tight text-balance">
+            Testimonies and Impact Made So Far
+          </h2>
+          <p className="mt-4 text-[15px] leading-relaxed text-[#575049]">
+            Unabridged accounts from our leader and fellowship members — sharing how God has met
+            them through prayer, friendship, deliverance and the Word.
+          </p>
+        </div>
+
+        {/* Interactive testimony selector */}
+        <div
+          role="tablist"
+          aria-label="Select testimony"
+          className="mt-10 flex flex-wrap items-center gap-2 pb-6 border-b border-[#D9D1C2]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveActiveId === 'all'}
+            onClick={() => setActiveId('all')}
+            className={`px-3.5 py-2 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              effectiveActiveId === 'all'
+                ? 'bg-[#1C1917] text-[#FAF8F3] font-medium'
+                : 'text-[#575049] hover:text-[#1C1917] border border-[#D9D1C2] hover:border-[#7F5E10]/50'
+            }`}
+          >
+            All Testimonies ({allTestimonies.length})
+          </button>
+          {allTestimonies.map((t) => {
+            const active = effectiveActiveId === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveId(t.id)}
+                className={`px-3.5 py-2 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-[#1C1917] text-[#FAF8F3] font-medium'
+                    : 'text-[#575049] hover:text-[#1C1917] border border-[#D9D1C2] hover:border-[#7F5E10]/50'
+                }`}
+              >
+                {t.number}. {t.name}
+              </button>
+            );
+          })}
+          {loadingCommunity && (
+            <span className="inline-flex items-center gap-1.5 px-2 text-xs text-[#7A7063]">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              Loading more...
+            </span>
+          )}
+        </div>
+
+        {/* Anthology list */}
+        <div className="divide-y divide-[#D9D1C2]">
+          {visibleTestimonies.map((item) => (
+            <article
+              key={item.id}
+              className="py-12 md:py-14 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start"
+            >
+              <div className="lg:col-span-4 lg:sticky lg:top-24">
+                <p className="text-xs tracking-[0.12em] text-[#7F5E10] tabular-nums">
+                  Testimony {item.number}
+                </p>
+
+                <div className="mt-3 flex items-center gap-4">
+                  {item.photoUrl && (
+                    <img
+                      src={item.photoUrl}
+                      alt={item.name}
+                      className="w-16 h-16 object-cover border border-[#D4AF37]/45 shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <h3 className="font-display text-2xl tracking-[0.03em] text-[#1C1917] break-words">
+                      {item.name}
+                    </h3>
+                    <p className="mt-1 text-xs tracking-[0.06em] text-[#6B6257]">{item.role}</p>
+                  </div>
+                </div>
+
+                {item.excerpt && (
+                  <blockquote className="mt-6 pt-5 border-t border-[#D9D1C2] text-sm italic leading-relaxed text-[#4A443D]">
+                    “{item.excerpt}”
+                  </blockquote>
+                )}
+              </div>
+
+              <div className="lg:col-span-8 max-w-2xl space-y-5 text-[15.5px] md:text-base leading-[1.82] text-[#2B2621]">
+                {item.paragraphs.map((paragraph, idx) => (
+                  <p key={idx} className={idx === 0 ? 'editorial-dropcap' : ''}>
+                    {paragraph}
+                  </p>
+                ))}
+              </div>
+            </article>
+          ))}
+        </div>
+
+        {/* Dedicated invitation card below testimonies — takes visitors to the separate Record Testimony page */}
+        <div className="mt-8 bg-[#FAF8F3] border border-[#D4AF37]/45 p-7 sm:p-10 md:p-12">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">
+            <div className="max-w-xl">
+              <p className="text-xs tracking-[0.14em] uppercase text-[#7F5E10]">
+                Add Your Voice · Living Witnesses
+              </p>
+              <h3 className="mt-3 font-display text-2xl sm:text-3xl tracking-[0.03em] text-[#1C1917] leading-snug text-balance">
+                Record Your Own Testimony
+              </h3>
+              <p className="mt-3 text-[15px] leading-relaxed text-[#575049]">
+                Has the Lord touched your life through The Great Awakening Fellowship? Tap below to
+                open our testimony page and share your story. Every submission stays private until
+                reviewed and approved by our admins.
+              </p>
+            </div>
+
+            <div className="flex flex-col items-start lg:items-end gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenSubmit}
+                className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 text-sm font-medium tracking-[0.05em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <PenLine className="w-4 h-4 text-[#D4AF37]" />
+                Record Your Testimony
+                <ArrowRight className="w-4 h-4 text-[#D4AF37]" />
+              </button>
+              <span className="text-xs text-[#6B6257]">
+                Reviewed before appearing on the website
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-8 pt-5 border-t border-[#E4DDD0] flex flex-wrap items-center justify-between gap-4 text-xs text-[#6B6257]">
+            <span>Photo optional · Age and referral details kept private for admins</span>
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="inline-flex items-center gap-1.5 text-[#575049] hover:text-[#1C1917] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[#7F5E10]" />
+              Admin Desk
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

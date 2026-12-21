@@ -1,0 +1,672 @@
+import { useCallback, useEffect, useState } from 'react';
+import { BookOpen, Check, Download, Loader2, MessageCircle, MessageSquare, Phone } from 'lucide-react';
+import { downloadVerifiedPdf } from './utils/downloadPdf';
+import { Navbar } from './components/Navbar';
+import { ScheduleSection } from './components/ScheduleSection';
+import { TestimoniesSection } from './components/TestimoniesSection';
+import { PdfViewerModal } from './components/PdfViewerModal';
+import { ShareTestimonyPage } from './components/ShareTestimonyPage';
+import { AdminModal } from './components/AdminModal';
+import { fetchApprovedTestimonies, type TestimonyRecord } from './lib/testimoniesService';
+import {
+  FELLOWSHIP_META,
+  LEADER_MESSAGE,
+  LEADERSHIP,
+  ORIGIN_SECTIONS,
+  OUR_IMPACT,
+  OUR_VISION,
+  WHO_WE_ARE,
+} from './data/fellowshipData';
+
+export default function App() {
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const [isSharePage, setIsSharePage] = useState(
+    () => typeof window !== 'undefined' && window.location.hash === '#share-testimony'
+  );
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [approvedTestimonies, setApprovedTestimonies] = useState<TestimonyRecord[]>([]);
+  const [loadingCommunity, setLoadingCommunity] = useState(true);
+  const [emblemFailed, setEmblemFailed] = useState(false);
+  const [crestFailed, setCrestFailed] = useState(false);
+  const [pdfStatus, setPdfStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncRoute = () => {
+      setIsSharePage(window.location.hash === '#share-testimony');
+    };
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
+    };
+  }, []);
+
+  const openShareTestimonyPage = () => {
+    window.location.hash = 'share-testimony';
+    setIsSharePage(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const closeShareTestimonyPage = () => {
+    if (window.location.hash === '#share-testimony') {
+      window.history.replaceState(null, '', '#testimonies');
+    }
+    setIsSharePage(false);
+    window.requestAnimationFrame(() => {
+      document.getElementById('testimonies')?.scrollIntoView({ behavior: 'auto' });
+    });
+  };
+
+  const loadApprovedTestimonies = useCallback(async () => {
+    setLoadingCommunity(true);
+    try {
+      const records = await fetchApprovedTestimonies();
+      setApprovedTestimonies(records);
+    } catch (err) {
+      // Keep bundled booklet testimonies visible if community fetch fails
+      console.error('Could not load approved testimonies:', err);
+    } finally {
+      setLoadingCommunity(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadApprovedTestimonies();
+  }, [loadApprovedTestimonies]);
+
+  const handleDownloadPdf = async () => {
+    if (pdfStatus === 'loading') return;
+    setPdfStatus('loading');
+    setPdfError(null);
+    const result = await downloadVerifiedPdf(
+      FELLOWSHIP_META.pdfUrl,
+      FELLOWSHIP_META.pdfFilename
+    );
+    if (result.ok) {
+      setPdfStatus('done');
+      window.setTimeout(() => setPdfStatus('idle'), 3000);
+    } else {
+      setPdfStatus('error');
+      setPdfError(result.error ?? 'Could not download PDF.');
+    }
+  };
+
+  if (isSharePage) {
+    return (
+      <>
+        <ShareTestimonyPage onBack={closeShareTestimonyPage} />
+        <AdminModal
+          open={adminOpen}
+          onClose={() => setAdminOpen(false)}
+          onApprovedChanged={() => void loadApprovedTestimonies()}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div id="top" className="min-h-screen bg-[#070705] text-[#1C1917]">
+      <Navbar onOpenBooklet={() => setPdfOpen(true)} />
+
+      <main>
+        {/* Sanctuary Hero — Seamless obsidian backdrop matching the exact PDF cover emblem */}
+        <section className="relative bg-[#070705] text-[#F5EFE2] pt-24 md:pt-28 overflow-hidden">
+          {/* Restrained warm sanctuary glow behind the emblem */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 right-0 -translate-y-1/2 w-[560px] h-[560px] rounded-full opacity-20 blur-3xl"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(212,175,55,0.45) 0%, rgba(212,175,55,0.08) 45%, rgba(7,7,5,0) 75%)',
+            }}
+          />
+
+          <div className="relative max-w-6xl mx-auto px-6 md:px-10">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center min-h-[calc(100vh-12rem)] pb-12 md:pb-16">
+              {/* Editorial headline column */}
+              <div className="lg:col-span-6 text-center lg:text-left">
+                <p className="text-xs tracking-[0.16em] text-[#D4AF37]">
+                  {FELLOWSHIP_META.fullTitle} · {FELLOWSHIP_META.year}
+                </p>
+
+                <h1 className="mt-5 font-display text-[clamp(2.35rem,4.4vw,3.85rem)] font-medium leading-[1.12] tracking-[0.06em] text-[#FAF5E9] text-balance">
+                  Arise. Revive. Impact.
+                </h1>
+
+                <p className="mt-6 text-lg md:text-xl italic leading-relaxed text-[#EED486] max-w-xl mx-auto lg:mx-0">
+                  “{FELLOWSHIP_META.scriptureQuote}”
+                  <span className="not-italic block mt-2 text-xs tracking-[0.16em] text-[#B9B09E]">
+                    {FELLOWSHIP_META.scriptureRef} · {FELLOWSHIP_META.leader}
+                  </span>
+                </p>
+
+                <p className="mt-6 text-[15px] md:text-base leading-[1.8] text-[#D2C9B8] max-w-lg mx-auto lg:mx-0">
+                  A family of faith-driven young people hungry for God, carrying one another’s
+                  burdens and gathering in prayer to prepare a generation for spiritual awakening.
+                </p>
+
+                <div className="mt-8 flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4">
+                  <a
+                    href="#about"
+                    className="inline-flex items-center justify-center px-7 py-3 text-sm font-medium tracking-[0.05em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors duration-200 whitespace-nowrap shrink-0"
+                  >
+                    Read Our Story
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPdfOpen(true)}
+                    className="inline-flex items-center gap-2 px-5 py-3 text-sm tracking-[0.04em] text-[#E8DFCE] hover:text-white underline underline-offset-8 decoration-[#D4AF37]/50 hover:decoration-[#D4AF37] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4" />
+                    Preview PDF Booklet
+                  </button>
+                </div>
+
+                {/* Leader direct contact at beginning */}
+                <div className="mt-7 pt-5 border-t border-white/10 max-w-lg mx-auto lg:mx-0 flex flex-col sm:flex-row sm:items-center justify-center lg:justify-start gap-x-4 gap-y-2 text-xs text-[#CFC7B6]">
+                  <span className="whitespace-nowrap">
+                    <span className="text-[#EED486] font-medium">{FELLOWSHIP_META.leader}</span>
+                    <span aria-hidden="true" className="mx-2 text-white/30">·</span>
+                    <a
+                      href={FELLOWSHIP_META.leaderTelHref}
+                      className="text-[#FAF5E9] tabular-nums hover:text-[#EED486] transition-colors"
+                    >
+                      {FELLOWSHIP_META.leaderPhone}
+                    </a>
+                  </span>
+                  <div className="flex items-center justify-center lg:justify-start gap-3.5 text-[#D4AF37]">
+                    <a
+                      href={FELLOWSHIP_META.leaderWhatsappHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      WhatsApp
+                    </a>
+                    <a
+                      href={FELLOWSHIP_META.leaderSmsHref}
+                      className="inline-flex items-center gap-1 hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      Message
+                    </a>
+                    <a
+                      href={FELLOWSHIP_META.leaderTelHref}
+                      className="inline-flex items-center gap-1 hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      Call
+                    </a>
+                  </div>
+                </div>
+              </div>
+
+              {/* Exact authentic PDF cover emblem */}
+              <div className="lg:col-span-6 flex items-center justify-center">
+                {emblemFailed ? (
+                  <div className="w-full max-w-md aspect-square border border-[#D4AF37]/40 bg-[#0D0B07] flex flex-col items-center justify-center p-8 text-center">
+                    <span className="font-display text-5xl text-[#D4AF37] tracking-[0.12em]">
+                      GA
+                    </span>
+                    <span className="mt-4 font-display text-xl text-[#FAF5E9] tracking-[0.14em]">
+                      Great Awakening
+                    </span>
+                    <span className="mt-2 text-xs tracking-[0.16em] text-[#EED486]">
+                      Arise · Revive · Impact
+                    </span>
+                    <span className="mt-4 text-xs text-[#B9B09E]">{FELLOWSHIP_META.leader}</span>
+                  </div>
+                ) : (
+                  <img
+                    src={FELLOWSHIP_META.emblemImage}
+                    alt="The Great Awakening Fellowship official gold emblem — GA crest with dove, cross, open Bible, Arise Revive Impact, Joel 2:28, and Minister Joel Mugalya"
+                    referrerPolicy="no-referrer"
+                    onError={() => setEmblemFailed(true)}
+                    className="w-full max-w-[460px] lg:max-w-[500px] h-auto object-contain select-none"
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Operational utility ribbon */}
+            <div className="border-t border-[#D4AF37]/20 py-5 grid grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-4 text-xs">
+              <div>
+                <span className="block tracking-[0.1em] text-[#9E9484]">Founded</span>
+                <span className="mt-1 block text-[#F4EFE6] tabular-nums">
+                  {FELLOWSHIP_META.foundedDate}
+                </span>
+              </div>
+              <div>
+                <span className="block tracking-[0.1em] text-[#9E9484]">Gathering Days</span>
+                <span className="mt-1 block text-[#F4EFE6]">
+                  {FELLOWSHIP_META.meetingDaysShort}
+                </span>
+              </div>
+              <div>
+                <span className="block tracking-[0.1em] text-[#9E9484]">Night Fellowship</span>
+                <span className="mt-1 block text-[#F4EFE6] tabular-nums">
+                  {FELLOWSHIP_META.meetingTime}
+                </span>
+              </div>
+              <div>
+                <span className="block tracking-[0.1em] text-[#9E9484]">Leadership</span>
+                <span className="mt-1 block text-[#F4EFE6]">
+                  {FELLOWSHIP_META.leader}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Fellowship Introduction Video — Right before About */}
+        <section
+          id="video"
+          aria-labelledby="video-section-title"
+          className="bg-[#0B0A08] text-[#F5EFE2] py-16 md:py-24 border-t border-[#D4AF37]/20 scroll-mt-16"
+        >
+          <div className="max-w-5xl mx-auto px-6 md:px-10">
+            <div className="text-center max-w-2xl mx-auto mb-10">
+              <p className="text-xs tracking-[0.16em] text-[#D4AF37]">
+                Welcome Film · {FELLOWSHIP_META.year}
+              </p>
+              <h2
+                id="video-section-title"
+                className="mt-3 font-display text-2xl md:text-3xl tracking-[0.04em] text-[#FAF5E9] text-balance"
+              >
+                Watch The Great Awakening Story
+              </h2>
+              <p className="mt-3 text-sm md:text-[15px] leading-relaxed text-[#CFC7B6]">
+                A guided introduction to our fellowship, vision, weekly gatherings, testimonies,
+                and closing invitation.
+              </p>
+            </div>
+
+            <div className="bg-[#010101] p-2 sm:p-3 border border-[#D4AF37]/30">
+              <video
+                src={FELLOWSHIP_META.introVideoUrl}
+                poster={FELLOWSHIP_META.introVideoPoster}
+                controls
+                playsInline
+                preload="metadata"
+                className="w-full aspect-video bg-black block"
+              >
+                Your browser does not support embedded video playback. You can download the video
+                directly from{' '}
+                <a href={FELLOWSHIP_META.introVideoUrl} className="underline text-[#EED486]">
+                  here
+                </a>
+                .
+              </video>
+            </div>
+          </div>
+        </section>
+
+        {/* Chapter One — Who Are We & Our Vision */}
+        <section
+          id="about"
+          className="bg-[#FAF8F3] text-[#1C1917] py-20 md:py-28 scroll-mt-16"
+        >
+          <div className="max-w-6xl mx-auto px-6 md:px-10">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
+              <div className="lg:col-span-4 lg:sticky lg:top-24">
+                <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
+                  Chapter One · Identity & Vision
+                </p>
+                <h2 className="mt-4 font-display text-3xl md:text-4xl tracking-[0.03em] text-[#1C1917] leading-tight text-balance">
+                  Who We Are
+                </h2>
+                <p className="mt-4 text-xs tracking-[0.08em] text-[#6B6257]">
+                  {FELLOWSHIP_META.scriptureRef} · Online Family in Christ
+                </p>
+                <div className="mt-8 pt-6 border-t border-[#E4DDD0] hidden lg:block">
+                  <p className="text-sm italic leading-relaxed text-[#575049]">
+                    “{FELLOWSHIP_META.scriptureQuote}”
+                  </p>
+                  <p className="mt-2 text-xs tracking-[0.1em] text-[#7F5E10]">
+                    {FELLOWSHIP_META.scriptureRef}
+                  </p>
+                </div>
+              </div>
+
+              <div className="lg:col-span-8 max-w-2xl">
+                <h3 className="font-display text-xl md:text-2xl tracking-[0.03em] text-[#1C1917]">
+                  {WHO_WE_ARE.heading}
+                </h3>
+                <p className="mt-5 text-[15.5px] md:text-base leading-[1.85] text-[#2B2621] editorial-dropcap">
+                  {WHO_WE_ARE.leadParagraph}
+                </p>
+                <div className="mt-5 space-y-5 text-[15.5px] md:text-base leading-[1.85] text-[#2B2621]">
+                  {WHO_WE_ARE.bodyParagraphs.map((p, idx) => (
+                    <p key={idx}>{p}</p>
+                  ))}
+                </div>
+
+                {/* Editorial pull quote with hairline dividers (no left border bar) */}
+                <blockquote className="my-12 py-8 border-y border-[#D9D1C2] font-serif text-xl md:text-2xl italic leading-relaxed text-[#1C1917] text-center">
+                  “{WHO_WE_ARE.pullQuote}”
+                </blockquote>
+
+                <div className="pt-2">
+                  <p className="text-xs tracking-[0.12em] text-[#7F5E10]">
+                    Our Mandate · {OUR_VISION.reference}
+                  </p>
+                  <h3 className="mt-2 font-display text-xl md:text-2xl tracking-[0.03em] text-[#1C1917]">
+                    {OUR_VISION.heading}
+                  </h3>
+                  <div className="mt-5 space-y-5 text-[15.5px] md:text-base leading-[1.85] text-[#2B2621]">
+                    {OUR_VISION.paragraphs.map((p, idx) => (
+                      <p key={idx}>{p}</p>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Chapter Two — Origin & Mandate (Page 3) */}
+        <section
+          id="story"
+          className="bg-[#F3EFE6] text-[#1C1917] py-20 md:py-28 border-t border-[#E4DDD0] scroll-mt-16"
+        >
+          <div className="max-w-6xl mx-auto px-6 md:px-10">
+            <div className="max-w-2xl">
+              <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
+                Chapter Two · Beginnings & Conviction
+              </p>
+              <h2 className="mt-4 font-display text-3xl md:text-4xl tracking-[0.03em] text-[#1C1917] leading-tight text-balance">
+                Our Story and Purpose
+              </h2>
+            </div>
+
+            <div className="mt-12 divide-y divide-[#D9D1C2] border-t border-[#D9D1C2]">
+              {ORIGIN_SECTIONS.map((section) => (
+                <div
+                  key={section.number}
+                  className="py-10 md:py-12 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-start"
+                >
+                  <div className="lg:col-span-5">
+                    <span className="text-xs tracking-[0.12em] text-[#7F5E10] tabular-nums">
+                      {section.number} · {section.meta}
+                    </span>
+                    <h3 className="mt-2 font-display text-xl md:text-2xl tracking-[0.03em] text-[#1C1917] text-balance">
+                      {section.heading}
+                    </h3>
+                  </div>
+                  <div className="lg:col-span-7 max-w-2xl">
+                    <p className="text-[15.5px] md:text-base leading-[1.85] text-[#2B2621]">
+                      {section.body}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Chapter Three — Weekly Fellowship Schedule (Page 4) */}
+        <ScheduleSection />
+
+        {/* Chapter Four — Impact & Leadership (Pages 4 & 5) */}
+        <section
+          id="leadership"
+          className="bg-[#FAF8F3] text-[#1C1917] py-20 md:py-28 scroll-mt-16"
+        >
+          <div className="max-w-6xl mx-auto px-6 md:px-10">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
+              {/* Impact narrative */}
+              <div className="lg:col-span-7 max-w-2xl">
+                <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
+                  Chapter Four · Fruit & Stewardship
+                </p>
+                <h2 className="mt-4 font-display text-3xl md:text-4xl tracking-[0.03em] text-[#1C1917] leading-tight text-balance">
+                  {OUR_IMPACT.heading}
+                </h2>
+                <div className="mt-6 space-y-5 text-[15.5px] md:text-base leading-[1.85] text-[#2B2621]">
+                  {OUR_IMPACT.paragraphs.map((p, idx) => (
+                    <p key={idx}>{p}</p>
+                  ))}
+                </div>
+
+                <div className="mt-14 pt-12 border-t border-[#E4DDD0]">
+                  <p className="text-xs tracking-[0.12em] text-[#7F5E10]">
+                    {LEADERSHIP.role}
+                  </p>
+                  <h3 className="mt-2 font-display text-2xl md:text-3xl tracking-[0.03em] text-[#1C1917]">
+                    {LEADERSHIP.heading}
+                  </h3>
+                  <p className="mt-5 text-[15.5px] md:text-base leading-[1.85] text-[#2B2621]">
+                    {LEADERSHIP.body}
+                  </p>
+                </div>
+              </div>
+
+              {/* Framed full uncropped emblem plate */}
+              <figure className="lg:col-span-5 lg:sticky lg:top-24">
+                <div className="bg-[#010101] p-4 md:p-6 border border-[#D4AF37]/30 flex items-center justify-center">
+                  {crestFailed ? (
+                    <div className="aspect-square w-full flex flex-col items-center justify-center text-center">
+                      <span className="font-display text-5xl text-[#D4AF37]">GA</span>
+                      <span className="mt-3 text-xs tracking-[0.14em] text-[#EED486]">
+                        {FELLOWSHIP_META.leader}
+                      </span>
+                    </div>
+                  ) : (
+                    <img
+                      src={FELLOWSHIP_META.crestImage}
+                      alt="The Great Awakening Fellowship full emblem"
+                      referrerPolicy="no-referrer"
+                      onError={() => setCrestFailed(true)}
+                      className="w-full h-auto object-contain"
+                    />
+                  )}
+                </div>
+                <figcaption className="mt-3 text-xs italic text-[#6B6257] text-center">
+                  Official emblem of {FELLOWSHIP_META.fullTitle} · {LEADERSHIP.name}
+                </figcaption>
+              </figure>
+            </div>
+          </div>
+        </section>
+
+        {/* Chapter Five — Testimonies Anthology (Pages 5 & 6) */}
+        <TestimoniesSection
+          approvedTestimonies={approvedTestimonies}
+          loadingCommunity={loadingCommunity}
+          onOpenSubmit={openShareTestimonyPage}
+          onOpenAdmin={() => setAdminOpen(true)}
+        />
+
+        {/* Chapter Six — A Message From Our Leader (Page 7) */}
+        <section
+          id="message"
+          className="bg-[#070705] text-[#F4EFE6] py-24 md:py-32 border-t border-[#D4AF37]/25 scroll-mt-16"
+        >
+          <div className="max-w-3xl mx-auto px-6 md:px-10">
+            <div className="text-center">
+              <p className="text-xs tracking-[0.16em] text-[#D4AF37]">
+                Chapter Six · Closing Charge
+              </p>
+              <h2 className="mt-4 font-display text-3xl md:text-4xl tracking-[0.05em] text-[#FAF5E9] text-balance">
+                {LEADER_MESSAGE.heading}
+              </h2>
+            </div>
+
+            <blockquote className="my-12 py-8 border-y border-[#D4AF37]/25 text-center">
+              <p className="font-serif text-xl md:text-2xl italic leading-relaxed text-[#EED486]">
+                {LEADER_MESSAGE.scriptureQuote}
+              </p>
+              <footer className="mt-3 text-xs tracking-[0.16em] text-[#B9B09E]">
+                {LEADER_MESSAGE.scriptureRef}
+              </footer>
+            </blockquote>
+
+            <div className="space-y-6 text-base md:text-[17px] leading-[1.9] text-[#E6DFD2]">
+              {LEADER_MESSAGE.paragraphs.map((p, idx) => (
+                <p key={idx} className={idx === 0 ? 'editorial-dropcap-dark' : ''}>
+                  {p}
+                </p>
+              ))}
+            </div>
+
+            <div className="mt-14 pt-10 border-t border-white/10 text-center">
+              <p className="font-display text-xl md:text-2xl tracking-[0.14em] text-[#EED486]">
+                {LEADER_MESSAGE.closing}
+              </p>
+              <p className="mt-2 text-xs tracking-[0.14em] text-[#A99F8D]">
+                {LEADER_MESSAGE.closingSub}
+              </p>
+
+              {/* Leader contact block at the end for WhatsApp, Messages & Calls */}
+              <div className="mt-7 pt-6 border-t border-white/10 max-w-md mx-auto">
+                <p className="text-xs tracking-[0.1em] text-[#B9B09E]">
+                  For Messages, WhatsApp &amp; Calls
+                </p>
+                <a
+                  href={FELLOWSHIP_META.leaderTelHref}
+                  className="mt-1.5 inline-block font-display text-lg tracking-[0.1em] text-[#FAF5E9] hover:text-[#EED486] tabular-nums transition-colors"
+                >
+                  {FELLOWSHIP_META.leaderPhone}
+                </a>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs">
+                  <a
+                    href={FELLOWSHIP_META.leaderWhatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 border border-[#D4AF37]/45 text-[#EED486] hover:border-[#D4AF37] hover:text-white transition-colors whitespace-nowrap"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    WhatsApp
+                  </a>
+                  <a
+                    href={FELLOWSHIP_META.leaderSmsHref}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 border border-white/20 text-[#E8DFCE] hover:border-[#D4AF37]/60 hover:text-white transition-colors whitespace-nowrap"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    Message
+                  </a>
+                  <a
+                    href={FELLOWSHIP_META.leaderTelHref}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 border border-white/20 text-[#E8DFCE] hover:border-[#D4AF37]/60 hover:text-white transition-colors whitespace-nowrap"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    Call
+                  </a>
+                </div>
+              </div>
+
+              <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setPdfOpen(true)}
+                  className="inline-flex items-center gap-2 justify-center px-7 py-3 text-sm font-medium tracking-[0.05em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <BookOpen className="w-4 h-4" />
+                  Read Booklet Edition
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={pdfStatus === 'loading'}
+                  className="inline-flex items-center gap-2 px-6 py-3 text-sm tracking-[0.04em] text-[#E8DFCE] border border-[#D4AF37]/40 hover:border-[#D4AF37] hover:text-white disabled:opacity-70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {pdfStatus === 'loading' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Preparing PDF...
+                    </>
+                  ) : pdfStatus === 'done' ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      PDF Downloaded
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4" />
+                      Download PDF Booklet
+                    </>
+                  )}
+                </button>
+              </div>
+              {pdfStatus === 'error' && pdfError && (
+                <p role="alert" className="mt-4 text-xs text-[#F5D0B5]">
+                  {pdfError}{' '}
+                  <a
+                    href={FELLOWSHIP_META.pdfUrl}
+                    download={FELLOWSHIP_META.pdfFilename}
+                    className="underline text-[#FDE68A] hover:text-white"
+                  >
+                    Direct PDF link
+                  </a>
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Quiet institutional footer */}
+      <footer className="bg-[#050504] text-[#9E9484] border-t border-white/10 py-10">
+        <div className="max-w-6xl mx-auto px-6 md:px-10 flex flex-col md:flex-row items-center justify-between gap-6 text-xs">
+          <div className="text-center md:text-left">
+            <p className="font-display tracking-[0.12em] text-[#E8DFCE]">
+              {FELLOWSHIP_META.fullTitle} @2026
+            </p>
+            <p className="mt-1 text-[#9E9484]">
+              {FELLOWSHIP_META.leader} ·{' '}
+              <a
+                href={FELLOWSHIP_META.leaderTelHref}
+                className="text-[#CFC7B6] hover:text-[#EED486] tabular-nums transition-colors"
+              >
+                {FELLOWSHIP_META.leaderPhone}
+              </a>{' '}
+              · {FELLOWSHIP_META.scriptureRef}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-6 tracking-[0.06em]">
+            <a href="#about" className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap">
+              About
+            </a>
+            <a href="#story" className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap">
+              Story
+            </a>
+            <a href="#schedule" className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap">
+              Schedule
+            </a>
+            <a
+              href="#testimonies"
+              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+            >
+              Testimonies
+            </a>
+            <button
+              type="button"
+              onClick={() => setPdfOpen(true)}
+              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Booklet PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminOpen(true)}
+              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Admin
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      <PdfViewerModal open={pdfOpen} onClose={() => setPdfOpen(false)} />
+      <AdminModal
+        open={adminOpen}
+        onClose={() => setAdminOpen(false)}
+        onApprovedChanged={() => void loadApprovedTestimonies()}
+      />
+    </div>
+  );
+}

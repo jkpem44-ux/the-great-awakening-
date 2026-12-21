@@ -1,0 +1,91 @@
+import { auth } from './firebase';
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export function formatFriendlyFirestoreError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  let extracted = raw;
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+    if (typeof parsed?.error === 'string') {
+      extracted = parsed.error;
+    }
+  } catch {
+    // Plain error string
+  }
+
+  const lower = extracted.toLowerCase();
+  if (lower.includes('quota exceeded')) {
+    return 'Daily database limit reached. Please try again tomorrow after the quota resets (midnight Pacific).';
+  }
+  if (lower.includes('missing or insufficient permissions') || lower.includes('permission-denied')) {
+    return 'You do not have permission to perform this action. Please sign in with an authorized admin account.';
+  }
+  if (lower.includes('the client is offline') || lower.includes('network')) {
+    return 'Unable to reach the server right now. Please check your internet connection and try again.';
+  }
+  if (lower.includes('popup-closed-by-user')) {
+    return 'Sign-in window was closed before finishing.';
+  }
+  if (lower.includes('unauthorized-domain')) {
+    return 'This website domain is not yet authorized for Google Sign-In in Firebase Console.';
+  }
+
+  return extracted || 'Something went wrong. Please try again.';
+}
+
+export function isQuotaExceededError(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : String(error);
+  return raw.toLowerCase().includes('quota exceeded');
+}

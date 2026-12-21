@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, "Times New Roman", serif;
+  --font-serif: "Lora", Georgia, "Times New Roman", serif;
+  --color-obsidian: #070705;
+  --color-obsidian-soft: #100E0A;
+  --color-alabaster: #FAF8F3;
+  --color-limestone: #F3EFE6;
+  --color-parchment: #E4DDD0;
+  --color-ink: #1C1917;
+  --color-ink-muted: #575049;
+  --color-gold: #D4AF37;
+  --color-gold-bright: #EED486;
+  --color-gold-ink: #7F5E10;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-serif);
+    background-color: #070705;
+    color: #1C1917;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Smooth focus rings for accessibility */
+:focus-visible {
+  outline: 2px solid #D4AF37;
+  outline-offset: 2px;
+}
+
+/* Subtle archival drop cap for opening editorial essays */
+.editorial-dropcap::first-letter {
+  font-family: var(--font-display);
+  font-size: 3.35rem;
+  line-height: 0.85;
+  font-weight: 500;
+  float: left;
+  margin-right: 0.7rem;
+  margin-top: 0.15rem;
+  color: #7F5E10;
+}
+
+.editorial-dropcap-dark::first-letter {
+  font-family: var(--font-display);
+  font-size: 3.35rem;
+  line-height: 0.85;
+  font-weight: 500;
+  float: left;
+  margin-right: 0.7rem;
+  margin-top: 0.15rem;
+  color: #EED486;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

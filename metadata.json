@@ -1,0 +1,6 @@
+{
+  "name": "The Great Awakening Fellowship",
+  "description": "Official fellowship website for The Great Awakening Fellowship @2026 — Arise, Revive, Impact. Led by Minister Joel Mugalya (Joel 2:28).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
