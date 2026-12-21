@@ -22,18 +22,25 @@ export function TestimoniesSection({
 }: TestimoniesSectionProps) {
   const [activeId, setActiveId] = useState<string>('all');
 
-  const allTestimonies: TestimonyItem[] = useMemo(() => {
-    const communityItems: TestimonyItem[] = approvedTestimonies.map((record, index) => ({
-      id: `community-${record.id}`,
-      number: String(TESTIMONIES.length + index + 1).padStart(2, '0'),
-      name: record.name,
-      role: record.role,
-      excerpt: deriveExcerpt(record.body, record.excerpt),
-      paragraphs: splitTestimonyParagraphs(record.body),
-      photoUrl: record.photoUrl || undefined,
-    }));
-    return [...TESTIMONIES, ...communityItems];
-  }, [approvedTestimonies]);
+  const communityTestimonies: TestimonyItem[] = useMemo(
+    () =>
+      approvedTestimonies.map((record, index) => ({
+        id: `community-${record.id}`,
+        number: String(TESTIMONIES.length + index + 1).padStart(2, '0'),
+        name: record.name,
+        role: record.role || 'Fellowship Member',
+        excerpt: deriveExcerpt(record.body, record.excerpt),
+        paragraphs: splitTestimonyParagraphs(record.body),
+        photoUrl: record.photoUrl || undefined,
+        isCommunity: true,
+      })),
+    [approvedTestimonies]
+  );
+
+  const allTestimonies: TestimonyItem[] = useMemo(
+    () => [...TESTIMONIES, ...communityTestimonies],
+    [communityTestimonies]
+  );
 
   const effectiveActiveId =
     activeId === 'all' || allTestimonies.some((t) => t.id === activeId) ? activeId : 'all';
@@ -42,6 +49,52 @@ export function TestimoniesSection({
     effectiveActiveId === 'all'
       ? allTestimonies
       : allTestimonies.filter((t) => t.id === effectiveActiveId);
+
+  const renderTestimonyArticle = (item: TestimonyItem) => (
+    <article
+      key={item.id}
+      className="py-12 md:py-14 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start"
+    >
+      <div className="lg:col-span-4 lg:sticky lg:top-24">
+        <p className="text-xs tracking-[0.12em] text-[#7F5E10] tabular-nums">
+          Testimony {item.number}
+          {item.isCommunity && (
+            <span className="text-[#6B6257] tracking-[0.06em]"> · Shared by a Group Member</span>
+          )}
+        </p>
+
+        <div className="mt-3 flex items-center gap-4">
+          {item.photoUrl && (
+            <img
+              src={item.photoUrl}
+              alt={item.name}
+              className="w-16 h-16 object-cover border border-[#D4AF37]/45 shrink-0"
+            />
+          )}
+          <div className="min-w-0">
+            <h3 className="font-display text-2xl tracking-[0.03em] text-[#1C1917] break-words">
+              {item.name}
+            </h3>
+            <p className="mt-1 text-xs tracking-[0.06em] text-[#6B6257]">{item.role}</p>
+          </div>
+        </div>
+
+        {item.excerpt && (
+          <blockquote className="mt-6 pt-5 border-t border-[#D9D1C2] text-sm italic leading-relaxed text-[#4A443D]">
+            “{item.excerpt}”
+          </blockquote>
+        )}
+      </div>
+
+      <div className="lg:col-span-8 max-w-2xl space-y-5 text-[15.5px] md:text-base leading-[1.82] text-[#2B2621]">
+        {item.paragraphs.map((paragraph, idx) => (
+          <p key={idx} className={idx === 0 ? 'editorial-dropcap' : ''}>
+            {paragraph}
+          </p>
+        ))}
+      </div>
+    </article>
+  );
 
   return (
     <section
@@ -109,50 +162,38 @@ export function TestimoniesSection({
         </div>
 
         {/* Anthology list */}
-        <div className="divide-y divide-[#D9D1C2]">
-          {visibleTestimonies.map((item) => (
-            <article
-              key={item.id}
-              className="py-12 md:py-14 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start"
-            >
-              <div className="lg:col-span-4 lg:sticky lg:top-24">
-                <p className="text-xs tracking-[0.12em] text-[#7F5E10] tabular-nums">
-                  Testimony {item.number}
-                </p>
+        {effectiveActiveId === 'all' ? (
+          <>
+            <div className="divide-y divide-[#D9D1C2]">
+              {TESTIMONIES.map((item) => renderTestimonyArticle(item))}
+            </div>
 
-                <div className="mt-3 flex items-center gap-4">
-                  {item.photoUrl && (
-                    <img
-                      src={item.photoUrl}
-                      alt={item.name}
-                      className="w-16 h-16 object-cover border border-[#D4AF37]/45 shrink-0"
-                    />
-                  )}
-                  <div className="min-w-0">
-                    <h3 className="font-display text-2xl tracking-[0.03em] text-[#1C1917] break-words">
-                      {item.name}
-                    </h3>
-                    <p className="mt-1 text-xs tracking-[0.06em] text-[#6B6257]">{item.role}</p>
-                  </div>
+            {communityTestimonies.length > 0 && (
+              <div className="mt-4 pt-12 border-t border-[#C9C0B0]">
+                <div className="max-w-2xl pb-4">
+                  <p className="text-xs tracking-[0.14em] uppercase text-[#7F5E10]">
+                    From Our Fellowship Family
+                  </p>
+                  <h3 className="mt-2 font-display text-2xl md:text-3xl tracking-[0.03em] text-[#1C1917]">
+                    Added by Members of the Group
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-[#575049]">
+                    Testimonies submitted by fellow members of The Great Awakening and approved by
+                    our admins before appearing here.
+                  </p>
                 </div>
 
-                {item.excerpt && (
-                  <blockquote className="mt-6 pt-5 border-t border-[#D9D1C2] text-sm italic leading-relaxed text-[#4A443D]">
-                    “{item.excerpt}”
-                  </blockquote>
-                )}
+                <div className="divide-y divide-[#D9D1C2]">
+                  {communityTestimonies.map((item) => renderTestimonyArticle(item))}
+                </div>
               </div>
-
-              <div className="lg:col-span-8 max-w-2xl space-y-5 text-[15.5px] md:text-base leading-[1.82] text-[#2B2621]">
-                {item.paragraphs.map((paragraph, idx) => (
-                  <p key={idx} className={idx === 0 ? 'editorial-dropcap' : ''}>
-                    {paragraph}
-                  </p>
-                ))}
-              </div>
-            </article>
-          ))}
-        </div>
+            )}
+          </>
+        ) : (
+          <div className="divide-y divide-[#D9D1C2]">
+            {visibleTestimonies.map((item) => renderTestimonyArticle(item))}
+          </div>
+        )}
 
         {/* Dedicated invitation card below testimonies — takes visitors to the separate Record Testimony page */}
         <div className="mt-8 bg-[#FAF8F3] border border-[#D4AF37]/45 p-7 sm:p-10 md:p-12">

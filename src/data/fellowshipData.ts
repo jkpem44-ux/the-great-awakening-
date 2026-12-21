@@ -17,6 +17,7 @@ export interface TestimonyItem {
   excerpt: string;
   paragraphs: string[];
   photoUrl?: string;
+  isCommunity?: boolean;
 }
 
 export const FELLOWSHIP_META = {
