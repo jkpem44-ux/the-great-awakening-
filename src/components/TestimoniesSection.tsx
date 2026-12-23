@@ -10,6 +10,7 @@ import {
 interface TestimoniesSectionProps {
   approvedTestimonies: TestimonyRecord[];
   loadingCommunity: boolean;
+  isAdmin: boolean;
   onOpenSubmit: () => void;
   onOpenAdmin: () => void;
 }
@@ -30,6 +31,7 @@ function formatRecordedDate(ts: { toDate: () => Date } | null | undefined): stri
 export function TestimoniesSection({
   approvedTestimonies,
   loadingCommunity,
+  isAdmin,
   onOpenSubmit,
   onOpenAdmin,
 }: TestimoniesSectionProps) {
@@ -303,16 +305,18 @@ export function TestimoniesSection({
             </div>
           </div>
 
-          <div className="mt-8 pt-5 border-t border-[#E4DDD0] flex items-center justify-end text-xs">
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="inline-flex items-center gap-1.5 text-[#575049] hover:text-[#1C1917] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#7F5E10]" />
-              Admin Desk
-            </button>
-          </div>
+          {isAdmin && (
+            <div className="mt-8 pt-5 border-t border-[#E4DDD0] flex items-center justify-end text-xs">
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="inline-flex items-center gap-1.5 text-[#575049] hover:text-[#1C1917] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#7F5E10]" />
+                Admin Desk
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </section>

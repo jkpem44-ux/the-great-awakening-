@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { BookOpen, Check, Download, Loader2, MessageCircle, MessageSquare, Phone } from 'lucide-react';
 import { downloadVerifiedPdf } from './utils/downloadPdf';
 import { downloadVerifiedVideo } from './utils/downloadVideo';
@@ -10,7 +11,12 @@ import { PdfViewerModal } from './components/PdfViewerModal';
 import { ShareTestimonyPage } from './components/ShareTestimonyPage';
 import { AdminModal } from './components/AdminModal';
 import { SeasonalGreetingModal, SeasonalGreetingStrip } from './components/SeasonalGreeting';
-import { fetchApprovedTestimonies, type TestimonyRecord } from './lib/testimoniesService';
+import { auth } from './lib/firebase';
+import {
+  checkIsCurrentUserAdmin,
+  fetchApprovedTestimonies,
+  type TestimonyRecord,
+} from './lib/testimoniesService';
 import {
   FELLOWSHIP_META,
   LEADER_MESSAGE,
@@ -26,7 +32,11 @@ export default function App() {
   const [isSharePage, setIsSharePage] = useState(
     () => typeof window !== 'undefined' && window.location.hash === '#share-testimony'
   );
-  const [adminOpen, setAdminOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(
+    () => typeof window !== 'undefined' && window.location.hash === '#admin'
+  );
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [approvedTestimonies, setApprovedTestimonies] = useState<TestimonyRecord[]>([]);
   const [loadingCommunity, setLoadingCommunity] = useState(true);
   const [emblemFailed, setEmblemFailed] = useState(false);
@@ -73,6 +83,9 @@ export default function App() {
   useEffect(() => {
     const syncRoute = () => {
       setIsSharePage(window.location.hash === '#share-testimony');
+      if (window.location.hash === '#admin') {
+        setAdminOpen(true);
+      }
     };
     window.addEventListener('hashchange', syncRoute);
     window.addEventListener('popstate', syncRoute);
@@ -80,6 +93,42 @@ export default function App() {
       window.removeEventListener('hashchange', syncRoute);
       window.removeEventListener('popstate', syncRoute);
     };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setAuthUser(nextUser);
+      if (!nextUser) {
+        setIsAdmin(false);
+        return;
+      }
+      checkIsCurrentUserAdmin(nextUser)
+        .then((allowed) => {
+          if (active) setIsAdmin(allowed);
+        })
+        .catch(() => {
+          if (active) setIsAdmin(false);
+        });
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const closeAdminModal = useCallback(() => {
+    setAdminOpen(false);
+    if (window.location.hash === '#admin') {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    if (auth.currentUser) {
+      checkIsCurrentUserAdmin(auth.currentUser)
+        .then((allowed) => setIsAdmin(allowed))
+        .catch(() => setIsAdmin(false));
+    } else {
+      setIsAdmin(false);
+    }
   }, []);
 
   const openShareTestimonyPage = () => {
@@ -162,7 +211,7 @@ export default function App() {
         <ShareTestimonyPage onBack={closeShareTestimonyPage} />
         <AdminModal
           open={adminOpen}
-          onClose={() => setAdminOpen(false)}
+          onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
         />
       </>
@@ -358,66 +407,77 @@ export default function App() {
                 src={FELLOWSHIP_META.introVideoUrl}
                 poster={FELLOWSHIP_META.introVideoPoster}
                 controls
+                controlsList={isAdmin ? undefined : 'nodownload'}
                 playsInline
                 preload="metadata"
                 className="w-full aspect-video bg-black block"
               >
-                Your browser does not support embedded video playback. You can download the video
-                directly from{' '}
-                <a
-                  href={FELLOWSHIP_META.introVideoUrl}
-                  download={FELLOWSHIP_META.introVideoFilename}
-                  className="underline text-[#EED486]"
-                >
-                  here
-                </a>
-                .
+                {isAdmin ? (
+                  <>
+                    Your browser does not support embedded video playback. You can download the
+                    video directly from{' '}
+                    <a
+                      href={FELLOWSHIP_META.introVideoUrl}
+                      download={FELLOWSHIP_META.introVideoFilename}
+                      className="underline text-[#EED486]"
+                    >
+                      here
+                    </a>
+                    .
+                  </>
+                ) : (
+                  'Your browser does not support embedded video playback.'
+                )}
               </video>
             </div>
 
-            <div className="mt-5 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-[#D4AF37]/15 pt-5">
-              <p className="text-xs tracking-[0.06em] text-[#A99F8D] text-center sm:text-left">
-                HD 720p · 4 min 10 sec · 10.6 MB MP4
-              </p>
+            {isAdmin && (
+              <>
+                <div className="mt-5 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-[#D4AF37]/15 pt-5">
+                  <p className="text-xs tracking-[0.06em] text-[#A99F8D] text-center sm:text-left">
+                    Admin Only · HD 720p · 4 min 10 sec · 10.6 MB MP4
+                  </p>
 
-              <button
-                type="button"
-                onClick={handleDownloadVideo}
-                disabled={videoStatus === 'loading'}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm tracking-[0.04em] text-[#E8DFCE] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:text-white disabled:opacity-75 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {videoStatus === 'loading' ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    {videoProgress !== null
-                      ? `Downloading Video (${videoProgress}%)...`
-                      : 'Downloading Video...'}
-                  </>
-                ) : videoStatus === 'done' ? (
-                  <>
-                    <Check className="w-4 h-4" />
-                    Video Downloaded
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-4 h-4" />
-                    Download Welcome Video (MP4)
-                  </>
+                  <button
+                    type="button"
+                    onClick={handleDownloadVideo}
+                    disabled={videoStatus === 'loading'}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm tracking-[0.04em] text-[#E8DFCE] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:text-white disabled:opacity-75 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {videoStatus === 'loading' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        {videoProgress !== null
+                          ? `Downloading Video (${videoProgress}%)...`
+                          : 'Downloading Video...'}
+                      </>
+                    ) : videoStatus === 'done' ? (
+                      <>
+                        <Check className="w-4 h-4" />
+                        Video Downloaded
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-4 h-4" />
+                        Download Welcome Video (MP4)
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {videoStatus === 'error' && videoError && (
+                  <p role="alert" className="mt-3 text-xs text-[#F5D0B5] text-center sm:text-right">
+                    {videoError}{' '}
+                    <a
+                      href={FELLOWSHIP_META.introVideoUrl}
+                      download={FELLOWSHIP_META.introVideoFilename}
+                      className="underline text-[#FDE68A] hover:text-white"
+                    >
+                      Direct MP4 link
+                    </a>
+                  </p>
                 )}
-              </button>
-            </div>
-
-            {videoStatus === 'error' && videoError && (
-              <p role="alert" className="mt-3 text-xs text-[#F5D0B5] text-center sm:text-right">
-                {videoError}{' '}
-                <a
-                  href={FELLOWSHIP_META.introVideoUrl}
-                  download={FELLOWSHIP_META.introVideoFilename}
-                  className="underline text-[#FDE68A] hover:text-white"
-                >
-                  Direct MP4 link
-                </a>
-              </p>
+              </>
             )}
           </div>
         </section>
@@ -594,6 +654,7 @@ export default function App() {
         <TestimoniesSection
           approvedTestimonies={approvedTestimonies}
           loadingCommunity={loadingCommunity}
+          isAdmin={isAdmin}
           onOpenSubmit={openShareTestimonyPage}
           onOpenAdmin={() => setAdminOpen(true)}
         />
@@ -773,7 +834,7 @@ export default function App() {
               onClick={() => setAdminOpen(true)}
               className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer"
             >
-              Admin
+              {isAdmin ? 'Admin Desk' : authUser ? 'Account' : 'Sign In'}
             </button>
           </div>
         </div>
@@ -789,7 +850,7 @@ export default function App() {
       )}
       <AdminModal
         open={adminOpen}
-        onClose={() => setAdminOpen(false)}
+        onClose={closeAdminModal}
         onApprovedChanged={() => void loadApprovedTestimonies()}
       />
     </div>
