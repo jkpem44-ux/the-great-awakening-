@@ -242,7 +242,7 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
                 onClick={onClose}
                 className="inline-flex items-center justify-center px-8 py-3 text-sm font-medium tracking-[0.06em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
               >
-                Enter the Fellowship
+                Continue to Fellowship
               </button>
             </div>
           </div>
