@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, Download, Loader2, MessageCircle, MessageSquare, Phone } from 'lucide-react';
 import { downloadVerifiedPdf } from './utils/downloadPdf';
+import { getActiveChristianSeason } from './utils/seasonalTheme';
 import { Navbar } from './components/Navbar';
 import { ScheduleSection } from './components/ScheduleSection';
 import { TestimoniesSection } from './components/TestimoniesSection';
 import { PdfViewerModal } from './components/PdfViewerModal';
 import { ShareTestimonyPage } from './components/ShareTestimonyPage';
 import { AdminModal } from './components/AdminModal';
+import { SeasonalGreetingModal, SeasonalGreetingStrip } from './components/SeasonalGreeting';
 import { fetchApprovedTestimonies, type TestimonyRecord } from './lib/testimoniesService';
 import {
   FELLOWSHIP_META,
@@ -30,6 +32,35 @@ export default function App() {
   const [crestFailed, setCrestFailed] = useState(false);
   const [pdfStatus, setPdfStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const activeSeason = useMemo(() => getActiveChristianSeason(), []);
+  const [seasonModalOpen, setSeasonModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!activeSeason || isSharePage) return;
+    const storageKey = `ga_season_seen_${activeSeason.yearKey}`;
+    try {
+      if (window.sessionStorage.getItem(storageKey) === '1') return;
+      const timer = window.setTimeout(() => {
+        setSeasonModalOpen(true);
+      }, 450);
+      return () => window.clearTimeout(timer);
+    } catch {
+      const timer = window.setTimeout(() => {
+        setSeasonModalOpen(true);
+      }, 450);
+      return () => window.clearTimeout(timer);
+    }
+  }, [activeSeason, isSharePage]);
+
+  const handleCloseSeasonModal = useCallback(() => {
+    setSeasonModalOpen(false);
+    if (!activeSeason) return;
+    try {
+      window.sessionStorage.setItem(`ga_season_seen_${activeSeason.yearKey}`, '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeSeason]);
 
   useEffect(() => {
     const syncRoute = () => {
@@ -127,6 +158,12 @@ export default function App() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center min-h-[calc(100vh-12rem)] pb-12 md:pb-16">
               {/* Editorial headline column */}
               <div className="lg:col-span-6 text-center lg:text-left">
+                {activeSeason && (
+                  <SeasonalGreetingStrip
+                    season={activeSeason}
+                    onOpenCard={() => setSeasonModalOpen(true)}
+                  />
+                )}
                 <p className="text-xs tracking-[0.16em] text-[#D4AF37]">
                   {FELLOWSHIP_META.fullTitle} · {FELLOWSHIP_META.year}
                 </p>
@@ -662,6 +699,13 @@ export default function App() {
       </footer>
 
       <PdfViewerModal open={pdfOpen} onClose={() => setPdfOpen(false)} />
+      {activeSeason && (
+        <SeasonalGreetingModal
+          season={activeSeason}
+          open={seasonModalOpen}
+          onClose={handleCloseSeasonModal}
+        />
+      )}
       <AdminModal
         open={adminOpen}
         onClose={() => setAdminOpen(false)}

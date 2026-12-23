@@ -1,0 +1,253 @@
+import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
+import { FELLOWSHIP_META } from '../data/fellowshipData';
+import type { ActiveSeason, SeasonMotif } from '../utils/seasonalTheme';
+
+interface SeasonalGreetingStripProps {
+  season: ActiveSeason;
+  onOpenCard: () => void;
+}
+
+interface SeasonalGreetingModalProps {
+  season: ActiveSeason;
+  open: boolean;
+  onClose: () => void;
+}
+
+function SeasonEmblem({ motif, size = 'md' }: { motif: SeasonMotif; size?: 'sm' | 'md' }) {
+  const cls = size === 'sm' ? 'w-4 h-4 text-[#EED486] shrink-0' : 'w-12 h-12 text-[#D4AF37]';
+
+  if (motif === 'star') {
+    return (
+      <svg viewBox="0 0 48 48" fill="none" aria-hidden="true" className={cls}>
+        <path
+          d="M24 2L27.5 18.5L44 22L27.5 25.5L24 46L20.5 25.5L4 22L20.5 18.5L24 2Z"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          fill="rgba(212,175,55,0.14)"
+        />
+        <path
+          d="M15 13L24 22L33 13M15 31L24 22L33 31"
+          stroke="currentColor"
+          strokeWidth="0.9"
+          strokeOpacity="0.65"
+        />
+        <circle cx="24" cy="22" r="2.2" fill="currentColor" />
+      </svg>
+    );
+  }
+
+  if (motif === 'cross') {
+    return (
+      <svg viewBox="0 0 48 48" fill="none" aria-hidden="true" className={cls}>
+        <circle cx="24" cy="24" r="19" stroke="currentColor" strokeWidth="0.9" strokeOpacity="0.35" />
+        <path d="M24 7V41M13 18H35" stroke="currentColor" strokeWidth="1.6" />
+        <path d="M24 14L28 18L24 22L20 18L24 14Z" fill="rgba(212,175,55,0.2)" />
+      </svg>
+    );
+  }
+
+  if (motif === 'flame') {
+    return (
+      <svg viewBox="0 0 48 48" fill="none" aria-hidden="true" className={cls}>
+        <path
+          d="M24 5C29 14 36 18.5 36 28C36 35.2 30.6 41 24 41C17.4 41 12 35.2 12 28C12 21.5 16.5 16.5 20.5 12.5C21.2 17 24.5 18.5 24 5Z"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          fill="rgba(212,175,55,0.14)"
+        />
+        <path
+          d="M24 21C26.5 25 29 27.5 29 31.2C29 34.1 26.8 36.4 24 36.4C21.2 36.4 19 34.1 19 31.2C19 28 21.6 25.4 24 21Z"
+          stroke="currentColor"
+          strokeWidth="1"
+          fill="rgba(238,212,134,0.25)"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 48 48" fill="none" aria-hidden="true" className={cls}>
+      <circle cx="24" cy="24" r="6" stroke="currentColor" strokeWidth="1.35" fill="rgba(212,175,55,0.18)" />
+      <path
+        d="M24 4V13M24 35V44M4 24H13M35 24H44M10 10L16 16M32 32L38 38M38 10L32 16M16 32L10 38"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+const STAR_PARTICLES = [
+  { left: '7%', top: '8%', size: 2.5, delay: '0s', duration: '9s' },
+  { left: '16%', top: '18%', size: 1.8, delay: '1.8s', duration: '11s' },
+  { left: '28%', top: '5%', size: 2, delay: '3.2s', duration: '10s' },
+  { left: '42%', top: '14%', size: 1.6, delay: '0.7s', duration: '12s' },
+  { left: '58%', top: '6%', size: 2.4, delay: '2.4s', duration: '9.5s' },
+  { left: '71%', top: '15%', size: 1.7, delay: '4.1s', duration: '11.5s' },
+  { left: '84%', top: '9%', size: 2.2, delay: '1.1s', duration: '10.5s' },
+  { left: '93%', top: '20%', size: 1.8, delay: '2.9s', duration: '12.5s' },
+];
+
+export function SeasonalGreetingStrip({ season, onOpenCard }: SeasonalGreetingStripProps) {
+  return (
+    <div className="mb-7 md:mb-9 flex justify-center lg:justify-start">
+      <button
+        type="button"
+        onClick={onOpenCard}
+        className="group inline-flex items-center gap-3 px-4 py-2.5 bg-[#12100B]/90 border border-[#D4AF37]/40 hover:border-[#EED486] transition-colors duration-200 text-left cursor-pointer"
+      >
+        <SeasonEmblem motif={season.motif} size="sm" />
+        <span className="text-xs tracking-[0.06em] text-[#F4EFE6]">
+          <span className="text-[#EED486] font-medium">{season.label}</span>
+          <span className="hidden sm:inline text-[#B9B09E]"> · Open our seasonal message</span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetingModalProps) {
+  const [visible, setVisible] = useState(open);
+
+  useEffect(() => {
+    setVisible(open);
+  }, [open]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [visible, onClose]);
+
+  if (!visible) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#070705]/85 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="seasonal-greeting-title"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/50 shadow-2xl">
+        {/* Inner heirloom double-frame border */}
+        <div className="m-2 sm:m-3 border border-[#D4AF37]/25 relative px-6 sm:px-11 py-10 sm:py-12 text-center overflow-hidden">
+          {/* Gentle gold starlight glow */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[420px] h-[280px] rounded-full opacity-25 blur-3xl"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(238,212,134,0.6) 0%, rgba(212,175,55,0.12) 50%, rgba(11,10,8,0) 78%)',
+            }}
+          />
+
+          {/* Subtle falling starlight particles during Christmas / New Year */}
+          {season.showStarlight && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+              {STAR_PARTICLES.map((p, idx) => (
+                <span
+                  key={idx}
+                  className="seasonal-star-particle absolute rounded-full bg-[#EED486]"
+                  style={{
+                    left: p.left,
+                    top: p.top,
+                    width: `${p.size}px`,
+                    height: `${p.size}px`,
+                    animationDelay: p.delay,
+                    animationDuration: p.duration,
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Close button */}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close seasonal greeting"
+            className="absolute top-3 right-3 sm:top-4 sm:right-4 p-2 text-[#B9B09E] hover:text-[#FAF5E9] transition-colors cursor-pointer z-10"
+          >
+            <X className="w-5 h-5" />
+          </button>
+
+          <div className="relative z-10">
+            <div className="flex justify-center">
+              <SeasonEmblem motif={season.motif} />
+            </div>
+
+            <p className="mt-5 text-[11px] tracking-[0.2em] uppercase text-[#D4AF37]">
+              {season.eyebrow}
+            </p>
+
+            <h2
+              id="seasonal-greeting-title"
+              className="mt-3 font-display text-2xl sm:text-3xl md:text-[2.1rem] tracking-[0.04em] text-[#FAF5E9] leading-snug text-balance"
+            >
+              {season.headline}
+            </h2>
+
+            <p className="mt-3 text-sm sm:text-[15px] italic text-[#EED486] max-w-md mx-auto">
+              {season.greetingLine}
+            </p>
+
+            <div className="my-7 flex items-center justify-center gap-3" aria-hidden="true">
+              <span className="h-px w-12 bg-[#D4AF37]/40" />
+              <span className="w-1.5 h-1.5 rotate-45 border border-[#D4AF37]/75" />
+              <span className="h-px w-12 bg-[#D4AF37]/40" />
+            </div>
+
+            <div className="space-y-4 text-[14.5px] sm:text-[15.5px] leading-[1.82] text-[#E6DFD2] max-w-xl mx-auto">
+              {season.message.map((paragraph, index) => (
+                <p key={index}>{paragraph}</p>
+              ))}
+            </div>
+
+            <blockquote className="mt-7 pt-6 border-t border-[#D4AF37]/25 max-w-lg mx-auto">
+              <p className="text-sm italic leading-relaxed text-[#EED486]">“{season.scripture}”</p>
+              <footer className="mt-2 text-[11px] tracking-[0.16em] uppercase text-[#B9B09E]">
+                {season.scriptureRef}
+              </footer>
+            </blockquote>
+
+            <div className="mt-7 text-xs text-[#CFC7B6]">
+              <p className="font-display tracking-[0.12em] text-[#FAF5E9] uppercase">
+                With Love · {FELLOWSHIP_META.leader}
+              </p>
+              <p className="mt-1 tracking-[0.08em] text-[#A99F8D]">
+                {FELLOWSHIP_META.fullTitle}
+              </p>
+            </div>
+
+            <div className="mt-8">
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center justify-center px-8 py-3 text-sm font-medium tracking-[0.06em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
+              >
+                Enter the Fellowship
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

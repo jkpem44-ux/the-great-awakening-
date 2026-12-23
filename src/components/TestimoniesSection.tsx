@@ -14,6 +14,19 @@ interface TestimoniesSectionProps {
   onOpenAdmin: () => void;
 }
 
+function formatRecordedDate(ts: { toDate: () => Date } | null | undefined): string | undefined {
+  if (!ts) return undefined;
+  try {
+    return ts.toDate().toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 export function TestimoniesSection({
   approvedTestimonies,
   loadingCommunity,
@@ -33,6 +46,7 @@ export function TestimoniesSection({
         paragraphs: splitTestimonyParagraphs(record.body),
         photoUrl: record.photoUrl || undefined,
         isCommunity: true,
+        recordedDate: formatRecordedDate(record.createdAt),
       })),
     [approvedTestimonies]
   );
@@ -76,6 +90,11 @@ export function TestimoniesSection({
               {item.name}
             </h3>
             <p className="mt-1 text-xs tracking-[0.06em] text-[#6B6257]">{item.role}</p>
+            {item.recordedDate && (
+              <p className="mt-1 text-[11px] tracking-[0.05em] text-[#7F5E10] tabular-nums">
+                Recorded {item.recordedDate}
+              </p>
+            )}
           </div>
         </div>
 
