@@ -1,0 +1,9 @@
+/assets/video/*.mp4
+  Content-Type: video/mp4
+  Accept-Ranges: bytes
+  Cache-Control: public, max-age=3600
+
+/assets/booklet/*.pdf
+  Content-Type: application/pdf
+  Accept-Ranges: bytes
+  Cache-Control: public, max-age=3600

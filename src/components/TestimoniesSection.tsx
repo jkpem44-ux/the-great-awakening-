@@ -125,7 +125,7 @@ export function TestimoniesSection({
           Lives Impacted Through the Fellowship
         </h3>
         <p className="mt-3 text-[15px] leading-relaxed text-[#575049]">
-          Separate from our five founding testimonies, these accounts come from brothers and
+          Separate from our six founding testimonies, these accounts come from brothers and
           sisters touched by The Great Awakening Fellowship as the ministry has grown — reviewed
           and approved by our leadership before appearing here.
         </p>
@@ -195,7 +195,7 @@ export function TestimoniesSection({
                     : 'text-[#575049] hover:text-[#1C1917] border border-[#D9D1C2] hover:border-[#7F5E10]/50'
                 }`}
               >
-                Founding Five ({TESTIMONIES.length})
+                Founding Six ({TESTIMONIES.length})
               </button>
               <button
                 type="button"

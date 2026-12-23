@@ -529,7 +529,7 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
       {/* Quiet footer */}
       <footer className="bg-[#070705] text-[#9E9484] border-t border-white/10 py-8 px-6 text-center text-xs">
         <p className="font-display tracking-[0.12em] text-[#E8DFCE]">
-          {FELLOWSHIP_META.fullTitle} @2026
+          {FELLOWSHIP_META.fullTitle} @{FELLOWSHIP_META.year}
         </p>
         <p className="mt-1">
           {FELLOWSHIP_META.leader} · {FELLOWSHIP_META.leaderPhone}

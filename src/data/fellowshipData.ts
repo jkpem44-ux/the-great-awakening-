@@ -21,10 +21,12 @@ export interface TestimonyItem {
   recordedDate?: string;
 }
 
+export const CURRENT_YEAR = String(new Date().getFullYear());
+
 export const FELLOWSHIP_META = {
   fullTitle: 'The Great Awakening Fellowship',
   shortTitle: 'Great Awakening',
-  year: '2026',
+  year: CURRENT_YEAR,
   motto: ['Arise', 'Revive', 'Impact'],
   scriptureQuote: 'I will pour out my Spirit on all people...',
   scriptureRef: 'Joel 2:28',
@@ -33,14 +35,15 @@ export const FELLOWSHIP_META = {
   leaderTelHref: 'tel:+256759667283',
   leaderSmsHref: 'sms:+256759667283',
   leaderWhatsappHref: 'https://wa.me/256759667283',
-  introVideoUrl: '/assets/video/gaf_welcome_v2.mp4',
+  introVideoUrl: '/assets/video/gaf_welcome_v3.mp4',
   introVideoPoster: '/assets/video/gaf_poster.jpg',
+  introVideoFilename: 'The_Great_Awakening_Welcome_Film.mp4',
   foundedDate: '20 December 2025',
   meetingTime: '9:30 PM – 10:30 PM',
   meetingDaysShort: 'Mon, Tue, Wed, Fri & Sat',
   emblemImage: '/assets/emblem/ga_emblem.jpg',
   crestImage: '/assets/emblem/ga_emblem.jpg',
-  pdfUrl: '/assets/booklet/the-great-awakening-fellowship-2026-v3.pdf',
+  pdfUrl: '/assets/booklet/the-great-awakening-fellowship-2026-v4.pdf',
   pdfFilename: 'The_Great_Awakening_Fellowship_2026.pdf',
   bookletPages: [
     '/assets/booklet/pages/page-1.jpg',
@@ -51,6 +54,7 @@ export const FELLOWSHIP_META = {
     '/assets/booklet/pages/page-6.jpg',
     '/assets/booklet/pages/page-7.jpg',
     '/assets/booklet/pages/page-8.jpg',
+    '/assets/booklet/pages/page-9.jpg',
   ],
 };
 
@@ -217,14 +221,27 @@ export const TESTIMONIES: TestimonyItem[] = [
     ],
   },
   {
-    id: 'pervin',
+    id: 'parvin',
     number: '05',
-    name: 'Pervin',
+    name: 'Parvin',
     role: 'Fellowship Member',
     excerpt:
       'The Word I have always been hearing has helped me overcome temptations and difficulties. Indeed it has always awakened my spirit.',
     paragraphs: [
-      'My name is Pervin and I thank God for ever since I joined The Great Awakening, my life never stayed the same. I’ve been transformed and elevated spiritually. The Word I have always been hearing has helped me overcome temptations and difficulties. Indeed it has always awakened my spirit. Glory be to God.',
+      'My name is Parvin and I thank God for ever since I joined The Great Awakening, my life never stayed the same. I’ve been transformed and elevated spiritually. The Word I have always been hearing has helped me overcome temptations and difficulties. Indeed it has always awakened my spirit. Glory be to God.',
+    ],
+  },
+  {
+    id: 'leila',
+    number: '06',
+    name: 'Leila',
+    role: 'Fellowship Member',
+    excerpt:
+      'What started as a journey of confusion has gradually become a journey of knowing Him, growing in faith and discovering more about His purpose for my life.',
+    paragraphs: [
+      'My name is Leila and I am a young girl called by God to serve Him. My journey began in Senior One, Term Two, when I started experiencing things I did not understand. I had unusual dreams, saw events before they happened and encountered spiritual experiences I could not explain because I knew little about spiritual matters. I often felt misunderstood and my stubbornness sometimes made it hard for others to listen. However, in the middle of it, I had two prayer requests: that God would help me complete S.1 and lead me to a new school, and that He would connect me with people who would help me grow spiritually and know Him better.',
+      'One thing I am grateful to God for is that He answered my prayers by connecting me with the right people who would help me grow. I have learned that some relationships are divine connections through which God helps us understand our calling and become more grounded in Him. Ever since I met them and began fellowshipping in The Great Awakening, my life has not remained the same. My spiritual life has experienced a great transformation. I have witnessed miracles, seen the hand of God upon my life and experienced the move of the Holy Spirit during our fellowships, through the teachings of Min. Joel, prayers and fellowship. I have come to understand God more deeply. I have also realized that there is so much more to knowing Him than I once understood.',
+      'Looking back, I can only say that God has been faithful. What started as a journey of confusion has gradually become a journey of knowing Him, growing in faith and discovering more about His purpose for my life. All the glory belongs to Him.',
     ],
   },
 ];
@@ -240,5 +257,5 @@ export const LEADER_MESSAGE = {
     'I am a living testimony that God can use anyone despite their age, and God is calling you today. As you become part of The Great Awakening you become part of a Global move of God that is going to impact nations. Lastly, if you want to see God in your life, live Holy, obey Him and you shall eat the good of the land. Thank you.',
   ],
   closing: 'Minister Joel Mugalya',
-  closingSub: 'The Great Awakening Fellowship · 2026',
+  closingSub: `The Great Awakening Fellowship · ${CURRENT_YEAR}`,
 };

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, Download, Loader2, MessageCircle, MessageSquare, Phone } from 'lucide-react';
 import { downloadVerifiedPdf } from './utils/downloadPdf';
+import { downloadVerifiedVideo } from './utils/downloadVideo';
 import { getActiveChristianSeason } from './utils/seasonalTheme';
 import { Navbar } from './components/Navbar';
 import { ScheduleSection } from './components/ScheduleSection';
@@ -32,8 +33,15 @@ export default function App() {
   const [crestFailed, setCrestFailed] = useState(false);
   const [pdfStatus, setPdfStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [videoStatus, setVideoStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
+  const [videoProgress, setVideoProgress] = useState<number | null>(null);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const activeSeason = useMemo(() => getActiveChristianSeason(), []);
   const [seasonModalOpen, setSeasonModalOpen] = useState(false);
+
+  useEffect(() => {
+    document.title = `${FELLOWSHIP_META.fullTitle} @${FELLOWSHIP_META.year} — Arise · Revive · Impact`;
+  }, []);
 
   useEffect(() => {
     if (!activeSeason || isSharePage) return;
@@ -121,6 +129,30 @@ export default function App() {
     } else {
       setPdfStatus('error');
       setPdfError(result.error ?? 'Could not download PDF.');
+    }
+  };
+
+  const handleDownloadVideo = async () => {
+    if (videoStatus === 'loading') return;
+    setVideoStatus('loading');
+    setVideoProgress(0);
+    setVideoError(null);
+    const result = await downloadVerifiedVideo(
+      FELLOWSHIP_META.introVideoUrl,
+      FELLOWSHIP_META.introVideoFilename,
+      (percent) => setVideoProgress(percent)
+    );
+    if (result.ok) {
+      setVideoStatus('done');
+      setVideoProgress(100);
+      window.setTimeout(() => {
+        setVideoStatus('idle');
+        setVideoProgress(null);
+      }, 3000);
+    } else {
+      setVideoStatus('error');
+      setVideoProgress(null);
+      setVideoError(result.error ?? 'Could not download video.');
     }
   };
 
@@ -332,12 +364,61 @@ export default function App() {
               >
                 Your browser does not support embedded video playback. You can download the video
                 directly from{' '}
-                <a href={FELLOWSHIP_META.introVideoUrl} className="underline text-[#EED486]">
+                <a
+                  href={FELLOWSHIP_META.introVideoUrl}
+                  download={FELLOWSHIP_META.introVideoFilename}
+                  className="underline text-[#EED486]"
+                >
                   here
                 </a>
                 .
               </video>
             </div>
+
+            <div className="mt-5 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-[#D4AF37]/15 pt-5">
+              <p className="text-xs tracking-[0.06em] text-[#A99F8D] text-center sm:text-left">
+                HD 720p · 4 min 10 sec · 10.6 MB MP4
+              </p>
+
+              <button
+                type="button"
+                onClick={handleDownloadVideo}
+                disabled={videoStatus === 'loading'}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm tracking-[0.04em] text-[#E8DFCE] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:text-white disabled:opacity-75 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {videoStatus === 'loading' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    {videoProgress !== null
+                      ? `Downloading Video (${videoProgress}%)...`
+                      : 'Downloading Video...'}
+                  </>
+                ) : videoStatus === 'done' ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    Video Downloaded
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-4 h-4" />
+                    Download Welcome Video (MP4)
+                  </>
+                )}
+              </button>
+            </div>
+
+            {videoStatus === 'error' && videoError && (
+              <p role="alert" className="mt-3 text-xs text-[#F5D0B5] text-center sm:text-right">
+                {videoError}{' '}
+                <a
+                  href={FELLOWSHIP_META.introVideoUrl}
+                  download={FELLOWSHIP_META.introVideoFilename}
+                  className="underline text-[#FDE68A] hover:text-white"
+                >
+                  Direct MP4 link
+                </a>
+              </p>
+            )}
           </div>
         </section>
 
@@ -650,7 +731,7 @@ export default function App() {
         <div className="max-w-6xl mx-auto px-6 md:px-10 flex flex-col md:flex-row items-center justify-between gap-6 text-xs">
           <div className="text-center md:text-left">
             <p className="font-display tracking-[0.12em] text-[#E8DFCE]">
-              {FELLOWSHIP_META.fullTitle} @2026
+              {FELLOWSHIP_META.fullTitle} @{FELLOWSHIP_META.year}
             </p>
             <p className="mt-1 text-[#9E9484]">
               {FELLOWSHIP_META.leader} ·{' '}
