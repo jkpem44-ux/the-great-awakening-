@@ -64,7 +64,7 @@
     },
     "TestimonyMeta": {
       "title": "TestimonyMeta",
-      "description": "Private admin-only intake details submitted alongside a testimony (age, how they heard about the fellowship, and who invited them).",
+      "description": "Private admin-only intake details submitted alongside a testimony (age, phone number, email address, how they heard about the fellowship, and who invited them).",
       "type": "object",
       "properties": {
         "age": {
@@ -72,6 +72,20 @@
           "description": "Age of the person submitting the testimony (compulsory, 5–120).",
           "minimum": 5,
           "maximum": 120
+        },
+        "phone": {
+          "type": "string",
+          "description": "Phone number for private fellowship outreach (compulsory, admin-only).",
+          "pattern": "^\\+?[0-9\\s()\\-]{7,30}$",
+          "minLength": 7,
+          "maxLength": 30
+        },
+        "email": {
+          "type": "string",
+          "description": "Lowercase email address for private fellowship outreach (compulsory, admin-only).",
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$",
+          "minLength": 5,
+          "maxLength": 254
         },
         "howHeard": {
           "type": "string",
@@ -91,7 +105,7 @@
           "description": "Server timestamp matching the paired testimony submission (immutable)."
         }
       },
-      "required": ["age", "howHeard", "invitedBy", "createdAt"]
+      "required": ["age", "phone", "email", "howHeard", "invitedBy", "createdAt"]
     },
     "AdminMember": {
       "title": "AdminMember",

@@ -26,7 +26,7 @@ export function TestimoniesSection({
     () =>
       approvedTestimonies.map((record, index) => ({
         id: `community-${record.id}`,
-        number: String(TESTIMONIES.length + index + 1).padStart(2, '0'),
+        number: String(index + 1).padStart(2, '0'),
         name: record.name,
         role: record.role || 'Fellowship Member',
         excerpt: deriveExcerpt(record.body, record.excerpt),
@@ -43,12 +43,12 @@ export function TestimoniesSection({
   );
 
   const effectiveActiveId =
-    activeId === 'all' || allTestimonies.some((t) => t.id === activeId) ? activeId : 'all';
-
-  const visibleTestimonies =
-    effectiveActiveId === 'all'
-      ? allTestimonies
-      : allTestimonies.filter((t) => t.id === effectiveActiveId);
+    activeId === 'all' ||
+    activeId === 'group-founding' ||
+    (activeId === 'group-impact' && communityTestimonies.length > 0) ||
+    allTestimonies.some((t) => t.id === activeId)
+      ? activeId
+      : 'all';
 
   const renderTestimonyArticle = (item: TestimonyItem) => (
     <article
@@ -57,9 +57,9 @@ export function TestimoniesSection({
     >
       <div className="lg:col-span-4 lg:sticky lg:top-24">
         <p className="text-xs tracking-[0.12em] text-[#7F5E10] tabular-nums">
-          Testimony {item.number}
+          {item.isCommunity ? `Impact Story ${item.number}` : `Testimony ${item.number}`}
           {item.isCommunity && (
-            <span className="text-[#6B6257] tracking-[0.06em]"> · Shared by a Group Member</span>
+            <span className="text-[#6B6257] tracking-[0.06em]"> · Beyond the Beginning</span>
           )}
         </p>
 
@@ -96,6 +96,34 @@ export function TestimoniesSection({
     </article>
   );
 
+  const renderImpactGroup = (items: TestimonyItem[]) => (
+    <div className="mt-14 bg-[#FAF8F3] border border-[#D4AF37]/35 px-6 sm:px-10 md:px-12 py-12 md:py-14">
+      <div className="max-w-2xl pb-8 border-b border-[#D9D1C2]">
+        <p className="text-xs tracking-[0.16em] uppercase text-[#7F5E10]">
+          Beyond the Beginning · Ongoing Impact
+        </p>
+        <h3 className="mt-3 font-display text-2xl md:text-3xl tracking-[0.03em] text-[#1C1917] text-balance">
+          Lives Impacted Through the Fellowship
+        </h3>
+        <p className="mt-3 text-[15px] leading-relaxed text-[#575049]">
+          Separate from our five founding testimonies, these accounts come from brothers and
+          sisters touched by The Great Awakening Fellowship as the ministry has grown — reviewed
+          and approved by our leadership before appearing here.
+        </p>
+      </div>
+
+      <div className="divide-y divide-[#E4DDD0]">
+        {items.map((item) => renderTestimonyArticle(item))}
+      </div>
+    </div>
+  );
+
+  const showFoundingGroup = effectiveActiveId === 'all' || effectiveActiveId === 'group-founding';
+  const showImpactGroup =
+    communityTestimonies.length > 0 &&
+    (effectiveActiveId === 'all' || effectiveActiveId === 'group-impact');
+  const selectedSingle = allTestimonies.find((t) => t.id === effectiveActiveId) ?? null;
+
   return (
     <section
       id="testimonies"
@@ -110,8 +138,8 @@ export function TestimoniesSection({
             Testimonies and Impact Made So Far
           </h2>
           <p className="mt-4 text-[15px] leading-relaxed text-[#575049]">
-            Unabridged accounts from our leader and fellowship members — sharing how God has met
-            them through prayer, friendship, deliverance and the Word.
+            Unabridged accounts from our leader and founding fellowship members — followed by a
+            separate collection of stories from lives impacted as the fellowship continues to grow.
           </p>
         </div>
 
@@ -132,9 +160,42 @@ export function TestimoniesSection({
                 : 'text-[#575049] hover:text-[#1C1917] border border-[#D9D1C2] hover:border-[#7F5E10]/50'
             }`}
           >
-            All Testimonies ({allTestimonies.length})
+            All ({allTestimonies.length})
           </button>
-          {allTestimonies.map((t) => {
+
+          {communityTestimonies.length > 0 && (
+            <>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveActiveId === 'group-founding'}
+                onClick={() => setActiveId('group-founding')}
+                className={`px-3.5 py-2 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  effectiveActiveId === 'group-founding'
+                    ? 'bg-[#1C1917] text-[#FAF8F3] font-medium'
+                    : 'text-[#575049] hover:text-[#1C1917] border border-[#D9D1C2] hover:border-[#7F5E10]/50'
+                }`}
+              >
+                Founding Five ({TESTIMONIES.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveActiveId === 'group-impact'}
+                onClick={() => setActiveId('group-impact')}
+                className={`px-3.5 py-2 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  effectiveActiveId === 'group-impact'
+                    ? 'bg-[#7F5E10] text-[#FAF8F3] font-medium'
+                    : 'text-[#7F5E10] hover:text-[#1C1917] border border-[#D4AF37]/50 hover:border-[#7F5E10]'
+                }`}
+              >
+                Lives Impacted ({communityTestimonies.length})
+              </button>
+              <span aria-hidden="true" className="hidden sm:inline-block h-5 w-px bg-[#D9D1C2] mx-1" />
+            </>
+          )}
+
+          {TESTIMONIES.map((t) => {
             const active = effectiveActiveId === t.id;
             return (
               <button
@@ -153,6 +214,7 @@ export function TestimoniesSection({
               </button>
             );
           })}
+
           {loadingCommunity && (
             <span className="inline-flex items-center gap-1.5 px-2 text-xs text-[#7A7063]">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -162,53 +224,50 @@ export function TestimoniesSection({
         </div>
 
         {/* Anthology list */}
-        {effectiveActiveId === 'all' ? (
-          <>
+        {selectedSingle ? (
+          selectedSingle.isCommunity ? (
+            renderImpactGroup([selectedSingle])
+          ) : (
             <div className="divide-y divide-[#D9D1C2]">
-              {TESTIMONIES.map((item) => renderTestimonyArticle(item))}
+              {renderTestimonyArticle(selectedSingle)}
             </div>
-
-            {communityTestimonies.length > 0 && (
-              <div className="mt-4 pt-12 border-t border-[#C9C0B0]">
-                <div className="max-w-2xl pb-4">
-                  <p className="text-xs tracking-[0.14em] uppercase text-[#7F5E10]">
-                    From Our Fellowship Family
+          )
+        ) : (
+          <>
+            {showFoundingGroup && (
+              <div>
+                <div className="pt-8 pb-2 flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-xs tracking-[0.14em] uppercase text-[#6B6257]">
+                    From the Beginning · Founding Witnesses
                   </p>
-                  <h3 className="mt-2 font-display text-2xl md:text-3xl tracking-[0.03em] text-[#1C1917]">
-                    Added by Members of the Group
-                  </h3>
-                  <p className="mt-2 text-sm leading-relaxed text-[#575049]">
-                    Testimonies submitted by fellow members of The Great Awakening and approved by
-                    our admins before appearing here.
-                  </p>
+                  <span className="text-xs text-[#7A7063] tabular-nums">
+                    Testimonies 01 – {String(TESTIMONIES.length).padStart(2, '0')}
+                  </span>
                 </div>
-
                 <div className="divide-y divide-[#D9D1C2]">
-                  {communityTestimonies.map((item) => renderTestimonyArticle(item))}
+                  {TESTIMONIES.map((item) => renderTestimonyArticle(item))}
                 </div>
               </div>
             )}
+
+            {showImpactGroup && renderImpactGroup(communityTestimonies)}
           </>
-        ) : (
-          <div className="divide-y divide-[#D9D1C2]">
-            {visibleTestimonies.map((item) => renderTestimonyArticle(item))}
-          </div>
         )}
 
         {/* Dedicated invitation card below testimonies — takes visitors to the separate Record Testimony page */}
-        <div className="mt-8 bg-[#FAF8F3] border border-[#D4AF37]/45 p-7 sm:p-10 md:p-12">
+        <div className="mt-12 bg-[#FAF8F3] border border-[#D4AF37]/45 p-7 sm:p-10 md:p-12">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">
             <div className="max-w-xl">
               <p className="text-xs tracking-[0.14em] uppercase text-[#7F5E10]">
-                Add Your Voice · Living Witnesses
+                Add Your Voice · Lives Impacted
               </p>
               <h3 className="mt-3 font-display text-2xl sm:text-3xl tracking-[0.03em] text-[#1C1917] leading-snug text-balance">
                 Record Your Own Testimony
               </h3>
               <p className="mt-3 text-[15px] leading-relaxed text-[#575049]">
-                Has the Lord touched your life through The Great Awakening Fellowship? Tap below to
-                open our testimony page and share your story. Every submission stays private until
-                reviewed and approved by our admins.
+                Has the Lord touched your life through The Great Awakening Fellowship? Share your
+                story to appear in our separate <span className="text-[#1C1917]">Lives Impacted</span>{' '}
+                collection. Every submission stays private until reviewed and approved by our admins.
               </p>
             </div>
 
@@ -229,7 +288,7 @@ export function TestimoniesSection({
           </div>
 
           <div className="mt-8 pt-5 border-t border-[#E4DDD0] flex flex-wrap items-center justify-between gap-4 text-xs text-[#6B6257]">
-            <span>Photo optional · Age and referral details kept private for admins</span>
+            <span>Photo optional · Phone, email, age &amp; referral details kept private for admins</span>
             <button
               type="button"
               onClick={onOpenAdmin}

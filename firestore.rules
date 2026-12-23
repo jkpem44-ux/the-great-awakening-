@@ -36,6 +36,10 @@ service cloud.firestore {
       return email is string && email.size() >= 5 && email.size() <= 254 && email.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
     }
 
+    function isValidPhone(phone) {
+      return phone is string && phone.size() >= 7 && phone.size() <= 30 && phone.matches('^\\+?[0-9\\s()\\-]{7,30}$');
+    }
+
     function isValidPhotoUrl(data) {
       return !('photoUrl' in data.keys()) || (
         data.photoUrl is string &&
@@ -101,16 +105,20 @@ service cloud.firestore {
     }
 
     function isValidTestimonyMetaCreate(data) {
-      return data.keys().hasAll(['age', 'howHeard', 'invitedBy', 'createdAt']) &&
-             data.keys().hasOnly(['age', 'howHeard', 'invitedBy', 'createdAt']) &&
+      return data.keys().hasAll(['age', 'phone', 'email', 'howHeard', 'invitedBy', 'createdAt']) &&
+             data.keys().hasOnly(['age', 'phone', 'email', 'howHeard', 'invitedBy', 'createdAt']) &&
              isValidTestimonyMetaFields(data) &&
+             isValidPhone(data.phone) &&
+             isValidEmail(data.email) &&
              data.createdAt == request.time;
     }
 
     function isValidTestimonyMetaUpdate(data) {
       return data.keys().hasAll(['age', 'howHeard', 'invitedBy', 'createdAt']) &&
-             data.keys().hasOnly(['age', 'howHeard', 'invitedBy', 'createdAt']) &&
-             isValidTestimonyMetaFields(data);
+             data.keys().hasOnly(['age', 'phone', 'email', 'howHeard', 'invitedBy', 'createdAt']) &&
+             isValidTestimonyMetaFields(data) &&
+             (!('phone' in data.keys()) || isValidPhone(data.phone)) &&
+             (!('email' in data.keys()) || isValidEmail(data.email));
     }
 
     function isValidAdminMember(data, docId) {
@@ -161,7 +169,7 @@ service cloud.firestore {
     }
 
     // ---------- /testimonyMeta/{testimonyId} ----------
-    // Private intake metadata (age, howHeard, invitedBy) — strictly readable ONLY by verified admins.
+    // Private intake metadata (age, phone, email, howHeard, invitedBy) — strictly readable ONLY by verified admins.
     // Public creation must be paired atomically with a valid /testimonies/{testimonyId} doc via existsAfter.
     match /testimonyMeta/{testimonyId} {
       allow get: if isSignedIn() && isValidId(testimonyId) && isAdmin();
@@ -175,7 +183,7 @@ service cloud.firestore {
         isValidId(testimonyId) &&
         isValidTestimonyMetaUpdate(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['age', 'howHeard', 'invitedBy']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['age', 'phone', 'email', 'howHeard', 'invitedBy']) &&
         isAdmin();
 
       allow delete: if isSignedIn() && isValidId(testimonyId) && isAdmin();

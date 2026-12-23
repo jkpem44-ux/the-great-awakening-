@@ -29,6 +29,10 @@ export const TESTIMONY_LIMITS = {
   PHOTO_MAX: 180000,
   AGE_MIN: 5,
   AGE_MAX: 120,
+  PHONE_MIN: 7,
+  PHONE_MAX: 30,
+  EMAIL_MIN: 5,
+  EMAIL_MAX: 254,
   HOW_HEARD_MIN: 2,
   HOW_HEARD_MAX: 200,
   INVITED_BY_MIN: 2,
@@ -43,6 +47,7 @@ export const ADMIN_LIMITS = {
 } as const;
 
 export const EMAIL_PATTERN = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
+export const PHONE_PATTERN = /^\+?[0-9\s()\-]{7,30}$/;
 export const SAFE_ID_PATTERN = /^[a-zA-Z0-9_\-]+$/;
 export const PHOTO_URL_PATTERN = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -64,6 +69,8 @@ export interface TestimonyRecord {
 
 export interface TestimonyMetaRecord {
   age: number;
+  phone: string;
+  email: string;
   howHeard: string;
   invitedBy: string;
   createdAt: Timestamp | null;
@@ -79,6 +86,8 @@ export interface AdminMemberRecord {
 export interface SubmitTestimonyInput {
   name: string;
   age: string;
+  phone: string;
+  email: string;
   howHeard: string;
   invitedBy: string;
   body: string;
@@ -192,6 +201,8 @@ export function validateSubmissionInput(input: SubmitTestimonyInput): string | n
   const name = normalizeTestimonyText(input.name, TESTIMONY_LIMITS.NAME_MAX);
   const ageTrimmed = input.age.trim();
   const ageNum = Number(ageTrimmed);
+  const phone = input.phone.trim();
+  const email = input.email.trim().toLowerCase();
   const howHeard = normalizeTestimonyText(input.howHeard, TESTIMONY_LIMITS.HOW_HEARD_MAX);
   const invitedBy = normalizeTestimonyText(input.invitedBy, TESTIMONY_LIMITS.INVITED_BY_MAX);
   const body = normalizeTestimonyText(input.body, TESTIMONY_LIMITS.BODY_MAX);
@@ -202,6 +213,20 @@ export function validateSubmissionInput(input: SubmitTestimonyInput): string | n
   }
   if (!ageTrimmed || !Number.isInteger(ageNum) || ageNum < TESTIMONY_LIMITS.AGE_MIN || ageNum > TESTIMONY_LIMITS.AGE_MAX) {
     return `Please enter your age as a whole number between ${TESTIMONY_LIMITS.AGE_MIN} and ${TESTIMONY_LIMITS.AGE_MAX}.`;
+  }
+  if (
+    phone.length < TESTIMONY_LIMITS.PHONE_MIN ||
+    phone.length > TESTIMONY_LIMITS.PHONE_MAX ||
+    !PHONE_PATTERN.test(phone)
+  ) {
+    return 'Please enter a valid phone number (include country code if outside Uganda, e.g. +256759667283).';
+  }
+  if (
+    email.length < TESTIMONY_LIMITS.EMAIL_MIN ||
+    email.length > TESTIMONY_LIMITS.EMAIL_MAX ||
+    !EMAIL_PATTERN.test(email)
+  ) {
+    return 'Please enter a valid email address.';
   }
   if (howHeard.length < TESTIMONY_LIMITS.HOW_HEARD_MIN) {
     return 'Please tell us how you got to know about The Great Awakening Fellowship.';
@@ -290,6 +315,8 @@ export async function submitTestimony(input: SubmitTestimonyInput): Promise<stri
     TESTIMONY_LIMITS.ROLE_MAX
   );
   const age = Number(input.age.trim());
+  const phone = input.phone.trim();
+  const email = input.email.trim().toLowerCase();
   const howHeard = normalizeTestimonyText(input.howHeard, TESTIMONY_LIMITS.HOW_HEARD_MAX);
   const invitedBy = normalizeTestimonyText(input.invitedBy, TESTIMONY_LIMITS.INVITED_BY_MAX);
   const body = normalizeTestimonyText(input.body, TESTIMONY_LIMITS.BODY_MAX);
@@ -317,6 +344,8 @@ export async function submitTestimony(input: SubmitTestimonyInput): Promise<stri
     batch.set(doc(db, TESTIMONIES_COLLECTION, docId), testimonyPayload);
     batch.set(doc(db, TESTIMONY_META_COLLECTION, docId), {
       age,
+      phone,
+      email,
       howHeard,
       invitedBy,
       createdAt: serverTimestamp(),
@@ -374,6 +403,8 @@ export async function fetchAllTestimonyMetaAdmin(): Promise<Record<string, Testi
       const data = docSnap.data() as Record<string, unknown>;
       map[docSnap.id] = {
         age: typeof data.age === 'number' ? data.age : 0,
+        phone: typeof data.phone === 'string' ? data.phone : '',
+        email: typeof data.email === 'string' ? data.email : '',
         howHeard: typeof data.howHeard === 'string' ? data.howHeard : '',
         invitedBy: typeof data.invitedBy === 'string' ? data.invitedBy : '',
         createdAt: data.createdAt instanceof Timestamp ? data.createdAt : null,

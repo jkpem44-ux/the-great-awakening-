@@ -4,6 +4,9 @@ import {
   Check,
   Loader2,
   LogOut,
+  Mail,
+  MessageCircle,
+  Phone,
   RefreshCw,
   ShieldCheck,
   Trash2,
@@ -734,34 +737,94 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                             </div>
 
                             {/* Private admin-only submission details */}
-                            {testimonyMetaMap[selectedRecord.id] && (
-                              <div className="bg-[#FAF8F3] border border-[#E4DDD0] p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                                <div>
-                                  <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
-                                    Age (Private)
-                                  </span>
-                                  <span className="mt-1 block text-sm font-medium text-[#1C1917] tabular-nums">
-                                    {testimonyMetaMap[selectedRecord.id].age}
-                                  </span>
+                            {testimonyMetaMap[selectedRecord.id] && (() => {
+                              const meta = testimonyMetaMap[selectedRecord.id];
+                              const waDigits = meta.phone ? meta.phone.replace(/[^\d]/g, '') : '';
+                              return (
+                                <div className="bg-[#FAF8F3] border border-[#E4DDD0] p-4 space-y-4 text-xs">
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                    <div>
+                                      <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
+                                        Age (Private)
+                                      </span>
+                                      <span className="mt-1 block text-sm font-medium text-[#1C1917] tabular-nums">
+                                        {meta.age}
+                                      </span>
+                                    </div>
+                                    <div>
+                                      <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
+                                        How They Heard
+                                      </span>
+                                      <span className="mt-1 block text-sm text-[#1C1917]">
+                                        {meta.howHeard}
+                                      </span>
+                                    </div>
+                                    <div>
+                                      <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
+                                        Brought By
+                                      </span>
+                                      <span className="mt-1 block text-sm text-[#1C1917]">
+                                        {meta.invitedBy}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  {(meta.phone || meta.email) && (
+                                    <div className="pt-3 border-t border-[#E4DDD0] grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                      <div>
+                                        <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
+                                          Phone (Private Outreach)
+                                        </span>
+                                        {meta.phone ? (
+                                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                            <a
+                                              href={`tel:${meta.phone.replace(/[^\d+]/g, '')}`}
+                                              className="inline-flex items-center gap-1.5 text-sm font-medium text-[#1C1917] hover:text-[#7F5E10] tabular-nums"
+                                            >
+                                              <Phone className="w-3.5 h-3.5 text-[#7F5E10]" />
+                                              {meta.phone}
+                                            </a>
+                                            {waDigits.length >= 7 && (
+                                              <a
+                                                href={`https://wa.me/${waDigits}`}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.06em] text-[#3F6212] hover:underline"
+                                              >
+                                                <MessageCircle className="w-3 h-3" />
+                                                WhatsApp
+                                              </a>
+                                            )}
+                                          </div>
+                                        ) : (
+                                          <span className="mt-1 block text-sm text-[#8B8174]">
+                                            Not provided
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div>
+                                        <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
+                                          Email (Private Outreach)
+                                        </span>
+                                        {meta.email ? (
+                                          <a
+                                            href={`mailto:${meta.email}`}
+                                            className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-[#1C1917] hover:text-[#7F5E10] break-all"
+                                          >
+                                            <Mail className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />
+                                            {meta.email}
+                                          </a>
+                                        ) : (
+                                          <span className="mt-1 block text-sm text-[#8B8174]">
+                                            Not provided
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
-                                <div>
-                                  <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
-                                    How They Heard
-                                  </span>
-                                  <span className="mt-1 block text-sm text-[#1C1917]">
-                                    {testimonyMetaMap[selectedRecord.id].howHeard}
-                                  </span>
-                                </div>
-                                <div>
-                                  <span className="block uppercase tracking-[0.08em] text-[#7A7063]">
-                                    Brought By
-                                  </span>
-                                  <span className="mt-1 block text-sm text-[#1C1917]">
-                                    {testimonyMetaMap[selectedRecord.id].invitedBy}
-                                  </span>
-                                </div>
-                              </div>
-                            )}
+                              );
+                            })()}
 
                             {/* Optional submitted photo preview */}
                             {editPhotoUrl && (

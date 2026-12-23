@@ -39,7 +39,7 @@ export const FELLOWSHIP_META = {
   meetingDaysShort: 'Mon, Tue, Wed, Fri & Sat',
   emblemImage: '/assets/emblem/ga_emblem.jpg',
   crestImage: '/assets/emblem/ga_emblem.jpg',
-  pdfUrl: '/assets/booklet/the-great-awakening-fellowship-2026-v2.pdf',
+  pdfUrl: '/assets/booklet/the-great-awakening-fellowship-2026-v3.pdf',
   pdfFilename: 'The_Great_Awakening_Fellowship_2026.pdf',
   bookletPages: [
     '/assets/booklet/pages/page-1.jpg',
@@ -213,6 +213,17 @@ export const TESTIMONIES: TestimonyItem[] = [
     paragraphs: [
       'My name is Mercy. I bless the Lord for papa Joel. To me, I bless the Lord for bringing him into my life. He has been a loving father to me that I can tell by his actions. He has taught me many things in relation to ministry; he has helped me lay a firm foundation in Christ by his beautiful sermons and the little talks we’ve been having. He has always prayed for me and indeed God has been working things out.',
       'Whenever I could get hurt emotionally he is the first person at times that I always share with because I feel comfort as I do share with him. He has never judged me because of my errors but instead corrected me. But in brief, all that I’ve gained as of yet is because of him, and for the person I will be, is still because of him.',
+    ],
+  },
+  {
+    id: 'pervin',
+    number: '05',
+    name: 'Pervin',
+    role: 'Fellowship Member',
+    excerpt:
+      'The Word I have always been hearing has helped me overcome temptations and difficulties. Indeed it has always awakened my spirit.',
+    paragraphs: [
+      'My name is Pervin and I thank God for ever since I joined The Great Awakening, my life never stayed the same. I’ve been transformed and elevated spiritually. The Word I have always been hearing has helped me overcome temptations and difficulties. Indeed it has always awakened my spirit. Glory be to God.',
     ],
   },
 ];

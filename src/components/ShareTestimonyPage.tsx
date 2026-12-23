@@ -17,6 +17,8 @@ interface ShareTestimonyPageProps {
 export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
   const [name, setName] = useState('');
   const [age, setAge] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [howHeard, setHowHeard] = useState('');
   const [invitedBy, setInvitedBy] = useState('');
   const [body, setBody] = useState('');
@@ -66,6 +68,8 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
   const handleReset = () => {
     setName('');
     setAge('');
+    setPhone('');
+    setEmail('');
     setHowHeard('');
     setInvitedBy('');
     setBody('');
@@ -83,6 +87,8 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
     const validationError = validateSubmissionInput({
       name,
       age,
+      phone,
+      email,
       howHeard,
       invitedBy,
       body,
@@ -104,6 +110,8 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
       await submitTestimony({
         name,
         age,
+        phone,
+        email,
         howHeard,
         invitedBy,
         body,
@@ -182,7 +190,7 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
 
             <div className="mt-8 pt-6 border-t border-[#E4DDD0] max-w-md mx-auto flex items-center justify-center gap-2 text-xs text-[#6B6257]">
               <Check className="w-4 h-4 text-[#3F6212] shrink-0" />
-              <span>Your age and referral details remain private for admins only.</span>
+              <span>Your phone number, email, age, and referral details remain private for admins only.</span>
             </div>
 
             <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-3.5">
@@ -214,9 +222,10 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
               </p>
               <p className="mt-2 text-sm leading-relaxed text-[#575049]">
                 Fields marked with <span className="text-[#9A3412] font-semibold">*</span> are
-                required. Only your photo is optional. Your age, how you heard about us, and who
-                brought you are kept <span className="font-medium text-[#1C1917]">private</span> for
-                fellowship admins only.
+                required. Only your photo is optional. Your phone number, email, age, how you heard
+                about us, and who brought you are kept{' '}
+                <span className="font-medium text-[#1C1917]">private</span> for fellowship admins
+                only so we can reach out and stay in touch.
               </p>
             </div>
 
@@ -281,6 +290,53 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
                   required
                   disabled={submitting}
                   className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-4 py-3 text-[15px] text-[#1C1917] placeholder:text-[#9A9184] tabular-nums focus:outline-none focus:border-[#7F5E10] transition-colors disabled:opacity-60"
+                />
+              </div>
+            </div>
+
+            {/* Phone Number & Email Address (Private — Admin Outreach Only) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+              <div>
+                <label
+                  htmlFor="share-phone"
+                  className="block text-xs tracking-[0.1em] uppercase text-[#3B352E] mb-2"
+                >
+                  Phone Number <span className="text-[#9A3412]">*</span>
+                </label>
+                <input
+                  id="share-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  maxLength={TESTIMONY_LIMITS.PHONE_MAX}
+                  placeholder="e.g. +256 759 667 283"
+                  required
+                  disabled={submitting}
+                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-4 py-3 text-[15px] text-[#1C1917] placeholder:text-[#9A9184] tabular-nums focus:outline-none focus:border-[#7F5E10] transition-colors disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="share-email"
+                  className="block text-xs tracking-[0.1em] uppercase text-[#3B352E] mb-2"
+                >
+                  Email Address <span className="text-[#9A3412]">*</span>
+                </label>
+                <input
+                  id="share-email"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  maxLength={TESTIMONY_LIMITS.EMAIL_MAX}
+                  placeholder="you@example.com"
+                  required
+                  disabled={submitting}
+                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-4 py-3 text-[15px] text-[#1C1917] placeholder:text-[#9A9184] focus:outline-none focus:border-[#7F5E10] transition-colors disabled:opacity-60"
                 />
               </div>
             </div>
