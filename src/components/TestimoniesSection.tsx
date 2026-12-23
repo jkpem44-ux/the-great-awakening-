@@ -266,8 +266,8 @@ export function TestimoniesSection({
               </h3>
               <p className="mt-3 text-[15px] leading-relaxed text-[#575049]">
                 Has the Lord touched your life through The Great Awakening Fellowship? Share your
-                story to appear in our separate <span className="text-[#1C1917]">Lives Impacted</span>{' '}
-                collection. Every submission stays private until reviewed and approved by our admins.
+                story with the family and appear in our separate{' '}
+                <span className="text-[#1C1917]">Lives Impacted</span> collection.
               </p>
             </div>
 
@@ -281,14 +281,10 @@ export function TestimoniesSection({
                 Record Your Testimony
                 <ArrowRight className="w-4 h-4 text-[#D4AF37]" />
               </button>
-              <span className="text-xs text-[#6B6257]">
-                Reviewed before appearing on the website
-              </span>
             </div>
           </div>
 
-          <div className="mt-8 pt-5 border-t border-[#E4DDD0] flex flex-wrap items-center justify-between gap-4 text-xs text-[#6B6257]">
-            <span>Photo optional · Phone, email, age &amp; referral details kept private for admins</span>
+          <div className="mt-8 pt-5 border-t border-[#E4DDD0] flex items-center justify-end text-xs">
             <button
               type="button"
               onClick={onOpenAdmin}

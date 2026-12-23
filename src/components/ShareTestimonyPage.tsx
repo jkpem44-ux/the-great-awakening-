@@ -183,9 +183,10 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
             </h2>
             <p className="mt-5 text-[15.5px] leading-[1.85] text-[#4A443D] max-w-lg mx-auto">
               Your testimony has been submitted and is now{' '}
-              <span className="font-semibold text-[#1C1917]">waiting for approval to be uploaded</span>{' '}
+              <span className="font-semibold text-[#1C1917]">waiting for admin approval to be uploaded</span>{' '}
               to the website. It is not visible to other visitors yet. Once a fellowship admin
-              reviews and approves it, it will appear under Living Witnesses.
+              reviews and approves it, it will appear under{' '}
+              <span className="text-[#1C1917]">Lives Impacted Through the Fellowship</span>.
             </p>
 
             <div className="mt-8 pt-6 border-t border-[#E4DDD0] max-w-md mx-auto flex items-center justify-center gap-2 text-xs text-[#6B6257]">
