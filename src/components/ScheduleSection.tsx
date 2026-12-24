@@ -1,12 +1,22 @@
-import { useMemo, useState } from 'react';
-import { CalendarPlus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Bell, CalendarCheck, CalendarPlus, Check, ExternalLink } from 'lucide-react';
 import {
   FELLOWSHIP_META,
   FELLOWSHIP_SCHEDULE,
   FELLOWSHIP_STRUCTURE_INTRO,
   type FellowshipScheduleItem,
 } from '../data/fellowshipData';
-import { downloadFellowshipIcs } from '../utils/calendar';
+import {
+  buildGoogleCalendarUrl,
+  downloadAllFellowshipNightsIcs,
+  downloadFellowshipIcs,
+} from '../utils/calendar';
+import {
+  getLocalScheduleDisplay,
+  getNextFellowshipStatus,
+  getVisitorTimezoneShort,
+  isVisitorInEastAfricaTime,
+} from '../utils/timezone';
 
 type ScheduleFilter = 'all' | 'revival' | 'fasting' | 'clinic';
 
@@ -20,16 +30,37 @@ const FILTER_OPTIONS: { id: ScheduleFilter; label: string }[] = [
 export function ScheduleSection() {
   const [filter, setFilter] = useState<ScheduleFilter>('all');
   const [addedId, setAddedId] = useState<string | null>(null);
+  const [addedAll, setAddedAll] = useState(false);
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const visibleItems = useMemo(() => {
     if (filter === 'all') return FELLOWSHIP_SCHEDULE;
     return FELLOWSHIP_SCHEDULE.filter((item) => item.category === filter);
   }, [filter]);
 
+  const nextStatus = useMemo(
+    () => getNextFellowshipStatus(FELLOWSHIP_SCHEDULE, now),
+    [now]
+  );
+
+  const isVisitorEAT = useMemo(() => isVisitorInEastAfricaTime(now), [now]);
+  const visitorTz = useMemo(() => getVisitorTimezoneShort(now), [now]);
+
   const handleDownloadIcs = (item: FellowshipScheduleItem) => {
     downloadFellowshipIcs(item);
     setAddedId(item.id);
-    setTimeout(() => setAddedId(null), 2400);
+    window.setTimeout(() => setAddedId(null), 2600);
+  };
+
+  const handleDownloadAll = () => {
+    downloadAllFellowshipNightsIcs(FELLOWSHIP_SCHEDULE);
+    setAddedAll(true);
+    window.setTimeout(() => setAddedAll(false), 3200);
   };
 
   return (
@@ -50,9 +81,85 @@ export function ScheduleSection() {
             <p className="mt-6 text-[15px] md:text-base leading-[1.8] text-[#D2C9B8]">
               {FELLOWSHIP_STRUCTURE_INTRO}
             </p>
-            <div className="mt-8 pt-6 border-t border-white/10 text-xs tracking-[0.06em] text-[#B8AE9B] space-y-1.5">
-              <p>Fellowship Time · <span className="tabular-nums text-[#F4EFE6]">{FELLOWSHIP_META.meetingTime}</span></p>
-              <p>Weekly Nights · <span className="text-[#F4EFE6]">{FELLOWSHIP_META.meetingDaysShort}</span></p>
+
+            {/* Live Next Fellowship Indicator */}
+            {nextStatus && (
+              <div className="mt-7 p-4 bg-[#14120E] border border-[#D4AF37]/30">
+                <div className="flex items-center gap-2 text-[11px] tracking-[0.14em] uppercase text-[#D4AF37]">
+                  <span
+                    aria-hidden="true"
+                    className={`w-2 h-2 rounded-full ${
+                      nextStatus.state === 'live'
+                        ? 'bg-[#EED486] animate-pulse'
+                        : 'bg-[#D4AF37]'
+                    }`}
+                  />
+                  {nextStatus.state === 'live'
+                    ? 'Fellowship Live Now'
+                    : nextStatus.state === 'today'
+                      ? 'Next Fellowship · Today'
+                      : 'Next Fellowship'}
+                </div>
+                <p className="mt-2 font-display text-base md:text-lg tracking-[0.03em] text-[#FAF5E9]">
+                  {nextStatus.headline}
+                </p>
+                <p className="mt-1 text-xs text-[#BFB5A3] tabular-nums">
+                  {nextStatus.countdown}
+                  {!nextStatus.display.isVisitorInEAT && (
+                    <span className="text-[#9E9484]">
+                      {' '}
+                      · 9:30 PM – 10:30 PM EAT
+                    </span>
+                  )}
+                </p>
+              </div>
+            )}
+
+            <div className="mt-7 pt-6 border-t border-white/10 text-xs tracking-[0.05em] text-[#B8AE9B] space-y-2">
+              <p>
+                Base Time ·{' '}
+                <span className="tabular-nums text-[#F4EFE6]">
+                  {FELLOWSHIP_META.meetingTime}
+                </span>
+              </p>
+              <p>
+                Your Timezone ·{' '}
+                <span className="text-[#F4EFE6]">
+                  {isVisitorEAT ? 'East Africa Time (EAT)' : visitorTz}
+                </span>
+              </p>
+              <p>
+                Weekly Nights ·{' '}
+                <span className="text-[#F4EFE6]">{FELLOWSHIP_META.meetingDaysShort}</span>
+              </p>
+            </div>
+
+            {/* One-click Add All 5 Nights */}
+            <div className="mt-7">
+              <button
+                type="button"
+                onClick={handleDownloadAll}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-5 py-3 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
+              >
+                {addedAll ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    All 5 Nights Saved (.ics)
+                  </>
+                ) : (
+                  <>
+                    <CalendarCheck className="w-4 h-4" />
+                    Add All 5 Nights to Calendar
+                  </>
+                )}
+              </button>
+              <p className="mt-2.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-[#A99F8D]">
+                <Bell className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0 mt-0.5" />
+                <span>
+                  Includes automatic reminders 15 minutes before and at start time so your phone
+                  alerts you with sound.
+                </span>
+              </p>
             </div>
           </div>
 
@@ -85,41 +192,86 @@ export function ScheduleSection() {
             </div>
 
             <div className="divide-y divide-white/10">
-              {visibleItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="py-6 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                      <h3 className="font-display text-lg md:text-xl tracking-[0.04em] text-[#F5E7BA]">
-                        {item.day}
-                      </h3>
-                      <span aria-hidden="true" className="text-[#D4AF37]/60">
-                        ·
-                      </span>
-                      <span className="text-sm text-[#FAF5E9]">{item.title}</span>
-                    </div>
-                    <p className="mt-2 text-sm leading-relaxed text-[#BFB5A3] max-w-xl">
-                      {item.description}
-                    </p>
-                  </div>
+              {visibleItems.map((item) => {
+                const local = getLocalScheduleDisplay(item, now);
+                const isNext = nextStatus?.item.id === item.id;
+                const googleUrl = buildGoogleCalendarUrl(item);
 
-                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
-                    <span className="text-xs tracking-[0.06em] text-[#EED486] tabular-nums whitespace-nowrap">
-                      {item.time}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadIcs(item)}
-                      className="inline-flex items-center gap-1.5 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 cursor-pointer py-1"
-                    >
-                      <CalendarPlus className="w-3.5 h-3.5" />
-                      {addedId === item.id ? 'Reminder saved' : 'Add to calendar'}
-                    </button>
+                return (
+                  <div
+                    key={item.id}
+                    className="py-6 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <h3 className="font-display text-lg md:text-xl tracking-[0.04em] text-[#F5E7BA]">
+                          {local.isDifferentDay ? local.localDay : item.day}
+                        </h3>
+                        <span aria-hidden="true" className="text-[#D4AF37]/60">
+                          ·
+                        </span>
+                        <span className="text-sm text-[#FAF5E9]">{item.title}</span>
+                        {isNext && (
+                          <span className="text-[10px] tracking-[0.12em] uppercase text-[#EED486] border border-[#D4AF37]/40 px-1.5 py-0.5">
+                            {nextStatus.state === 'live' ? 'Live Now' : 'Next'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-[#BFB5A3] max-w-xl">
+                        {item.description}
+                      </p>
+                      {local.isDifferentDay && (
+                        <p className="mt-1.5 text-[11px] text-[#9E9484]">
+                          {item.day} night in East Africa ({item.time})
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:items-end justify-between gap-2.5 shrink-0">
+                      <div className="sm:text-right">
+                        <span className="block text-xs tracking-[0.06em] text-[#EED486] tabular-nums whitespace-nowrap">
+                          {local.localTimeRange}
+                          {!local.isVisitorInEAT && ` ${local.localTzLabel}`}
+                        </span>
+                        {!local.isVisitorInEAT && !local.isDifferentDay && (
+                          <span className="block mt-0.5 text-[11px] text-[#9E9484] tabular-nums whitespace-nowrap">
+                            {item.time}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                        <a
+                          href={googleUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 py-0.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Google Calendar
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadIcs(item)}
+                          className="inline-flex items-center gap-1 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 cursor-pointer py-0.5"
+                        >
+                          {addedId === item.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[#EED486]" />
+                              Saved
+                            </>
+                          ) : (
+                            <>
+                              <CalendarPlus className="w-3.5 h-3.5" />
+                              Apple / .ics
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

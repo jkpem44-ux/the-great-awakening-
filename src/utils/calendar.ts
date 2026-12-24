@@ -1,65 +1,111 @@
-import type { FellowshipScheduleItem } from '../data/fellowshipData';
+import { FELLOWSHIP_META, type FellowshipScheduleItem } from '../data/fellowshipData';
+import { getNextFellowshipOccurrence } from './timezone';
 
-function formatIcsDate(date: Date): string {
+function formatIcsUtc(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}T${pad(
-    date.getHours()
-  )}${pad(date.getMinutes())}00`;
+  return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(
+    date.getUTCDate()
+  )}T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
 }
 
-function getNextOccurrence(dayName: string): Date {
-  const dayMap: Record<string, number> = {
-    Sunday: 0,
-    Monday: 1,
-    Tuesday: 2,
-    Wednesday: 3,
-    Thursday: 4,
-    Friday: 5,
-    Saturday: 6,
-  };
-  const target = dayMap[dayName] ?? 1;
-  const now = new Date();
-  const result = new Date(now);
-  result.setHours(21, 30, 0, 0);
-  const diff = (target - now.getDay() + 7) % 7;
-  if (diff === 0 && now.getTime() > result.getTime()) {
-    result.setDate(result.getDate() + 7);
-  } else {
-    result.setDate(result.getDate() + diff);
-  }
-  return result;
+function escapeIcsText(text: string): string {
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
+}
+
+function buildEventLines(item: FellowshipScheduleItem, stamp: string): string[] {
+  const { start, end } = getNextFellowshipOccurrence(item.dayIndex);
+  const summary = `The Great Awakening — ${item.title}`;
+  const description = `${item.description}\n\nFellowship Time: 9:30 PM – 10:30 PM EAT (East Africa Time, UTC+3)\nLeader: ${FELLOWSHIP_META.leader} (${FELLOWSHIP_META.leaderPhone})\nWebsite: ${FELLOWSHIP_META.websiteUrl}\n\nJoel 2:28 · Arise · Revive · Impact`;
+
+  return [
+    'BEGIN:VEVENT',
+    `UID:${item.id}-weekly@the-great-awakening-fellowship`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART:${formatIcsUtc(start)}`,
+    `DTEND:${formatIcsUtc(end)}`,
+    `RRULE:FREQ=WEEKLY;BYDAY=${item.icsDay}`,
+    `SUMMARY:${escapeIcsText(summary)}`,
+    `DESCRIPTION:${escapeIcsText(description)}`,
+    `LOCATION:${escapeIcsText('Online Fellowship · ' + FELLOWSHIP_META.websiteUrl)}`,
+    'STATUS:CONFIRMED',
+    'BEGIN:VALARM',
+    'TRIGGER:-PT15M',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${escapeIcsText(`${summary} begins in 15 minutes.`)}`,
+    'END:VALARM',
+    'BEGIN:VALARM',
+    'TRIGGER:PT0M',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${escapeIcsText(`${summary} is starting now!`)}`,
+    'END:VALARM',
+    'END:VEVENT',
+  ];
+}
+
+function triggerIcsDownload(lines: string[], filename: string): void {
+  const blob = new Blob([lines.join('\r\n') + '\r\n'], {
+    type: 'text/calendar;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/**
+ * Direct one-tap Google Calendar URL (opens Google Calendar app on Android/desktop)
+ * with weekly recurrence locked to Africa/Kampala (East Africa Time, UTC+3).
+ */
+export function buildGoogleCalendarUrl(item: FellowshipScheduleItem): string {
+  const { start, end } = getNextFellowshipOccurrence(item.dayIndex);
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: `The Great Awakening — ${item.title}`,
+    dates: `${formatIcsUtc(start)}/${formatIcsUtc(end)}`,
+    recur: `RRULE:FREQ=WEEKLY;BYDAY=${item.icsDay}`,
+    ctz: FELLOWSHIP_META.timezone,
+    details: `${item.description}\n\nFellowship Time: 9:30 PM – 10:30 PM EAT (automatically shown in your local time)\nLeader: ${FELLOWSHIP_META.leader} (${FELLOWSHIP_META.leaderPhone})\nWebsite: ${FELLOWSHIP_META.websiteUrl}\n\nJoel 2:28 · Arise · Revive · Impact`,
+    location: 'Online Fellowship',
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
 export function downloadFellowshipIcs(item: FellowshipScheduleItem): void {
-  const start = getNextOccurrence(item.day);
-  const end = new Date(start.getTime() + 60 * 60 * 1000);
-  const stamp = formatIcsDate(new Date());
-
+  const stamp = formatIcsUtc(new Date());
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//The Great Awakening Fellowship//Schedule//EN',
     'CALSCALE:GREGORIAN',
-    'BEGIN:VEVENT',
-    `UID:${item.id}-great-awakening-2026@fellowship`,
-    `DTSTAMP:${stamp}`,
-    `DTSTART:${formatIcsDate(start)}`,
-    `DTEND:${formatIcsDate(end)}`,
-    `RRULE:FREQ=WEEKLY;BYDAY=${item.icsDay}`,
-    `SUMMARY:The Great Awakening — ${item.title}`,
-    `DESCRIPTION:${item.description.replace(/\n/g, '\\n')} (Joel 2:28 · Minister Joel Mugalya)`,
-    'LOCATION:Online Fellowship (9:30 PM – 10:30 PM)',
-    'END:VEVENT',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${escapeIcsText(`The Great Awakening — ${item.day}`)}`,
+    `X-WR-TIMEZONE:${FELLOWSHIP_META.timezone}`,
+    ...buildEventLines(item, stamp),
     'END:VCALENDAR',
   ];
+  triggerIcsDownload(lines, `great-awakening-${item.id}.ics`);
+}
 
-  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `great-awakening-${item.id}.ics`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+export function downloadAllFellowshipNightsIcs(items: FellowshipScheduleItem[]): void {
+  const stamp = formatIcsUtc(new Date());
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//The Great Awakening Fellowship//Schedule//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'X-WR-CALNAME:The Great Awakening Fellowship',
+    `X-WR-TIMEZONE:${FELLOWSHIP_META.timezone}`,
+    ...items.flatMap((item) => buildEventLines(item, stamp)),
+    'END:VCALENDAR',
+  ];
+  triggerIcsDownload(lines, 'the-great-awakening-weekly-schedule.ics');
 }

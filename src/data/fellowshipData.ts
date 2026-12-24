@@ -1,6 +1,7 @@
 export interface FellowshipScheduleItem {
   id: string;
   day: string;
+  dayIndex: number; // 0 = Sunday ... 6 = Saturday in Africa/Kampala (EAT, UTC+3)
   icsDay: string;
   title: string;
   category: 'revival' | 'fasting' | 'clinic';
@@ -23,6 +24,9 @@ export interface TestimonyItem {
 
 export const CURRENT_YEAR = String(new Date().getFullYear());
 
+const WHATSAPP_PREFILLED_TEXT =
+  "Hello Minister Joel, I just visited The Great Awakening Fellowship website and I'd love to join and learn more about the fellowship.";
+
 export const FELLOWSHIP_META = {
   fullTitle: 'The Great Awakening Fellowship',
   shortTitle: 'Great Awakening',
@@ -33,18 +37,29 @@ export const FELLOWSHIP_META = {
   leader: 'Minister Joel Mugalya',
   leaderPhone: '+256759667283',
   leaderTelHref: 'tel:+256759667283',
-  leaderSmsHref: 'sms:+256759667283',
-  leaderWhatsappHref: 'https://wa.me/256759667283',
-  introVideoUrl: '/assets/video/gaf_welcome_v3.mp4',
+  leaderSmsHref: `sms:+256759667283?body=${encodeURIComponent(
+    "Hello Minister Joel, I'd love to join The Great Awakening Fellowship."
+  )}`,
+  leaderWhatsappHref: `https://wa.me/256759667283?text=${encodeURIComponent(WHATSAPP_PREFILLED_TEXT)}`,
+  websiteUrl: 'https://the-great-awakening.fellowship-c.workers.dev/',
+  shareMessage:
+    'Join The Great Awakening Fellowship — Arise · Revive · Impact (Joel 2:28). Online prayer, fasting & revival nights led by Minister Joel Mugalya:',
+  timezone: 'Africa/Kampala',
+  timezoneShort: 'EAT',
+  timezoneOffsetMinutes: 180, // UTC+3 year-round (Uganda observes no DST)
+  startHourEAT: 21,
+  startMinuteEAT: 30,
+  durationMinutes: 60,
+  introVideoUrl: '/assets/video/gaf_welcome_v4.mp4',
   introVideoPoster: '/assets/video/gaf_poster.jpg',
   introVideoFilename: 'The_Great_Awakening_Welcome_Film.mp4',
   foundedDate: '20 December 2025',
-  meetingTime: '9:30 PM – 10:30 PM',
+  meetingTime: '9:30 PM – 10:30 PM EAT',
   meetingDaysShort: 'Mon, Tue, Wed, Fri & Sat',
   emblemImage: '/assets/emblem/ga_emblem.jpg',
   crestImage: '/assets/emblem/ga_emblem.jpg',
   pdfUrl: '/assets/booklet/the-great-awakening-fellowship-2026-v4.pdf',
-  pdfFilename: 'The_Great_Awakening_Fellowship_2026.pdf',
+  pdfFilename: `The_Great_Awakening_Fellowship_${CURRENT_YEAR}.pdf`,
   bookletPages: [
     '/assets/booklet/pages/page-1.jpg',
     '/assets/booklet/pages/page-2.jpg',
@@ -101,57 +116,62 @@ export const ORIGIN_SECTIONS = [
 ];
 
 export const FELLOWSHIP_STRUCTURE_INTRO =
-  'In The Great Awakening we are a fellowship that belongs to the Holy Spirit and believes in the leadership of the Holy Spirit. On our fellowship revival nights we pray, hear the word and experience the mighty hand of God from 9:30 PM to 10:30 PM on Monday, Tuesday, Wednesday, Friday and Saturday — whereby we have a prayer clinic on Saturday, learning more and more about prayer.';
+  'In The Great Awakening we are a fellowship that belongs to the Holy Spirit and believes in the leadership of the Holy Spirit. On our fellowship revival nights we pray, hear the word and experience the mighty hand of God from 9:30 PM to 10:30 PM East Africa Time on Monday, Tuesday, Wednesday, Friday and Saturday — whereby we have a prayer clinic on Saturday, learning more and more about prayer.';
 
 export const FELLOWSHIP_SCHEDULE: FellowshipScheduleItem[] = [
   {
     id: 'monday',
     day: 'Monday',
+    dayIndex: 1,
     icsDay: 'MO',
     title: 'Revival Night',
     category: 'revival',
     categoryLabel: 'Revival',
-    time: '9:30 PM – 10:30 PM',
+    time: '9:30 PM – 10:30 PM EAT',
     description: 'Corporate prayer, hearing the Word, and seeking the presence of God together.',
   },
   {
     id: 'tuesday',
     day: 'Tuesday',
+    dayIndex: 2,
     icsDay: 'TU',
     title: 'Fasting & Revival Night',
     category: 'fasting',
     categoryLabel: 'Fasting & Revival',
-    time: '9:30 PM – 10:30 PM',
+    time: '9:30 PM – 10:30 PM EAT',
     description: 'A consecrated day of fasting concluding in our united evening revival fellowship.',
   },
   {
     id: 'wednesday',
     day: 'Wednesday',
+    dayIndex: 3,
     icsDay: 'WE',
     title: 'Revival Night',
     category: 'revival',
     categoryLabel: 'Revival',
-    time: '9:30 PM – 10:30 PM',
+    time: '9:30 PM – 10:30 PM EAT',
     description: 'Midweek gathering in the Spirit, study of the Word, and fervent intercession.',
   },
   {
     id: 'friday',
     day: 'Friday',
+    dayIndex: 5,
     icsDay: 'FR',
     title: 'Fasting & Revival Night',
     category: 'fasting',
     categoryLabel: 'Fasting & Revival',
-    time: '9:30 PM – 10:30 PM',
+    time: '9:30 PM – 10:30 PM EAT',
     description: 'Fasting together and pressing in for miracles, signs, wonders and spiritual awakening.',
   },
   {
     id: 'saturday',
     day: 'Saturday',
+    dayIndex: 6,
     icsDay: 'SA',
     title: 'Revival Night & Prayer Clinic',
     category: 'clinic',
     categoryLabel: 'Prayer Clinic',
-    time: '9:30 PM – 10:30 PM',
+    time: '9:30 PM – 10:30 PM EAT',
     description: 'Revival fellowship paired with our weekly Prayer Clinic — learning more and more about prayer.',
   },
 ];

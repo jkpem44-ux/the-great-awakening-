@@ -11,6 +11,8 @@ import { PdfViewerModal } from './components/PdfViewerModal';
 import { ShareTestimonyPage } from './components/ShareTestimonyPage';
 import { AdminModal } from './components/AdminModal';
 import { SeasonalGreetingModal, SeasonalGreetingStrip } from './components/SeasonalGreeting';
+import { ShareButton } from './components/ShareButton';
+import { getNextFellowshipStatus, getVisitorTimezoneShort, isVisitorInEastAfricaTime } from './utils/timezone';
 import { auth } from './lib/firebase';
 import {
   checkIsCurrentUserAdmin,
@@ -19,6 +21,7 @@ import {
 } from './lib/testimoniesService';
 import {
   FELLOWSHIP_META,
+  FELLOWSHIP_SCHEDULE,
   LEADER_MESSAGE,
   LEADERSHIP,
   ORIGIN_SECTIONS,
@@ -48,9 +51,34 @@ export default function App() {
   const [videoError, setVideoError] = useState<string | null>(null);
   const activeSeason = useMemo(() => getActiveChristianSeason(), []);
   const [seasonModalOpen, setSeasonModalOpen] = useState(false);
+  const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
-    document.title = `${FELLOWSHIP_META.fullTitle} @${FELLOWSHIP_META.year} — Arise · Revive · Impact`;
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const nextFellowship = useMemo(
+    () => getNextFellowshipStatus(FELLOWSHIP_SCHEDULE, now),
+    [now]
+  );
+  const visitorInEAT = useMemo(() => isVisitorInEastAfricaTime(now), [now]);
+  const visitorTz = useMemo(() => getVisitorTimezoneShort(now), [now]);
+
+  useEffect(() => {
+    document.title = `${FELLOWSHIP_META.fullTitle} — Arise · Revive · Impact`;
+    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    if (!canonicalUrl.startsWith('http://localhost') && !canonicalUrl.startsWith('http://127.')) {
+      let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+      if (!canonical) {
+        canonical = document.createElement('link');
+        canonical.setAttribute('rel', 'canonical');
+        document.head.appendChild(canonical);
+      }
+      canonical.setAttribute('href', canonicalUrl);
+      const ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+      if (ogUrl) ogUrl.setAttribute('content', canonicalUrl);
+    }
   }, []);
 
   useEffect(() => {
@@ -318,6 +346,8 @@ export default function App() {
                       <Phone className="w-3.5 h-3.5" />
                       Call
                     </a>
+                    <span aria-hidden="true" className="text-white/20">·</span>
+                    <ShareButton variant="hero" />
                   </div>
                 </div>
               </div>
@@ -364,10 +394,27 @@ export default function App() {
                 </span>
               </div>
               <div>
-                <span className="block tracking-[0.1em] text-[#9E9484]">Night Fellowship</span>
-                <span className="mt-1 block text-[#F4EFE6] tabular-nums">
-                  {FELLOWSHIP_META.meetingTime}
+                <span className="block tracking-[0.1em] text-[#9E9484]">
+                  {nextFellowship?.state === 'live' ? 'Happening Now' : 'Next Fellowship'}
                 </span>
+                <a
+                  href="#schedule"
+                  className="mt-1 inline-flex items-center gap-1.5 text-[#F4EFE6] hover:text-[#EED486] tabular-nums transition-colors"
+                >
+                  {nextFellowship?.state === 'live' && (
+                    <span
+                      aria-hidden="true"
+                      className="w-1.5 h-1.5 rounded-full bg-[#EED486] animate-pulse shrink-0"
+                    />
+                  )}
+                  <span>
+                    {nextFellowship
+                      ? nextFellowship.compactText
+                      : visitorInEAT
+                        ? FELLOWSHIP_META.meetingTime
+                        : `${FELLOWSHIP_META.meetingTime} (${visitorTz})`}
+                  </span>
+                </a>
               </div>
               <div>
                 <span className="block tracking-[0.1em] text-[#9E9484]">Leadership</span>
@@ -435,7 +482,7 @@ export default function App() {
               <>
                 <div className="mt-5 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-[#D4AF37]/15 pt-5">
                   <p className="text-xs tracking-[0.06em] text-[#A99F8D] text-center sm:text-left">
-                    Admin Only · HD 720p · 4 min 10 sec · 10.6 MB MP4
+                    Admin Only · HD 720p · 4 min 10 sec · 11.5 MB MP4
                   </p>
 
                   <button
@@ -769,6 +816,7 @@ export default function App() {
                     </>
                   )}
                 </button>
+                <ShareButton variant="closing" />
               </div>
               {pdfStatus === 'error' && pdfError && (
                 <p role="alert" className="mt-4 text-xs text-[#F5D0B5]">
