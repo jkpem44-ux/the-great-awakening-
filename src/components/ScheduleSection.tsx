@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, CalendarCheck, CalendarPlus, Check, ExternalLink } from 'lucide-react';
+import { Bell, CalendarCheck, CalendarPlus, ExternalLink } from 'lucide-react';
 import {
   FELLOWSHIP_META,
   FELLOWSHIP_SCHEDULE,
   FELLOWSHIP_STRUCTURE_INTRO,
-  type FellowshipScheduleItem,
 } from '../data/fellowshipData';
 import {
+  buildAppleCalendarUrl,
   buildGoogleCalendarUrl,
-  downloadAllFellowshipNightsIcs,
-  downloadFellowshipIcs,
+  buildSubscribeAllAppleUrl,
+  buildSubscribeAllGoogleUrl,
+  isAppleDevice,
 } from '../utils/calendar';
 import {
   getLocalScheduleDisplay,
@@ -29,8 +30,6 @@ const FILTER_OPTIONS: { id: ScheduleFilter; label: string }[] = [
 
 export function ScheduleSection() {
   const [filter, setFilter] = useState<ScheduleFilter>('all');
-  const [addedId, setAddedId] = useState<string | null>(null);
-  const [addedAll, setAddedAll] = useState(false);
   const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
@@ -50,18 +49,14 @@ export function ScheduleSection() {
 
   const isVisitorEAT = useMemo(() => isVisitorInEastAfricaTime(now), [now]);
   const visitorTz = useMemo(() => getVisitorTimezoneShort(now), [now]);
+  const prefersApple = useMemo(() => isAppleDevice(), []);
 
-  const handleDownloadIcs = (item: FellowshipScheduleItem) => {
-    downloadFellowshipIcs(item);
-    setAddedId(item.id);
-    window.setTimeout(() => setAddedId(null), 2600);
-  };
+  const subscribeAllGoogleUrl = useMemo(() => buildSubscribeAllGoogleUrl(), []);
+  const subscribeAllAppleUrl = useMemo(() => buildSubscribeAllAppleUrl(), []);
 
-  const handleDownloadAll = () => {
-    downloadAllFellowshipNightsIcs(FELLOWSHIP_SCHEDULE);
-    setAddedAll(true);
-    window.setTimeout(() => setAddedAll(false), 3200);
-  };
+  const primaryAllUrl = prefersApple ? subscribeAllAppleUrl : subscribeAllGoogleUrl;
+  const secondaryAllUrl = prefersApple ? subscribeAllGoogleUrl : subscribeAllAppleUrl;
+  const secondaryAllLabel = prefersApple ? 'Add all 5 nights to Google Calendar' : 'Add all 5 nights to Apple / Outlook Calendar';
 
   return (
     <section
@@ -134,30 +129,35 @@ export function ScheduleSection() {
               </p>
             </div>
 
-            {/* One-click Add All 5 Nights */}
-            <div className="mt-7">
-              <button
-                type="button"
-                onClick={handleDownloadAll}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-5 py-3 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
+            {/* Direct system calendar subscription for ALL 5 nights (no file download) */}
+            <div className="mt-7 space-y-3">
+              <a
+                href={primaryAllUrl}
+                target={prefersApple ? undefined : '_blank'}
+                rel={prefersApple ? undefined : 'noopener noreferrer'}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-5 py-3 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors"
               >
-                {addedAll ? (
-                  <>
-                    <Check className="w-4 h-4" />
-                    All 5 Nights Saved (.ics)
-                  </>
-                ) : (
-                  <>
-                    <CalendarCheck className="w-4 h-4" />
-                    Add All 5 Nights to Calendar
-                  </>
-                )}
-              </button>
-              <p className="mt-2.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-[#A99F8D]">
+                <CalendarCheck className="w-4 h-4 shrink-0" />
+                Add All 5 Nights to Calendar
+              </a>
+
+              <div>
+                <a
+                  href={secondaryAllUrl}
+                  target={prefersApple ? '_blank' : undefined}
+                  rel={prefersApple ? 'noopener noreferrer' : undefined}
+                  className="inline-flex items-center gap-1.5 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] underline underline-offset-4 decoration-[#D4AF37]/40 hover:decoration-[#D4AF37] transition-colors"
+                >
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                  {secondaryAllLabel}
+                </a>
+              </div>
+
+              <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[#A99F8D]">
                 <Bell className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0 mt-0.5" />
                 <span>
-                  Includes automatic reminders 15 minutes before and at start time so your phone
-                  alerts you with sound.
+                  Opens your phone&apos;s Calendar app directly (no file download) with automatic
+                  reminders 15 minutes before and at start time.
                 </span>
               </p>
             </div>
@@ -196,6 +196,7 @@ export function ScheduleSection() {
                 const local = getLocalScheduleDisplay(item, now);
                 const isNext = nextStatus?.item.id === item.id;
                 const googleUrl = buildGoogleCalendarUrl(item);
+                const appleUrl = buildAppleCalendarUrl(item);
 
                 return (
                   <div
@@ -250,23 +251,13 @@ export function ScheduleSection() {
                           <ExternalLink className="w-3.5 h-3.5" />
                           Google Calendar
                         </a>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadIcs(item)}
-                          className="inline-flex items-center gap-1 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 cursor-pointer py-0.5"
+                        <a
+                          href={appleUrl}
+                          className="inline-flex items-center gap-1 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 py-0.5"
                         >
-                          {addedId === item.id ? (
-                            <>
-                              <Check className="w-3.5 h-3.5 text-[#EED486]" />
-                              Saved
-                            </>
-                          ) : (
-                            <>
-                              <CalendarPlus className="w-3.5 h-3.5" />
-                              Apple / .ics
-                            </>
-                          )}
-                        </button>
+                          <CalendarPlus className="w-3.5 h-3.5" />
+                          Apple / System
+                        </a>
                       </div>
                     </div>
                   </div>

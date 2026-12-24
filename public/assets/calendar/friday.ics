@@ -1,0 +1,32 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//The Great Awakening Fellowship//Schedule//EN
+CALSCALE:GREGORIAN
+X-WR-CALNAME:The Great Awakening — Friday
+X-WR-TIMEZONE:Africa/Kampala
+X-WR-CALDESC:Weekly online prayer\, fasting & revival nights (9:30 PM – 10:30 PM EAT). Joel 2:28 · Arise · Revive · Impact.
+REFRESH-INTERVAL;VALUE=DURATION:P1D
+X-PUBLISHED-TTL:P1D
+BEGIN:VEVENT
+UID:friday-weekly@the-great-awakening-fellowship
+DTSTAMP:20261224T120000Z
+DTSTART:20261225T183000Z
+DTEND:20261225T193000Z
+RRULE:FREQ=WEEKLY;BYDAY=FR
+SUMMARY:The Great Awakening — Fasting & Revival Night
+DESCRIPTION:Fasting together and pressing in for miracles\, signs\, wonders and spiritual awakening.\n\nFellowship Time: 9:30 PM – 10:30 PM EAT (East Africa Time\, UTC+3)\nLeader: Minister Joel Mugalya (+256759667283)\nWebsite: https://the-great-awakening.fellowship-c.workers.dev/\n\nJoel 2:28 · Arise · Revive · Impact
+LOCATION:Online Fellowship · https://the-great-awakening.fellowship-c.workers.dev/
+URL:https://the-great-awakening.fellowship-c.workers.dev/
+STATUS:CONFIRMED
+BEGIN:VALARM
+TRIGGER:-PT15M
+ACTION:DISPLAY
+DESCRIPTION:The Great Awakening — Fasting & Revival Night begins in 15 minutes.
+END:VALARM
+BEGIN:VALARM
+TRIGGER:PT0M
+ACTION:DISPLAY
+DESCRIPTION:The Great Awakening — Fasting & Revival Night is starting now!
+END:VALARM
+END:VEVENT
+END:VCALENDAR

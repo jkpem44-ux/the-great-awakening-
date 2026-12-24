@@ -6,6 +6,12 @@
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Cross-Origin-Opener-Policy: same-origin-allow-popups
 
+/assets/calendar/*.ics
+  Content-Type: text/calendar; charset=utf-8
+  Content-Disposition: inline
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=3600
+
 /assets/video/*.mp4
   Content-Type: video/mp4
   Accept-Ranges: bytes
