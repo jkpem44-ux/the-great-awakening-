@@ -6,10 +6,11 @@ import {
   FELLOWSHIP_STRUCTURE_INTRO,
 } from '../data/fellowshipData';
 import {
+  buildAddAllGoogleUrl,
   buildAppleCalendarUrl,
   buildGoogleCalendarUrl,
   buildSubscribeAllAppleUrl,
-  buildSubscribeAllGoogleUrl,
+  isAndroidDevice,
   isAppleDevice,
 } from '../utils/calendar';
 import {
@@ -49,14 +50,20 @@ export function ScheduleSection() {
 
   const isVisitorEAT = useMemo(() => isVisitorInEastAfricaTime(now), [now]);
   const visitorTz = useMemo(() => getVisitorTimezoneShort(now), [now]);
-  const prefersApple = useMemo(() => isAppleDevice(), []);
+  const isApple = useMemo(() => isAppleDevice(), []);
+  const isAndroid = useMemo(() => isAndroidDevice(), []);
 
-  const subscribeAllGoogleUrl = useMemo(() => buildSubscribeAllGoogleUrl(), []);
+  // Recompute start date when `now` advances so recurring event starts on the next valid night
+  const addAllGoogleUrl = useMemo(() => buildAddAllGoogleUrl(isAndroid), [isAndroid, now]);
   const subscribeAllAppleUrl = useMemo(() => buildSubscribeAllAppleUrl(), []);
 
-  const primaryAllUrl = prefersApple ? subscribeAllAppleUrl : subscribeAllGoogleUrl;
-  const secondaryAllUrl = prefersApple ? subscribeAllGoogleUrl : subscribeAllAppleUrl;
-  const secondaryAllLabel = prefersApple ? 'Add all 5 nights to Google Calendar' : 'Add all 5 nights to Apple / Outlook Calendar';
+  const primaryAllUrl = isApple ? subscribeAllAppleUrl : addAllGoogleUrl;
+  const primaryOpensSameTab = isApple || isAndroid;
+  const secondaryAllUrl = isApple ? addAllGoogleUrl : subscribeAllAppleUrl;
+  const secondaryOpensSameTab = !isApple; // webcal:// stays in same tab to launch native app
+  const secondaryAllLabel = isApple
+    ? 'Add all 5 nights to Google Calendar'
+    : 'Apple / Outlook Calendar';
 
   return (
     <section
@@ -129,12 +136,12 @@ export function ScheduleSection() {
               </p>
             </div>
 
-            {/* Direct system calendar subscription for ALL 5 nights (no file download) */}
+            {/* Direct system calendar app launch (never dumps a file download or blank week view) */}
             <div className="mt-7 space-y-3">
               <a
                 href={primaryAllUrl}
-                target={prefersApple ? undefined : '_blank'}
-                rel={prefersApple ? undefined : 'noopener noreferrer'}
+                target={primaryOpensSameTab ? undefined : '_blank'}
+                rel={primaryOpensSameTab ? undefined : 'noopener noreferrer'}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-5 py-3 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors"
               >
                 <CalendarCheck className="w-4 h-4 shrink-0" />
@@ -144,8 +151,8 @@ export function ScheduleSection() {
               <div>
                 <a
                   href={secondaryAllUrl}
-                  target={prefersApple ? '_blank' : undefined}
-                  rel={prefersApple ? 'noopener noreferrer' : undefined}
+                  target={secondaryOpensSameTab ? undefined : '_blank'}
+                  rel={secondaryOpensSameTab ? undefined : 'noopener noreferrer'}
                   className="inline-flex items-center gap-1.5 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] underline underline-offset-4 decoration-[#D4AF37]/40 hover:decoration-[#D4AF37] transition-colors"
                 >
                   <ExternalLink className="w-3 h-3 shrink-0" />
@@ -156,8 +163,11 @@ export function ScheduleSection() {
               <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[#A99F8D]">
                 <Bell className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0 mt-0.5" />
                 <span>
-                  Opens your phone&apos;s Calendar app directly (no file download) with automatic
-                  reminders 15 minutes before and at start time.
+                  {isAndroid
+                    ? 'Opens your Google Calendar app directly with all 5 weekly nights ready to tap Save — no file download. (If opened inside WhatsApp, tap ⋮ → Open in Chrome first.)'
+                    : isApple
+                      ? 'Opens your Apple Calendar app directly to subscribe to all 5 nights with 15-minute and start-time reminders.'
+                      : 'Opens your calendar with all 5 weekly nights pre-filled — just tap Save to get automatic reminders.'}
                 </span>
               </p>
             </div>
@@ -195,7 +205,7 @@ export function ScheduleSection() {
               {visibleItems.map((item) => {
                 const local = getLocalScheduleDisplay(item, now);
                 const isNext = nextStatus?.item.id === item.id;
-                const googleUrl = buildGoogleCalendarUrl(item);
+                const googleUrl = buildGoogleCalendarUrl(item, isAndroid);
                 const appleUrl = buildAppleCalendarUrl(item);
 
                 return (
@@ -244,19 +254,19 @@ export function ScheduleSection() {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                         <a
                           href={googleUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                          target={isAndroid ? undefined : '_blank'}
+                          rel={isAndroid ? undefined : 'noopener noreferrer'}
                           className="inline-flex items-center gap-1 text-xs text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 py-0.5"
                         >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          Google Calendar
+                          <CalendarPlus className="w-3.5 h-3.5" />
+                          {isAndroid ? 'Calendar App' : 'Google Calendar'}
                         </a>
                         <a
                           href={appleUrl}
                           className="inline-flex items-center gap-1 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 py-0.5"
                         >
-                          <CalendarPlus className="w-3.5 h-3.5" />
-                          Apple / System
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          {isApple ? 'Apple Calendar' : 'Apple / Outlook'}
                         </a>
                       </div>
                     </div>
