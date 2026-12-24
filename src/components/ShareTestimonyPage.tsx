@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ArrowLeft, Camera, Check, Clock, Loader2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Camera, Check, Clock, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { FIREBASE_CONSOLE_DB_URL } from '../lib/firebase';
 import { formatFriendlyFirestoreError, isQuotaExceededError } from '../lib/firestoreErrors';
@@ -9,6 +9,10 @@ import {
   validateSubmissionInput,
 } from '../lib/testimoniesService';
 import { compressPortraitPhoto } from '../utils/compressPhoto';
+
+const SUBMISSION_COOLDOWN_MS = 60_000;
+const MIN_FORM_FILL_MS = 3_000;
+const LAST_SUBMIT_KEY = 'ga_last_testimony_submit_at';
 
 interface ShareTestimonyPageProps {
   onBack: () => void;
@@ -25,6 +29,8 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
   const [photoUrl, setPhotoUrl] = useState('');
   const [photoProcessing, setPhotoProcessing] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [privacyConfirmed, setPrivacyConfirmed] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +38,7 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
   const [submittedName, setSubmittedName] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const formOpenedAtRef = useRef<number>(Date.now());
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -75,14 +82,46 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
     setBody('');
     setPhotoUrl('');
     setPhotoError(null);
+    setPrivacyConfirmed(false);
+    setHoneypot('');
     setError(null);
     setIsQuotaError(false);
     setSubmittedName(null);
+    formOpenedAtRef.current = Date.now();
   };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (submitting || photoProcessing) return;
+
+    // Silent honeypot trap for automated spam bots
+    if (honeypot.trim().length > 0) {
+      setSubmittedName(name.trim() || 'Friend');
+      return;
+    }
+
+    // Cooldown check to prevent rapid repeated submissions from the same browser
+    try {
+      const lastTs = Number(window.localStorage.getItem(LAST_SUBMIT_KEY) ?? '0');
+      const remainingMs = SUBMISSION_COOLDOWN_MS - (Date.now() - lastTs);
+      if (lastTs > 0 && remainingMs > 0) {
+        const seconds = Math.ceil(remainingMs / 1000);
+        setError(`Please wait ${seconds} second${seconds === 1 ? '' : 's'} before submitting another testimony.`);
+        setIsQuotaError(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    // Basic bot-speed check
+    if (Date.now() - formOpenedAtRef.current < MIN_FORM_FILL_MS) {
+      setError('Please take a moment to review your testimony before submitting.');
+      setIsQuotaError(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
 
     const validationError = validateSubmissionInput({
       name,
@@ -97,6 +136,13 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
 
     if (validationError) {
       setError(validationError);
+      setIsQuotaError(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (!privacyConfirmed) {
+      setError('Please confirm the privacy and youth safety notice before submitting.');
       setIsQuotaError(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -117,6 +163,11 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
         body,
         photoUrl,
       });
+      try {
+        window.localStorage.setItem(LAST_SUBMIT_KEY, String(Date.now()));
+      } catch {
+        // ignore storage errors
+      }
       setSubmittedName(name.trim());
     } catch (err) {
       setIsQuotaError(isQuotaExceededError(err));
@@ -217,6 +268,19 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
             noValidate
             className="max-w-3xl mx-auto bg-white border border-[#D9D1C2] p-6 sm:p-10 md:p-12 space-y-8"
           >
+            {/* Invisible anti-spam trap (ignored by screen readers and keyboard users) */}
+            <div aria-hidden="true" className="hidden">
+              <label htmlFor="share-website-field">Website</label>
+              <input
+                id="share-website-field"
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                value={honeypot}
+                onChange={(e) => setHoneypot(e.target.value)}
+              />
+            </div>
+
             <div className="pb-6 border-b border-[#E4DDD0]">
               <p className="text-xs tracking-[0.12em] uppercase text-[#7F5E10]">
                 Submission Details
@@ -494,6 +558,52 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
                   )}
                 </div>
               </div>
+            </div>
+
+            {/* Short Privacy & Youth Safety Notice */}
+            <div className="bg-[#FAF8F3] border border-[#E4DDD0] p-5 space-y-3.5">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
+                <div className="text-xs leading-relaxed text-[#4A443D] space-y-1">
+                  <p className="font-semibold text-[#1C1917] uppercase tracking-[0.08em] text-[11px]">
+                    Privacy &amp; Youth Safety
+                  </p>
+                  <p>
+                    Only your display name, testimony, and optional photo appear publicly after an
+                    admin approves them. Your phone number, email, age, and referral details stay{' '}
+                    <span className="font-medium text-[#1C1917]">strictly private</span> for
+                    fellowship admins only.
+                  </p>
+                  <p>
+                    If you are <span className="font-medium text-[#1C1917]">under 18</span>, please
+                    get a parent or guardian&apos;s permission before sharing your contact details
+                    or photo. You can ask us to remove or edit your story anytime via{' '}
+                    <span className="tabular-nums text-[#1C1917]">
+                      {FELLOWSHIP_META.leaderPhone}
+                    </span>
+                    .
+                  </p>
+                </div>
+              </div>
+
+              <label
+                htmlFor="share-privacy-consent"
+                className="flex items-start gap-2.5 pt-2 border-t border-[#E4DDD0] cursor-pointer text-xs text-[#2B2621]"
+              >
+                <input
+                  id="share-privacy-consent"
+                  type="checkbox"
+                  checked={privacyConfirmed}
+                  onChange={(e) => setPrivacyConfirmed(e.target.checked)}
+                  disabled={submitting}
+                  className="mt-0.5 w-4 h-4 accent-[#7F5E10] shrink-0 cursor-pointer"
+                />
+                <span>
+                  I confirm this is my honest testimony, I agree to my details being reviewed
+                  privately by fellowship admins, and if I am under 18 I have a parent or
+                  guardian&apos;s permission.
+                </span>
+              </label>
             </div>
 
             {/* Submit Actions */}
