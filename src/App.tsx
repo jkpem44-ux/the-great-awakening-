@@ -9,6 +9,9 @@ import { ScheduleSection } from './components/ScheduleSection';
 import { TestimoniesSection } from './components/TestimoniesSection';
 import { PdfViewerModal } from './components/PdfViewerModal';
 import { ShareTestimonyPage } from './components/ShareTestimonyPage';
+import { DailyScripturePage } from './components/DailyScripturePage';
+import { PrayerRequestPage } from './components/PrayerRequestPage';
+import { DevotionsPage } from './components/DevotionsPage';
 import { AdminModal } from './components/AdminModal';
 import { SeasonalGreetingModal, SeasonalGreetingStrip } from './components/SeasonalGreeting';
 import { ShareButton } from './components/ShareButton';
@@ -32,9 +35,15 @@ import {
 
 export default function App() {
   const [pdfOpen, setPdfOpen] = useState(false);
-  const [isSharePage, setIsSharePage] = useState(
-    () => typeof window !== 'undefined' && window.location.hash === '#share-testimony'
+  const [activeHash, setActiveHash] = useState(
+    () => (typeof window !== 'undefined' ? window.location.hash : '')
   );
+  const isSharePage = activeHash === '#share-testimony';
+  const isDailyScripturePage = activeHash === '#daily-scripture';
+  const isPrayerRequestPage = activeHash === '#prayer-request';
+  const isDevotionsPage = activeHash === '#devotions';
+  const isSubPage =
+    isSharePage || isDailyScripturePage || isPrayerRequestPage || isDevotionsPage;
   const [adminOpen, setAdminOpen] = useState(
     () => typeof window !== 'undefined' && window.location.hash === '#admin'
   );
@@ -82,7 +91,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!activeSeason || isSharePage) return;
+    if (!activeSeason || isSubPage) return;
     const storageKey = `ga_season_seen_${activeSeason.yearKey}`;
     try {
       if (window.sessionStorage.getItem(storageKey) === '1') return;
@@ -96,7 +105,7 @@ export default function App() {
       }, 450);
       return () => window.clearTimeout(timer);
     }
-  }, [activeSeason, isSharePage]);
+  }, [activeSeason, isSubPage]);
 
   const handleCloseSeasonModal = useCallback(() => {
     setSeasonModalOpen(false);
@@ -110,7 +119,7 @@ export default function App() {
 
   useEffect(() => {
     const syncRoute = () => {
-      setIsSharePage(window.location.hash === '#share-testimony');
+      setActiveHash(window.location.hash);
       if (window.location.hash === '#admin') {
         setAdminOpen(true);
       }
@@ -159,17 +168,29 @@ export default function App() {
     }
   }, []);
 
-  const openShareTestimonyPage = () => {
-    window.location.hash = 'share-testimony';
-    setIsSharePage(true);
+  const navigateToHash = (hash: string) => {
+    window.location.hash = hash;
+    setActiveHash(hash.startsWith('#') ? hash : `#${hash}`);
     window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const navigateHome = () => {
+    if (window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    setActiveHash('');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const openShareTestimonyPage = () => {
+    navigateToHash('#share-testimony');
   };
 
   const closeShareTestimonyPage = () => {
     if (window.location.hash === '#share-testimony') {
       window.history.replaceState(null, '', '#testimonies');
     }
-    setIsSharePage(false);
+    setActiveHash('#testimonies');
     window.requestAnimationFrame(() => {
       document.getElementById('testimonies')?.scrollIntoView({ behavior: 'auto' });
     });
@@ -237,6 +258,57 @@ export default function App() {
     return (
       <>
         <ShareTestimonyPage onBack={closeShareTestimonyPage} />
+        <AdminModal
+          open={adminOpen}
+          onClose={closeAdminModal}
+          onApprovedChanged={() => void loadApprovedTestimonies()}
+        />
+      </>
+    );
+  }
+
+  if (isDailyScripturePage) {
+    return (
+      <>
+        <DailyScripturePage
+          isAdmin={isAdmin}
+          onBack={navigateHome}
+          onOpenPrayerRequest={() => navigateToHash('#prayer-request')}
+        />
+        <AdminModal
+          open={adminOpen}
+          onClose={closeAdminModal}
+          onApprovedChanged={() => void loadApprovedTestimonies()}
+        />
+      </>
+    );
+  }
+
+  if (isPrayerRequestPage) {
+    return (
+      <>
+        <PrayerRequestPage
+          onBack={navigateHome}
+          onOpenDailyScripture={() => navigateToHash('#daily-scripture')}
+        />
+        <AdminModal
+          open={adminOpen}
+          onClose={closeAdminModal}
+          onApprovedChanged={() => void loadApprovedTestimonies()}
+        />
+      </>
+    );
+  }
+
+  if (isDevotionsPage) {
+    return (
+      <>
+        <DevotionsPage
+          authUser={authUser}
+          isAdmin={isAdmin}
+          onBack={navigateHome}
+          onOpenAdmin={() => setAdminOpen(true)}
+        />
         <AdminModal
           open={adminOpen}
           onClose={closeAdminModal}
@@ -349,6 +421,31 @@ export default function App() {
                     <span aria-hidden="true" className="text-white/20">·</span>
                     <ShareButton variant="hero" />
                   </div>
+                </div>
+
+                {/* Quiet direct links to Daily Scripture and Private Prayer Requests */}
+                <div className="mt-4 flex flex-wrap items-center justify-center lg:justify-start gap-x-5 gap-y-2 text-xs text-[#CFC7B6]">
+                  <a
+                    href="#daily-scripture"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToHash('#daily-scripture');
+                    }}
+                    className="underline underline-offset-4 decoration-[#D4AF37]/45 hover:text-[#EED486] hover:decoration-[#D4AF37] transition-colors whitespace-nowrap"
+                  >
+                    Today’s Daily Scripture
+                  </a>
+                  <span aria-hidden="true" className="text-white/25">·</span>
+                  <a
+                    href="#prayer-request"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToHash('#prayer-request');
+                    }}
+                    className="underline underline-offset-4 decoration-[#D4AF37]/45 hover:text-[#EED486] hover:decoration-[#D4AF37] transition-colors whitespace-nowrap"
+                  >
+                    Send Private Prayer Request
+                  </a>
                 </div>
               </div>
 
@@ -870,6 +967,38 @@ export default function App() {
             >
               Testimonies
             </a>
+            <a
+              href="#daily-scripture"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateToHash('#daily-scripture');
+              }}
+              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+            >
+              Daily Scripture
+            </a>
+            <a
+              href="#prayer-request"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateToHash('#prayer-request');
+              }}
+              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+            >
+              Prayer Request
+            </a>
+            {isAdmin && (
+              <a
+                href="#devotions"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateToHash('#devotions');
+                }}
+                className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap"
+              >
+                Devotions
+              </a>
+            )}
             <button
               type="button"
               onClick={() => setPdfOpen(true)}

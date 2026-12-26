@@ -34,6 +34,13 @@ import {
   type TestimonyRecord,
   type TestimonyStatus,
 } from '../lib/testimoniesService';
+import {
+  fetchPrayerRequestsAdmin,
+  type PrayerRequestRecord,
+} from '../lib/prayerRequestsService';
+import { fetchDevotionsAdmin, type DevotionRecord } from '../lib/devotionsService';
+import { AdminPrayerRequestsTab } from './AdminPrayerRequestsTab';
+import { AdminDevotionsTab } from './AdminDevotionsTab';
 
 interface AdminModalProps {
   open: boolean;
@@ -41,7 +48,7 @@ interface AdminModalProps {
   onApprovedChanged: () => void;
 }
 
-type AdminTab = 'testimonies' | 'admins';
+type AdminTab = 'testimonies' | 'prayers' | 'devotions' | 'admins';
 type StatusFilter = 'pending' | 'approved' | 'rejected' | 'all';
 
 function formatTimestamp(ts: { toDate: () => Date } | null | undefined): string {
@@ -69,6 +76,8 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
 
   const [testimonies, setTestimonies] = useState<TestimonyRecord[]>([]);
   const [testimonyMetaMap, setTestimonyMetaMap] = useState<Record<string, TestimonyMetaRecord>>({});
+  const [prayerRequests, setPrayerRequests] = useState<PrayerRequestRecord[]>([]);
+  const [devotions, setDevotions] = useState<DevotionRecord[]>([]);
   const [admins, setAdmins] = useState<AdminMemberRecord[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
@@ -156,14 +165,18 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
     setError(null);
     setIsQuotaError(false);
     try {
-      const [allTestimonies, metaMap, adminList] = await Promise.all([
+      const [allTestimonies, metaMap, adminList, allPrayers, allDevotions] = await Promise.all([
         fetchAllTestimoniesAdmin(),
         fetchAllTestimonyMetaAdmin(),
         fetchAdmins(),
+        fetchPrayerRequestsAdmin(),
+        fetchDevotionsAdmin(),
       ]);
       setTestimonies(allTestimonies);
       setTestimonyMetaMap(metaMap);
       setAdmins(adminList);
+      setPrayerRequests(allPrayers);
+      setDevotions(allDevotions);
       setSelectedId((prev) => {
         if (prev && allTestimonies.some((t) => t.id === prev)) {
           return prev;
@@ -247,6 +260,8 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
     try {
       await signOut(auth);
       setTestimonies([]);
+      setPrayerRequests([]);
+      setDevotions([]);
       setAdmins([]);
       setIsAdmin(false);
       populateEditor(null);
@@ -517,7 +532,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
             <div className="flex flex-col min-h-[520px]">
               {/* Tab header */}
               <div className="px-5 sm:px-7 pt-4 bg-[#F3EFE6] border-b border-[#D9D1C2] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-1" role="tablist" aria-label="Admin sections">
+                <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Admin sections">
                   <button
                     type="button"
                     role="tab"
@@ -527,13 +542,47 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                       setError(null);
                       setNotice(null);
                     }}
-                    className={`px-4 py-2.5 text-xs tracking-[0.08em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                       tab === 'testimonies'
                         ? 'border-[#1C1917] text-[#1C1917] font-semibold'
                         : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
                     }`}
                   >
-                    Testimonies ({counts.pending} pending)
+                    Testimonies ({counts.pending})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'prayers'}
+                    onClick={() => {
+                      setTab('prayers');
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      tab === 'prayers'
+                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
+                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
+                    }`}
+                  >
+                    Prayer Requests ({prayerRequests.filter((p) => p.status === 'new').length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'devotions'}
+                    onClick={() => {
+                      setTab('devotions');
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      tab === 'devotions'
+                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
+                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
+                    }`}
+                  >
+                    Devotions ({devotions.length})
                   </button>
                   <button
                     type="button"
@@ -544,7 +593,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                       setError(null);
                       setNotice(null);
                     }}
-                    className={`px-4 py-2.5 text-xs tracking-[0.08em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                       tab === 'admins'
                         ? 'border-[#1C1917] text-[#1C1917] font-semibold'
                         : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
@@ -1053,7 +1102,32 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                 </div>
               )}
 
-              {/* Tab 2: Admin Team & Continuity */}
+              {/* Tab 2: Private Prayer Requests */}
+              {tab === 'prayers' && (
+                <AdminPrayerRequestsTab
+                  requests={prayerRequests}
+                  onRefresh={loadDashboardData}
+                  onNotice={setNotice}
+                  onError={setError}
+                  busyAction={busyAction}
+                  setBusyAction={setBusyAction}
+                />
+              )}
+
+              {/* Tab 3: Private Devotions Library (Admins Only) */}
+              {tab === 'devotions' && (
+                <AdminDevotionsTab
+                  devotions={devotions}
+                  callerEmail={user?.email ?? ''}
+                  onRefresh={loadDashboardData}
+                  onNotice={setNotice}
+                  onError={setError}
+                  busyAction={busyAction}
+                  setBusyAction={setBusyAction}
+                />
+              )}
+
+              {/* Tab 4: Admin Team & Continuity */}
               {tab === 'admins' && (
                 <div className="p-5 sm:p-7 max-w-3xl space-y-8">
                   <div>

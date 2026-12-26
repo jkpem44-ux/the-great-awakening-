@@ -14,6 +14,11 @@ const NAV_LINKS = [
   { href: '#message', label: 'Message' },
 ];
 
+const MOBILE_EXTRA_LINKS = [
+  { href: '#daily-scripture', label: 'Daily Scripture' },
+  { href: '#prayer-request', label: 'Prayer Request' },
+];
+
 export function Navbar({ onOpenBooklet }: NavbarProps) {
   const [scrollProgress, setScrollProgress] = useState(0);
   const [scrolled, setScrolled] = useState(false);
@@ -102,6 +107,16 @@ export function Navbar({ onOpenBooklet }: NavbarProps) {
               href={link.href}
               onClick={() => setMobileOpen(false)}
               className="flex items-center h-11 text-sm tracking-[0.06em] text-[#DDD5C4] hover:text-[#F5E7BA] border-b border-white/5"
+            >
+              {link.label}
+            </a>
+          ))}
+          {MOBILE_EXTRA_LINKS.map((link) => (
+            <a
+              key={link.href}
+              href={link.href}
+              onClick={() => setMobileOpen(false)}
+              className="flex items-center h-11 text-sm tracking-[0.06em] text-[#EED486] hover:text-white border-b border-white/5"
             >
               {link.label}
             </a>

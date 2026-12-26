@@ -136,6 +136,139 @@
         }
       },
       "required": ["email", "displayName", "addedBy", "createdAt"]
+    },
+    "PrayerRequest": {
+      "title": "PrayerRequest",
+      "description": "A private prayer request submitted by a visitor. Publicly writable only in 'new' status; strictly readable, updatable, and deletable only by verified admins.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Sender display name, or 'Anonymous' when submitted anonymously.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "isAnonymous": {
+          "type": "boolean",
+          "description": "Whether the sender chose to remain anonymous."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional phone number for private pastoral follow-up (admin-only).",
+          "pattern": "^\\+?[0-9\\s()\\-]{7,30}$",
+          "minLength": 7,
+          "maxLength": 30
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional lowercase email address for private follow-up (admin-only).",
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$",
+          "minLength": 5,
+          "maxLength": 254
+        },
+        "category": {
+          "type": "string",
+          "description": "Prayer request topic category.",
+          "enum": [
+            "Healing",
+            "Family & Relationships",
+            "Spiritual Growth",
+            "Studies & Career",
+            "Deliverance & Breakthrough",
+            "Thanksgiving",
+            "Other"
+          ]
+        },
+        "body": {
+          "type": "string",
+          "description": "Full private prayer request text.",
+          "minLength": 10,
+          "maxLength": 3000
+        },
+        "status": {
+          "type": "string",
+          "description": "Admin prayer tracking status. Public creates are forced to 'new'.",
+          "enum": ["new", "praying", "answered"]
+        },
+        "adminNote": {
+          "type": "string",
+          "description": "Private admin-only note for tracking prayer follow-up (excluded on create).",
+          "maxLength": 1500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the prayer request was submitted (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the prayer request was last updated."
+        }
+      },
+      "required": ["name", "isAnonymous", "category", "body", "status", "createdAt", "updatedAt"]
+    },
+    "Devotion": {
+      "title": "Devotion",
+      "description": "A fellowship devotion authored by admins. Strictly admin-only for all reads and writes until the fellowship decides to include devotions in the daily shuffle.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Title of the devotion.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "scriptureRef": {
+          "type": "string",
+          "description": "Primary scripture reference (e.g., Joel 2:28).",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "scriptureQuote": {
+          "type": "string",
+          "description": "Optional anchor scripture quote text.",
+          "maxLength": 600
+        },
+        "body": {
+          "type": "string",
+          "description": "Full devotion teaching and reflection text.",
+          "minLength": 20,
+          "maxLength": 6000
+        },
+        "prayerPoint": {
+          "type": "string",
+          "description": "Optional closing prayer point.",
+          "maxLength": 1000
+        },
+        "author": {
+          "type": "string",
+          "description": "Name of the author or minister.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "description": "Preparation state. 'ready' marks devotions queued for the future daily shuffle.",
+          "enum": ["draft", "ready"]
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Verified lowercase email of the admin who created this devotion (immutable).",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the devotion was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the devotion was last updated."
+        }
+      },
+      "required": ["title", "scriptureRef", "scriptureQuote", "body", "prayerPoint", "author", "status", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -156,6 +289,18 @@
         "$ref": "#/entities/AdminMember"
       },
       "description": "Allowlist of authorized admin emails (PII isolated to admins only) so multiple trusted leaders share stewardship."
+    },
+    "/prayerRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/PrayerRequest"
+      },
+      "description": "Private prayer requests submitted by visitors. Only verified admins can read, update status/notes, or delete."
+    },
+    "/devotions/{devotionId}": {
+      "schema": {
+        "$ref": "#/entities/Devotion"
+      },
+      "description": "Private fellowship devotions library strictly restricted to verified admins for all reads and writes."
     }
   }
 }

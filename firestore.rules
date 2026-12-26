@@ -131,6 +131,75 @@ service cloud.firestore {
              data.createdAt is timestamp;
     }
 
+    function isValidPrayerCategory(category) {
+      return category in [
+        'Healing',
+        'Family & Relationships',
+        'Spiritual Growth',
+        'Studies & Career',
+        'Deliverance & Breakthrough',
+        'Thanksgiving',
+        'Other'
+      ];
+    }
+
+    function isValidPrayerRequestCreate(data) {
+      return data.keys().hasAll(['name', 'isAnonymous', 'category', 'body', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'isAnonymous', 'phone', 'email', 'category', 'body', 'status', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.isAnonymous is bool &&
+             (!('phone' in data.keys()) || isValidPhone(data.phone)) &&
+             (!('email' in data.keys()) || isValidEmail(data.email)) &&
+             isValidPrayerCategory(data.category) &&
+             data.body is string && data.body.size() >= 10 && data.body.size() <= 3000 &&
+             data.status == 'new' &&
+             data.createdAt == request.time &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidPrayerRequestUpdate(data) {
+      return data.keys().hasAll(['name', 'isAnonymous', 'category', 'body', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'isAnonymous', 'phone', 'email', 'category', 'body', 'status', 'adminNote', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.isAnonymous is bool &&
+             (!('phone' in data.keys()) || isValidPhone(data.phone)) &&
+             (!('email' in data.keys()) || isValidEmail(data.email)) &&
+             isValidPrayerCategory(data.category) &&
+             data.body is string && data.body.size() >= 10 && data.body.size() <= 3000 &&
+             data.status in ['new', 'praying', 'answered'] &&
+             (!('adminNote' in data.keys()) || (data.adminNote is string && data.adminNote.size() <= 1500)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidDevotionFields(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.scriptureRef is string && data.scriptureRef.size() >= 2 && data.scriptureRef.size() <= 80 &&
+             data.scriptureQuote is string && data.scriptureQuote.size() <= 600 &&
+             data.body is string && data.body.size() >= 20 && data.body.size() <= 6000 &&
+             data.prayerPoint is string && data.prayerPoint.size() <= 1000 &&
+             data.author is string && data.author.size() >= 2 && data.author.size() <= 80 &&
+             data.status in ['draft', 'ready'];
+    }
+
+    function isValidDevotionCreate(data) {
+      return data.keys().hasAll(['title', 'scriptureRef', 'scriptureQuote', 'body', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['title', 'scriptureRef', 'scriptureQuote', 'body', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             isValidDevotionFields(data) &&
+             data.createdBy is string && data.createdBy.size() <= 254 &&
+             data.createdAt == request.time &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidDevotionUpdate(data) {
+      return data.keys().hasAll(['title', 'scriptureRef', 'scriptureQuote', 'body', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['title', 'scriptureRef', 'scriptureQuote', 'body', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             isValidDevotionFields(data) &&
+             data.createdBy is string && data.createdBy.size() <= 254 &&
+             data.createdAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
     // ---------- /testimonies/{testimonyId} ----------
     // Public visitors may submit new 'pending' testimonies and read ONLY 'approved' ones.
     // Verified admins can read all testimonies, edit, approve/unpublish/reject, and delete.
@@ -213,6 +282,58 @@ service cloud.firestore {
         isAdmin();
 
       allow delete: if isSignedIn() && isValidEmail(adminEmail) && isAdmin();
+    }
+
+    // ---------- /prayerRequests/{requestId} ----------
+    // Visitors can submit new prayer requests (forced to status == 'new', zero adminNote field).
+    // Strictly ONLY verified admins can read, list, update status/notes, or delete prayer requests.
+    match /prayerRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(requestId) && isValidPrayerRequestCreate(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(requestId) &&
+        isValidPrayerRequestUpdate(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']) &&
+        isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(requestId) && isAdmin();
+    }
+
+    // ---------- /devotions/{devotionId} ----------
+    // Private fellowship devotions library — strictly admin-only for ALL reads and writes
+    // until admins decide to publish devotions into the daily scripture shuffle.
+    match /devotions/{devotionId} {
+      allow get: if isSignedIn() && isValidId(devotionId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(devotionId) &&
+        isValidDevotionCreate(incoming()) &&
+        incoming().createdBy == callerEmail() &&
+        isAdmin();
+
+      allow update: if isSignedIn() &&
+        isValidId(devotionId) &&
+        isValidDevotionUpdate(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'scriptureRef',
+          'scriptureQuote',
+          'body',
+          'prayerPoint',
+          'author',
+          'status',
+          'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(devotionId) && isAdmin();
     }
   }
 }
