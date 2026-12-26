@@ -7,6 +7,8 @@ import {
   Copy,
   ExternalLink,
   HeartHandshake,
+  ImageDown,
+  Loader2,
   Lock,
   MessageCircle,
   Share2,
@@ -17,6 +19,7 @@ import {
   buildBibleGatewayUrl,
   getDailyScriptureForOffset,
 } from '../data/dailyVerses';
+import { shareOrDownloadScriptureImage } from '../utils/renderScriptureImage';
 import bgMon from '../assets/images/scripture_bg_mon_1798319704344.jpg';
 import bgTue from '../assets/images/scripture_bg_tue_1798319705030.jpg';
 import bgWed from '../assets/images/scripture_bg_wed_1798319705492.jpg';
@@ -87,6 +90,8 @@ export function DailyScripturePage({
   const [now, setNow] = useState<Date>(() => new Date());
   const [adminOffset, setAdminOffset] = useState<number>(0);
   const [copied, setCopied] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [imageFeedback, setImageFeedback] = useState<string | null>(null);
 
   // Automatically refresh if the page stays open past midnight (Africa/Kampala)
   useEffect(() => {
@@ -162,6 +167,33 @@ export function DailyScripturePage({
       }
     }
     await handleCopy();
+  };
+
+  const handleShareAsImage = async () => {
+    if (imageBusy) return;
+    setImageBusy(true);
+    setImageFeedback(null);
+    try {
+      const outcome = await shareOrDownloadScriptureImage({
+        verse,
+        formattedDate,
+        dayName: backdrop.dayName,
+        siteUrl: homeUrl,
+        backgroundImageUrl: backdrop.image,
+        isEmblemSanctuary: backdrop.isEmblemSanctuary,
+      });
+      if (outcome === 'downloaded') {
+        setImageFeedback('Image saved to your device');
+      } else {
+        setImageFeedback('Image ready to share');
+      }
+      window.setTimeout(() => setImageFeedback(null), 3000);
+    } catch {
+      setImageFeedback('Could not prepare image. Please try again.');
+      window.setTimeout(() => setImageFeedback(null), 3500);
+    } finally {
+      setImageBusy(false);
+    }
   };
 
   return (
@@ -337,6 +369,20 @@ export function DailyScripturePage({
 
                 <button
                   type="button"
+                  onClick={() => void handleShareAsImage()}
+                  disabled={imageBusy}
+                  className="inline-flex items-center gap-2 px-4 sm:px-5 py-2 text-[11px] sm:text-xs tracking-[0.08em] uppercase border border-[#D4AF37]/70 bg-[#070705]/65 text-[#EED486] hover:border-[#EED486] hover:text-white transition-colors cursor-pointer backdrop-blur-xs disabled:opacity-65"
+                >
+                  {imageBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ImageDown className="w-3.5 h-3.5" />
+                  )}
+                  {imageBusy ? 'Creating Image...' : 'Share as Image'}
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => void handleNativeShare()}
                   className="inline-flex items-center gap-2 px-4 sm:px-5 py-2 text-[11px] sm:text-xs tracking-[0.08em] uppercase border border-white/30 bg-[#070705]/50 text-[#E8DFCE] hover:border-[#D4AF37]/70 hover:text-white transition-colors cursor-pointer backdrop-blur-xs"
                 >
@@ -344,6 +390,12 @@ export function DailyScripturePage({
                   Share
                 </button>
               </div>
+
+              {imageFeedback && (
+                <p role="status" className="text-[11px] tracking-[0.06em] text-[#EED486]">
+                  {imageFeedback}
+                </p>
+              )}
 
               <p className="text-[11px] tracking-[0.12em] uppercase text-[#CFC7B6]/70">
                 {backdrop.dayName} Edition · Arise · Revive · Impact
