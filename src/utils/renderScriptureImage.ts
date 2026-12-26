@@ -345,3 +345,35 @@ export async function shareOrDownloadScriptureImage(
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
   return 'downloaded';
 }
+
+export function isIosDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIPhoneOrIPad = /iPhone|iPad|iPod/i.test(ua);
+  const isIPadOsDesktopUa =
+    navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  return isIPhoneOrIPad || isIPadOsDesktopUa;
+}
+
+export async function downloadScriptureImage(
+  options: RenderScriptureImageOptions
+): Promise<{ mode: 'downloaded' | 'preview'; url?: string; filename: string }> {
+  const { blob, filename } = await renderScriptureCardBlob(options);
+  const objectUrl = URL.createObjectURL(blob);
+
+  // On iPhone/iPad, direct downloads go to Files rather than Photos;
+  // returning the image lets the user long-press → Add to Photos directly.
+  if (isIosDevice()) {
+    return { mode: 'preview', url: objectUrl, filename };
+  }
+
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  return { mode: 'downloaded', filename };
+}

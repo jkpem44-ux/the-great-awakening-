@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   HeartHandshake,
   ImageDown,
@@ -12,6 +13,7 @@ import {
   Lock,
   MessageCircle,
   Share2,
+  X,
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import {
@@ -19,7 +21,10 @@ import {
   buildBibleGatewayUrl,
   getDailyScriptureForOffset,
 } from '../data/dailyVerses';
-import { shareOrDownloadScriptureImage } from '../utils/renderScriptureImage';
+import {
+  downloadScriptureImage,
+  shareOrDownloadScriptureImage,
+} from '../utils/renderScriptureImage';
 import bgMon from '../assets/images/scripture_bg_mon_1798319704344.jpg';
 import bgTue from '../assets/images/scripture_bg_tue_1798319705030.jpg';
 import bgWed from '../assets/images/scripture_bg_wed_1798319705492.jpg';
@@ -91,7 +96,17 @@ export function DailyScripturePage({
   const [adminOffset, setAdminOffset] = useState<number>(0);
   const [copied, setCopied] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
+  const [saveBusy, setSaveBusy] = useState(false);
   const [imageFeedback, setImageFeedback] = useState<string | null>(null);
+  const [iosPreview, setIosPreview] = useState<{ url: string; filename: string } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (iosPreview?.url) {
+        URL.revokeObjectURL(iosPreview.url);
+      }
+    };
+  }, [iosPreview]);
 
   // Automatically refresh if the page stays open past midnight (Africa/Kampala)
   useEffect(() => {
@@ -194,6 +209,43 @@ export function DailyScripturePage({
     } finally {
       setImageBusy(false);
     }
+  };
+
+  const handleSaveToPhone = async () => {
+    if (saveBusy || imageBusy) return;
+    setSaveBusy(true);
+    setImageFeedback(null);
+    try {
+      const result = await downloadScriptureImage({
+        verse,
+        formattedDate,
+        dayName: backdrop.dayName,
+        siteUrl: homeUrl,
+        backgroundImageUrl: backdrop.image,
+        isEmblemSanctuary: backdrop.isEmblemSanctuary,
+      });
+      if (result.mode === 'preview' && result.url) {
+        setIosPreview((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return { url: result.url!, filename: result.filename };
+        });
+      } else {
+        setImageFeedback('Saved to your phone Gallery / Downloads');
+        window.setTimeout(() => setImageFeedback(null), 3200);
+      }
+    } catch {
+      setImageFeedback('Could not save image. Please try again.');
+      window.setTimeout(() => setImageFeedback(null), 3500);
+    } finally {
+      setSaveBusy(false);
+    }
+  };
+
+  const closeIosPreview = () => {
+    setIosPreview((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
   };
 
   return (
@@ -370,7 +422,7 @@ export function DailyScripturePage({
                 <button
                   type="button"
                   onClick={() => void handleShareAsImage()}
-                  disabled={imageBusy}
+                  disabled={imageBusy || saveBusy}
                   className="inline-flex items-center gap-2 px-4 sm:px-5 py-2 text-[11px] sm:text-xs tracking-[0.08em] uppercase border border-[#D4AF37]/70 bg-[#070705]/65 text-[#EED486] hover:border-[#EED486] hover:text-white transition-colors cursor-pointer backdrop-blur-xs disabled:opacity-65"
                 >
                   {imageBusy ? (
@@ -379,6 +431,20 @@ export function DailyScripturePage({
                     <ImageDown className="w-3.5 h-3.5" />
                   )}
                   {imageBusy ? 'Creating Image...' : 'Share as Image'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSaveToPhone()}
+                  disabled={saveBusy || imageBusy}
+                  className="inline-flex items-center gap-2 px-4 sm:px-5 py-2 text-[11px] sm:text-xs tracking-[0.08em] uppercase border border-[#D4AF37]/55 bg-[#070705]/65 text-[#FAF5E9] hover:border-[#EED486] hover:text-[#EED486] transition-colors cursor-pointer backdrop-blur-xs disabled:opacity-65"
+                >
+                  {saveBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  {saveBusy ? 'Saving...' : 'Save to Phone'}
                 </button>
 
                 <button
@@ -472,6 +538,62 @@ export function DailyScripturePage({
           {FELLOWSHIP_META.leader} · {FELLOWSHIP_META.leaderPhone}
         </p>
       </footer>
+
+      {/* iPhone / iPad Save-to-Photos preview modal */}
+      {iosPreview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Save scripture image to Photos"
+          className="fixed inset-0 z-50 bg-[#050504]/90 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm bg-[#0D0B07] border border-[#D4AF37]/40 p-5 text-center space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-display text-xs tracking-[0.12em] uppercase text-[#EED486]">
+                Save to Photos
+              </p>
+              <button
+                type="button"
+                onClick={closeIosPreview}
+                aria-label="Close image preview"
+                className="p-1 text-[#CFC7B6] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <img
+              src={iosPreview.url}
+              alt={`${verse.ref} daily scripture card`}
+              className="w-full h-auto border border-[#D4AF37]/30"
+            />
+
+            <p className="text-xs leading-relaxed text-[#CFC7B6]">
+              Press and hold the image above, then tap{' '}
+              <span className="text-[#FAF5E9] font-medium">Save to Photos</span> to add it directly
+              to your gallery.
+            </p>
+
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              <a
+                href={iosPreview.url}
+                download={iosPreview.filename}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs uppercase tracking-[0.06em] border border-[#D4AF37]/55 text-[#EED486] hover:text-white"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Save File
+              </a>
+              <button
+                type="button"
+                onClick={closeIosPreview}
+                className="px-4 py-2 text-xs uppercase tracking-[0.06em] bg-[#D4AF37] text-[#0A0907] font-medium cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
