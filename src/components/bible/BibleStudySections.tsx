@@ -1,0 +1,772 @@
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  Download,
+  Highlighter,
+  Loader2,
+  NotebookPen,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { BIBLE_TOPICS } from '../../data/bibleTopics';
+import { KJV_BOOKS, parseScriptureReference } from '../../data/kjvBooks';
+import {
+  searchWholeBible,
+  type BibleSearchResult,
+} from '../../utils/bibleService';
+import type { BibleStudyStore, HighlightColor } from '../../utils/bibleStudyStorage';
+import { getHighlightMeta, HIGHLIGHT_OPTIONS } from './BibleConstants';
+
+// ---------------- BOOKS & CHAPTERS SECTION ----------------
+interface BooksSectionProps {
+  currentBook: string;
+  currentChapter: number;
+  isNight: boolean;
+  onSelectLocation: (book: string, chapter: number, verse?: number) => void;
+}
+
+export function BibleBooksSection({
+  currentBook,
+  currentChapter,
+  isNight,
+  onSelectLocation,
+}: BooksSectionProps) {
+  const [testament, setTestament] = useState<'OT' | 'NT'>(
+    () => KJV_BOOKS.find((b) => b.name === currentBook)?.testament ?? 'OT'
+  );
+  const [selectedBookName, setSelectedBookName] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+
+  const filteredBooks = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return KJV_BOOKS.filter((b) => {
+      if (!q && b.testament !== testament) return false;
+      if (!q) return true;
+      return (
+        b.name.toLowerCase().includes(q) ||
+        b.aliases.some((a) => a.includes(q)) ||
+        b.usfm.toLowerCase().includes(q)
+      );
+    });
+  }, [filter, testament]);
+
+  const activeBookMeta = selectedBookName
+    ? KJV_BOOKS.find((b) => b.name === selectedBookName) ?? null
+    : null;
+
+  const surface = isNight ? 'bg-[#14120D] border-[#2E2921] text-[#F1EAE0]' : 'bg-white border-[#DFD7C8] text-[#1C1917]';
+  const muted = isNight ? 'text-[#A99F8D]' : 'text-[#6B6257]';
+
+  return (
+    <div className="space-y-6">
+      <div className="border-b border-[#D4AF37]/25 pb-5">
+        <p className="text-[11px] uppercase tracking-[0.16em] text-[#B08A24]">
+          66 Books · Old &amp; New Testament
+        </p>
+        <h1 className="mt-1.5 font-display text-2xl sm:text-3xl tracking-[0.04em]">
+          {activeBookMeta ? `${activeBookMeta.name} — Chapters` : 'Choose a Book'}
+        </h1>
+      </div>
+
+      {/* Fellowship Anchor Quick Jumps */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => onSelectLocation('1 Chronicles', 4, 10)}
+          className={`px-3.5 py-2 text-xs border transition-colors cursor-pointer touch-manipulation ${
+            isNight
+              ? 'bg-[#19150E] border-[#D4AF37]/45 text-[#EED486] hover:bg-[#D4AF37]/15'
+              : 'bg-[#F3EFE6] border-[#D4AF37]/60 text-[#7F5E10] hover:bg-[#EAE2D1]'
+          }`}
+        >
+          1 Chronicles 4:10 · 2027 Theme
+        </button>
+        <button
+          type="button"
+          onClick={() => onSelectLocation('Joel', 2, 28)}
+          className={`px-3.5 py-2 text-xs border transition-colors cursor-pointer touch-manipulation ${surface} hover:border-[#D4AF37]`}
+        >
+          Joel 2:28 · Fellowship Anchor
+        </button>
+      </div>
+
+      {activeBookMeta ? (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <p className={`text-xs ${muted}`}>
+              {activeBookMeta.chapters} {activeBookMeta.chapters === 1 ? 'chapter' : 'chapters'} in{' '}
+              <span className={isNight ? 'text-[#FAF5E9]' : 'text-[#1C1917]'}>
+                {activeBookMeta.name}
+              </span>
+            </p>
+            <button
+              type="button"
+              onClick={() => setSelectedBookName(null)}
+              className="text-xs text-[#B08A24] hover:underline cursor-pointer"
+            >
+              ← All Books
+            </button>
+          </div>
+          <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2">
+            {Array.from({ length: activeBookMeta.chapters }, (_, i) => i + 1).map((ch) => {
+              const isCurrent = activeBookMeta.name === currentBook && ch === currentChapter;
+              return (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => onSelectLocation(activeBookMeta.name, ch)}
+                  className={`h-11 text-sm sm:text-xs tabular-nums border transition-colors cursor-pointer touch-manipulation ${
+                    isCurrent
+                      ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-semibold'
+                      : `${surface} hover:border-[#D4AF37]`
+                  }`}
+                >
+                  {ch}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className={`inline-flex border ${isNight ? 'border-[#2E2921]' : 'border-[#D9D1C2]'}`}>
+              <button
+                type="button"
+                onClick={() => setTestament('OT')}
+                className={`flex-1 sm:flex-none px-4 py-2 text-xs transition-colors cursor-pointer touch-manipulation ${
+                  testament === 'OT'
+                    ? isNight
+                      ? 'bg-[#D4AF37] text-[#0A0907] font-medium'
+                      : 'bg-[#1C1917] text-[#FAF8F3]'
+                    : `${muted} hover:text-[#D4AF37]`
+                }`}
+              >
+                Old Testament (39)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTestament('NT')}
+                className={`flex-1 sm:flex-none px-4 py-2 text-xs transition-colors cursor-pointer touch-manipulation ${
+                  testament === 'NT'
+                    ? isNight
+                      ? 'bg-[#D4AF37] text-[#0A0907] font-medium'
+                      : 'bg-[#1C1917] text-[#FAF8F3]'
+                    : `${muted} hover:text-[#D4AF37]`
+                }`}
+              >
+                New Testament (27)
+              </button>
+            </div>
+
+            <div className="relative sm:w-56">
+              <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${muted}`} />
+              <input
+                type="text"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter books..."
+                aria-label="Filter Bible books"
+                className={`w-full pl-8 pr-3 py-2 text-base sm:text-xs border focus:outline-none focus:border-[#D4AF37] ${surface}`}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+            {filteredBooks.map((book) => {
+              const active = book.name === currentBook;
+              return (
+                <button
+                  key={book.name}
+                  type="button"
+                  onClick={() => {
+                    if (book.chapters === 1) {
+                      onSelectLocation(book.name, 1);
+                    } else {
+                      setSelectedBookName(book.name);
+                    }
+                  }}
+                  className={`text-left px-3 py-2.5 border transition-colors cursor-pointer touch-manipulation ${
+                    active
+                      ? isNight
+                        ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#FAF5E9]'
+                        : 'bg-[#1C1917] border-[#1C1917] text-[#FAF8F3]'
+                      : `${surface} hover:border-[#D4AF37]`
+                  }`}
+                >
+                  <span className="block truncate text-xs sm:text-[13px] font-medium">
+                    {book.name}
+                  </span>
+                  <span
+                    className={`text-[10px] tabular-nums ${
+                      active ? 'text-[#EED486]' : muted
+                    }`}
+                  >
+                    {book.chapters} {book.chapters === 1 ? 'ch' : 'chs'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- WHOLE-BIBLE SEARCH SECTION ----------------
+interface SearchSectionProps {
+  initialQuery?: string;
+  versionId: string;
+  isNight: boolean;
+  onSelectLocation: (book: string, chapter: number, verse?: number) => void;
+}
+
+const SUGGESTED_SEARCHES = [
+  'John 3:16',
+  'I am worried and anxious',
+  'forgiveness',
+  'healing',
+  'pour out my spirit',
+  'I feel tired and weak',
+  'protection',
+  'guidance and wisdom',
+];
+
+export function BibleSearchSection({
+  initialQuery = '',
+  versionId,
+  isNight,
+  onSelectLocation,
+}: SearchSectionProps) {
+  const [input, setInput] = useState(initialQuery);
+  const [activeQuery, setActiveQuery] = useState(initialQuery);
+  const [searching, setSearching] = useState(false);
+  const [result, setResult] = useState<BibleSearchResult | null>(null);
+  const runIdRef = useRef(0);
+
+  const surface = isNight ? 'bg-[#14120D] border-[#2E2921] text-[#F1EAE0]' : 'bg-white border-[#DFD7C8] text-[#1C1917]';
+  const muted = isNight ? 'text-[#A99F8D]' : 'text-[#6B6257]';
+
+  const runSearch = async (queryText: string) => {
+    const trimmed = queryText.trim();
+    setActiveQuery(trimmed);
+    if (trimmed.length < 2) {
+      setResult(null);
+      return;
+    }
+    const currentRun = ++runIdRef.current;
+    setSearching(true);
+    const parsedRef = parseScriptureReference(trimmed);
+    const res = await searchWholeBible(trimmed, versionId, parsedRef);
+    if (runIdRef.current !== currentRun) return;
+    setResult(res);
+    setSearching(false);
+  };
+
+  useEffect(() => {
+    if (initialQuery.trim().length >= 2) {
+      setInput(initialQuery);
+      void runSearch(initialQuery);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery, versionId]);
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void runSearch(input);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="border-b border-[#D4AF37]/25 pb-5">
+        <p className="text-[11px] uppercase tracking-[0.16em] text-[#B08A24]">
+          Whole Bible Search · All 66 Books
+        </p>
+        <h1 className="mt-1.5 font-display text-2xl sm:text-3xl tracking-[0.04em]">
+          Search Scripture &amp; Topics
+        </h1>
+        <p className={`mt-2 text-xs leading-relaxed ${muted}`}>
+          Search any verse reference (like <em>John 3:16</em>), exact phrase, or everyday question
+          in your own words (like <em>“I am worried”</em> or <em>“healing”</em>).
+        </p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
+        <div className="relative flex-1 min-w-0">
+          <Search className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 ${muted}`} />
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Search any verse, phrase, or topic..."
+            aria-label="Search the entire Bible"
+            autoComplete="off"
+            className={`w-full pl-10 pr-4 py-2.5 text-base sm:text-sm border focus:outline-none focus:border-[#D4AF37] ${surface}`}
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={searching}
+          className="px-6 py-2.5 text-xs uppercase tracking-[0.1em] font-medium bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 touch-manipulation"
+        >
+          {searching ? 'Searching...' : 'Search Bible'}
+        </button>
+      </form>
+
+      {/* Starter suggestions */}
+      {!result && !searching && (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <p className={`text-[11px] uppercase tracking-[0.12em] ${muted}`}>Try Searching</p>
+            <div className="flex flex-wrap gap-2">
+              {SUGGESTED_SEARCHES.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => {
+                    setInput(s);
+                    void runSearch(s);
+                  }}
+                  className={`px-3 py-1.5 text-xs border transition-colors cursor-pointer touch-manipulation ${surface} hover:border-[#D4AF37]`}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="pt-2 space-y-3">
+            <p className={`text-[11px] uppercase tracking-[0.12em] ${muted}`}>
+              Browse Popular Topics
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {BIBLE_TOPICS.slice(0, 10).map((topic) => (
+                <button
+                  key={topic.id}
+                  type="button"
+                  onClick={() => {
+                    setInput(topic.keywords[0]);
+                    void runSearch(topic.title);
+                  }}
+                  className={`text-left p-3.5 border transition-colors cursor-pointer flex items-center justify-between gap-3 touch-manipulation ${surface} hover:border-[#D4AF37]`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-[13px] font-medium truncate">{topic.title}</p>
+                    <p className={`mt-0.5 text-[11px] ${muted}`}>
+                      {topic.passages.length} key passages
+                    </p>
+                  </div>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#B08A24] shrink-0" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {searching && (
+        <div className={`py-14 flex flex-col items-center justify-center gap-3 text-xs ${muted}`}>
+          <Loader2 className="w-5 h-5 animate-spin text-[#D4AF37]" />
+          <span>Searching all 66 books for “{activeQuery}”...</span>
+        </div>
+      )}
+
+      {!searching && result && (
+        <div className="space-y-7">
+          {/* Direct reference jump */}
+          {result.directRef && (
+            <section className={`p-4 sm:p-5 border ${surface} border-[#D4AF37]/55`}>
+              <p className="text-[11px] uppercase tracking-[0.12em] text-[#B08A24]">
+                Direct Passage Match
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  onSelectLocation(
+                    result.directRef!.book,
+                    result.directRef!.chapter,
+                    result.directRef!.verse
+                  )
+                }
+                className="mt-2 inline-flex items-center gap-2 font-display text-lg tracking-[0.04em] hover:text-[#D4AF37] transition-colors cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4 text-[#D4AF37]" />
+                <span>
+                  {result.directRef.book} {result.directRef.chapter}
+                  {result.directRef.verse ? `:${result.directRef.verse}` : ''}
+                  {result.directRef.endVerse ? `–${result.directRef.endVerse}` : ''}
+                </span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </section>
+          )}
+
+          {/* Topic / Alternate Phrasing Matches */}
+          {result.topics.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#D4AF37]" />
+                <h2 className="text-xs uppercase tracking-[0.12em] text-[#B08A24]">
+                  Scriptures That Speak to This
+                </h2>
+              </div>
+              {result.topics.map((topic) => (
+                <div key={topic.id} className={`p-4 border space-y-3 ${surface}`}>
+                  <p className="font-display text-sm tracking-[0.04em]">{topic.title}</p>
+                  <div className="divide-y divide-[#D4AF37]/15">
+                    {topic.passages.map((p) => {
+                      const label = p.endVerse
+                        ? `${p.book} ${p.chapter}:${p.verse}–${p.endVerse}`
+                        : `${p.book} ${p.chapter}:${p.verse}`;
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => onSelectLocation(p.book, p.chapter, p.verse)}
+                          className="w-full text-left py-2.5 flex items-start justify-between gap-3 hover:opacity-80 transition-opacity cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <span className="text-xs font-semibold text-[#B08A24]">{label}</span>
+                            <p className={`mt-0.5 text-xs leading-relaxed ${muted}`}>{p.summary}</p>
+                          </div>
+                          <ArrowRight className="w-3.5 h-3.5 mt-1 text-[#B08A24] shrink-0" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
+
+          {/* Exact & Keyword Whole-Bible Verse Results */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs uppercase tracking-[0.12em] text-[#B08A24]">
+                Verse Matches ({result.verses.length})
+              </h2>
+              {result.usedFallbackTranslation && (
+                <span className={`text-[11px] ${muted}`}>
+                  Searched in {result.usedFallbackTranslation}
+                </span>
+              )}
+            </div>
+
+            {result.searchError && (
+              <div className={`p-4 border text-xs ${surface} border-[#9A3412]/45`}>
+                {result.searchError}
+              </div>
+            )}
+
+            {result.verses.length === 0 && !result.searchError ? (
+              <div className={`p-6 border text-center text-xs ${surface} ${muted}`}>
+                No exact verse wording matched “{result.query}”. Try shorter keywords or one of the
+                topics above.
+              </div>
+            ) : (
+              <div className={`border divide-y divide-[#D4AF37]/15 ${surface}`}>
+                {result.verses.map((hit) => (
+                  <button
+                    key={`${hit.book}|${hit.chapter}|${hit.verse}`}
+                    type="button"
+                    onClick={() => onSelectLocation(hit.book, hit.chapter, hit.verse)}
+                    className={`w-full text-left p-4 transition-colors cursor-pointer ${
+                      isNight ? 'hover:bg-[#1D1A13]' : 'hover:bg-[#FAF8F3]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display text-xs tracking-[0.08em] text-[#B08A24]">
+                        {hit.ref}
+                      </span>
+                      <span className={`text-[10px] uppercase tracking-[0.08em] ${muted}`}>
+                        {hit.translation}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 font-serif text-sm leading-relaxed">{hit.text}</p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- HIGHLIGHTS SECTION ----------------
+interface HighlightsSectionProps {
+  store: BibleStudyStore;
+  isNight: boolean;
+  onSelectLocation: (book: string, chapter: number, verse?: number) => void;
+  onClearHighlight: (key: string, ref: string) => void;
+  showHighlightsInReader: boolean;
+  onToggleShowHighlights: () => void;
+}
+
+export function BibleHighlightsSection({
+  store,
+  isNight,
+  onSelectLocation,
+  onClearHighlight,
+  showHighlightsInReader,
+  onToggleShowHighlights,
+}: HighlightsSectionProps) {
+  const [colorFilter, setColorFilter] = useState<'all' | HighlightColor>('all');
+  const [query, setQuery] = useState('');
+
+  const surface = isNight ? 'bg-[#14120D] border-[#2E2921] text-[#F1EAE0]' : 'bg-white border-[#DFD7C8] text-[#1C1917]';
+  const muted = isNight ? 'text-[#A99F8D]' : 'text-[#6B6257]';
+
+  const entries = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return Object.values(store.highlights)
+      .filter((item) => {
+        if (colorFilter !== 'all' && item.color !== colorFilter) return false;
+        if (!q) return true;
+        return `${item.ref} ${item.textPreview}`.toLowerCase().includes(q);
+      })
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  }, [store.highlights, colorFilter, query]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#D4AF37]/25 pb-5">
+        <div>
+          <p className="text-[11px] uppercase tracking-[0.16em] text-[#B08A24]">
+            Saved Scriptures · {Object.keys(store.highlights).length}
+          </p>
+          <h1 className="mt-1.5 font-display text-2xl sm:text-3xl tracking-[0.04em]">
+            My Highlights
+          </h1>
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleShowHighlights}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs border transition-colors cursor-pointer touch-manipulation ${
+            showHighlightsInReader
+              ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
+              : `${surface} hover:border-[#D4AF37]`
+          }`}
+        >
+          <Highlighter className="w-3.5 h-3.5" />
+          <span>{showHighlightsInReader ? 'Shown in Reader' : 'Hidden in Reader'}</span>
+        </button>
+      </div>
+
+      <input
+        type="text"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Filter highlighted verses..."
+        aria-label="Filter highlighted verses"
+        className={`w-full px-3.5 py-2.5 text-base sm:text-xs border focus:outline-none focus:border-[#D4AF37] ${surface}`}
+      />
+
+      <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={() => setColorFilter('all')}
+          className={`px-3 py-1.5 text-xs border cursor-pointer touch-manipulation ${
+            colorFilter === 'all'
+              ? isNight
+                ? 'bg-[#D4AF37] text-[#0A0907] border-[#D4AF37] font-medium'
+                : 'bg-[#1C1917] text-[#FAF8F3] border-[#1C1917]'
+              : `${surface} hover:border-[#D4AF37]`
+          }`}
+        >
+          All
+        </button>
+        {HIGHLIGHT_OPTIONS.map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => setColorFilter(opt.id)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs border cursor-pointer touch-manipulation ${
+              colorFilter === opt.id
+                ? isNight
+                  ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#FAF5E9]'
+                  : 'bg-[#1C1917] text-[#FAF8F3] border-[#1C1917]'
+                : `${surface} hover:border-[#D4AF37]`
+            }`}
+          >
+            <span className={`w-2.5 h-2.5 rounded-full ${opt.swatch}`} />
+            {opt.label}
+          </button>
+        ))}
+      </div>
+
+      {entries.length === 0 ? (
+        <div className={`p-10 border text-center text-xs leading-relaxed ${surface} ${muted}`}>
+          No highlights yet. While reading any chapter, tap one or more verses and pick a colour
+          dot on the compact action bar.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {entries.map((item) => {
+            const hlMeta = getHighlightMeta(item.color);
+            return (
+              <article key={item.key} className={`p-4 border space-y-2 ${surface}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectLocation(item.book, item.chapter, item.verse)}
+                    className="inline-flex items-center gap-2 font-display text-xs tracking-[0.08em] text-[#B08A24] hover:underline cursor-pointer"
+                  >
+                    {hlMeta && <span className={`w-2.5 h-2.5 rounded-full ${hlMeta.swatch}`} />}
+                    {item.ref}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onClearHighlight(item.key, item.ref)}
+                    className={`text-[11px] hover:text-[#9A3412] cursor-pointer ${muted}`}
+                  >
+                    Remove
+                  </button>
+                </div>
+                <p
+                  className={`font-serif text-sm italic leading-relaxed px-2.5 py-1.5 ${
+                    hlMeta ? (isNight ? hlMeta.nightBg : hlMeta.parchmentBg) : ''
+                  }`}
+                >
+                  “{item.textPreview}”
+                </p>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- NOTES SECTION ----------------
+interface NotesSectionProps {
+  store: BibleStudyStore;
+  isNight: boolean;
+  isSignedIn: boolean;
+  onSelectLocation: (book: string, chapter: number, verse?: number) => void;
+  onDeleteNote: (key: string, ref: string) => void;
+  onExportBackup: () => void;
+  onImportBackup: (e: ChangeEvent<HTMLInputElement>) => void;
+}
+
+export function BibleNotesSection({
+  store,
+  isNight,
+  isSignedIn,
+  onSelectLocation,
+  onDeleteNote,
+  onExportBackup,
+  onImportBackup,
+}: NotesSectionProps) {
+  const [query, setQuery] = useState('');
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const surface = isNight ? 'bg-[#14120D] border-[#2E2921] text-[#F1EAE0]' : 'bg-white border-[#DFD7C8] text-[#1C1917]';
+  const muted = isNight ? 'text-[#A99F8D]' : 'text-[#6B6257]';
+
+  const entries = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return Object.values(store.notes)
+      .filter((item) => {
+        if (!q) return true;
+        return `${item.ref} ${item.textPreview} ${item.note}`.toLowerCase().includes(q);
+      })
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  }, [store.notes, query]);
+
+  const totalItems = Object.keys(store.highlights).length + Object.keys(store.notes).length;
+
+  return (
+    <div className="space-y-6">
+      <div className="border-b border-[#D4AF37]/25 pb-5">
+        <p className="text-[11px] uppercase tracking-[0.16em] text-[#B08A24]">
+          Personal Study · {Object.keys(store.notes).length}{' '}
+          {isSignedIn ? 'Synced to Google' : 'Saved on Device'}
+        </p>
+        <h1 className="mt-1.5 font-display text-2xl sm:text-3xl tracking-[0.04em]">My Notes</h1>
+      </div>
+
+      <input
+        type="text"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search your personal notes..."
+        aria-label="Search personal notes"
+        className={`w-full px-3.5 py-2.5 text-base sm:text-xs border focus:outline-none focus:border-[#D4AF37] ${surface}`}
+      />
+
+      {entries.length === 0 ? (
+        <div className={`p-10 border text-center text-xs leading-relaxed ${surface} ${muted}`}>
+          <NotebookPen className="w-5 h-5 mx-auto mb-2 text-[#B08A24]" />
+          No personal notes yet. Select one or more verses while reading and tap <strong>Note</strong>{' '}
+          to record reflections or prayer points.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {entries.map((item) => (
+            <article key={item.key} className={`p-4 border space-y-2 ${surface}`}>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectLocation(item.book, item.chapter, item.verse)}
+                  className="font-display text-xs tracking-[0.08em] text-[#B08A24] hover:underline cursor-pointer"
+                >
+                  {item.ref}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteNote(item.key, item.ref)}
+                  className="inline-flex items-center gap-1 text-[11px] text-[#9A3412] hover:underline cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Delete
+                </button>
+              </div>
+              <p className={`font-serif text-xs italic line-clamp-2 ${muted}`}>
+                “{item.textPreview}”
+              </p>
+              <p className="text-sm leading-relaxed whitespace-pre-line">{item.note}</p>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {/* Backup / Restore */}
+      <div className={`pt-4 border-t ${isNight ? 'border-[#2E2921]' : 'border-[#E4DDD0]'} flex flex-wrap gap-2.5`}>
+        <button
+          type="button"
+          disabled={totalItems === 0}
+          onClick={onExportBackup}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs border cursor-pointer disabled:opacity-45 touch-manipulation ${surface} hover:border-[#D4AF37]`}
+        >
+          <Download className="w-3.5 h-3.5" />
+          Export Backup
+        </button>
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs border border-[#D4AF37]/60 cursor-pointer touch-manipulation ${
+            isNight ? 'text-[#EED486] bg-[#19150E]' : 'text-[#7F5E10] bg-[#FAF8F3]'
+          }`}
+        >
+          <Upload className="w-3.5 h-3.5" />
+          Import Backup
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="application/json,.json"
+          onChange={onImportBackup}
+          className="hidden"
+        />
+      </div>
+    </div>
+  );
+}

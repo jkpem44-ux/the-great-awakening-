@@ -642,19 +642,20 @@ export default function App() {
                 </div>
               </div>
 
-              {/* KJV Bible */}
+              {/* Bible Reader */}
               <div className="p-7 md:p-8 flex flex-col justify-between gap-6">
                 <div>
                   <div className="flex items-center gap-2 text-xs tracking-[0.12em] text-[#7F5E10]">
                     <BookMarked className="w-4 h-4 shrink-0" />
-                    <span>Full 66 Books · Free Reading</span>
+                    <span>66 Books · 12 Free Translations</span>
                   </div>
                   <h3 className="mt-3 font-display text-xl tracking-[0.03em] text-[#1C1917]">
-                    KJV Bible Reader
+                    Bible Reader
                   </h3>
                   <p className="mt-2.5 text-sm leading-relaxed text-[#443E37]">
-                    Read the Old and New Testaments chapter by chapter, highlight verses in ten
-                    colours, and keep private study notes saved across devices.
+                    Search any verse or topic across all 66 books, switch between twelve
+                    copyright-free versions, select multiple verses, and explore connected
+                    scriptures with notes and highlights.
                   </p>
                   <button
                     type="button"
@@ -675,7 +676,7 @@ export default function App() {
                     }}
                     className="inline-flex w-full items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-medium tracking-[0.03em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors whitespace-nowrap"
                   >
-                    <span>Open KJV Bible</span>
+                    <span>Open Bible</span>
                     <ArrowRight className="w-4 h-4 shrink-0" />
                   </a>
                 </div>

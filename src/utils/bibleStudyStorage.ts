@@ -39,15 +39,75 @@ export interface BibleLastRead {
   chapter: number;
 }
 
+export interface BibleRecentEntry {
+  book: string;
+  chapter: number;
+  verse?: number;
+  versionId: string;
+  visitedAt: string;
+}
+
 export interface BibleStudyStore {
   highlights: Record<string, BibleHighlightEntry>;
   notes: Record<string, BibleNoteEntry>;
   lastRead: BibleLastRead;
   fontSize: BibleFontSize;
   theme: BibleReadingTheme;
+  preferredVersion?: string;
+  showHighlights?: boolean;
+  recents?: BibleRecentEntry[];
 }
 
 const STORAGE_KEY = 'ga_kjv_study_store_v1';
+const LOCAL_PREFS_KEY = 'ga_bible_ui_prefs_v2';
+
+export interface BibleLocalUiPrefs {
+  preferredVersion: string;
+  showHighlights: boolean;
+  recents: BibleRecentEntry[];
+}
+
+export const DEFAULT_LOCAL_UI_PREFS: BibleLocalUiPrefs = {
+  preferredVersion: 'KJV',
+  showHighlights: false, // Highlights stay hidden until user taps the Highlights toggle button
+  recents: [],
+};
+
+export function loadBibleLocalUiPrefs(): BibleLocalUiPrefs {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_PREFS_KEY);
+    if (!raw) return DEFAULT_LOCAL_UI_PREFS;
+    const parsed = JSON.parse(raw) as Partial<BibleLocalUiPrefs>;
+    return {
+      preferredVersion:
+        typeof parsed.preferredVersion === 'string' && parsed.preferredVersion.trim()
+          ? parsed.preferredVersion.trim().toUpperCase()
+          : 'KJV',
+      showHighlights: parsed.showHighlights === true,
+      recents: Array.isArray(parsed.recents)
+        ? parsed.recents
+            .filter(
+              (r) =>
+                r &&
+                typeof r.book === 'string' &&
+                typeof r.chapter === 'number' &&
+                typeof r.versionId === 'string'
+            )
+            .slice(0, 8)
+        : [],
+    };
+  } catch {
+    return DEFAULT_LOCAL_UI_PREFS;
+  }
+}
+
+export function saveBibleLocalUiPrefs(prefs: BibleLocalUiPrefs): void {
+  try {
+    window.localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export const DEFAULT_STUDY_STORE: BibleStudyStore = {
   highlights: {},
