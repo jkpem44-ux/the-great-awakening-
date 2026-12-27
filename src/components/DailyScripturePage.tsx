@@ -211,8 +211,15 @@ export function DailyScripturePage({
             Back to Home
           </button>
 
-          <span className="font-display text-xs sm:text-sm tracking-[0.14em] text-[#FAF5E9] uppercase truncate">
-            {FELLOWSHIP_META.shortTitle}
+          <span className="inline-flex items-center gap-2 font-display text-xs sm:text-sm tracking-[0.14em] text-[#FAF5E9] uppercase min-w-0">
+            <span className="w-7 h-7 rounded-full overflow-hidden border border-[#D4AF37]/50 bg-[#070705] shrink-0 block">
+              <img
+                src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
+                alt={`${FELLOWSHIP_META.fullTitle} logo`}
+                className="w-full h-full object-cover object-top scale-[1.36] origin-[50%_4%]"
+              />
+            </span>
+            <span className="truncate">{FELLOWSHIP_META.shortTitle}</span>
           </span>
         </div>
       </header>

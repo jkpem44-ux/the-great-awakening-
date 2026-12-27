@@ -1126,28 +1126,41 @@ export default function App() {
       {/* Quiet institutional footer */}
       <footer className="bg-[#050504] text-[#9E9484] border-t border-white/10 py-10">
         <div className="max-w-6xl mx-auto px-6 md:px-10 flex flex-col md:flex-row items-center justify-between gap-6 text-xs">
-          <div className="text-center md:text-left">
-            <p className="font-display tracking-[0.12em] text-[#E8DFCE]">
-              {FELLOWSHIP_META.fullTitle} @{FELLOWSHIP_META.year}
-            </p>
-            <p className="mt-1 text-[#9E9484]">
-              {FELLOWSHIP_META.leader} ·{' '}
-              <a
-                href={FELLOWSHIP_META.leaderTelHref}
-                className="text-[#CFC7B6] hover:text-[#EED486] tabular-nums transition-colors"
-              >
-                {FELLOWSHIP_META.leaderPhone}
-              </a>{' '}
-              · {FELLOWSHIP_META.scriptureRef}
-            </p>
-            <p className="mt-1 text-[#9E9484]">
-              <a
-                href={FELLOWSHIP_META.contactMailtoHref}
-                className="text-[#CFC7B6] hover:text-[#EED486] transition-colors"
-              >
-                {FELLOWSHIP_META.contactEmail}
-              </a>
-            </p>
+          <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
+            <a
+              href="#top"
+              aria-label="Back to top"
+              className="w-16 h-16 shrink-0 border border-[#D4AF37]/35 bg-[#070705] p-0.5 hover:border-[#EED486] transition-colors"
+            >
+              <img
+                src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
+                alt={`${FELLOWSHIP_META.fullTitle} official logo`}
+                className="w-full h-full object-contain"
+              />
+            </a>
+            <div>
+              <p className="font-display tracking-[0.12em] text-[#E8DFCE]">
+                {FELLOWSHIP_META.fullTitle} @{FELLOWSHIP_META.year}
+              </p>
+              <p className="mt-1 text-[#9E9484]">
+                {FELLOWSHIP_META.leader} ·{' '}
+                <a
+                  href={FELLOWSHIP_META.leaderTelHref}
+                  className="text-[#CFC7B6] hover:text-[#EED486] tabular-nums transition-colors"
+                >
+                  {FELLOWSHIP_META.leaderPhone}
+                </a>{' '}
+                · {FELLOWSHIP_META.scriptureRef}
+              </p>
+              <p className="mt-1 text-[#9E9484]">
+                <a
+                  href={FELLOWSHIP_META.contactMailtoHref}
+                  className="text-[#CFC7B6] hover:text-[#EED486] transition-colors"
+                >
+                  {FELLOWSHIP_META.contactEmail}
+                </a>
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-6 tracking-[0.06em]">

@@ -83,12 +83,19 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
       />
 
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-3 lg:gap-6">
-        {/* Zone 1: Single-element brand wordmark */}
+        {/* Zone 1: Brand logo mark & wordmark */}
         <a
           href="#top"
-          className="font-display text-sm sm:text-base lg:text-lg tracking-[0.08em] lg:tracking-[0.12em] text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2.5 font-display text-sm sm:text-base lg:text-lg tracking-[0.08em] lg:tracking-[0.12em] text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0"
         >
-          {FELLOWSHIP_META.shortTitle}
+          <span className="w-8 h-8 lg:w-9 lg:h-9 rounded-full overflow-hidden border border-[#D4AF37]/50 bg-[#070705] shrink-0 block">
+            <img
+              src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
+              alt={`${FELLOWSHIP_META.fullTitle} logo`}
+              className="w-full h-full object-cover object-top scale-[1.36] origin-[50%_4%]"
+            />
+          </span>
+          <span>{FELLOWSHIP_META.shortTitle}</span>
         </a>
 
         {/* Zone 2: Direct single-line navigation links + Fellowship section dropdown */}
