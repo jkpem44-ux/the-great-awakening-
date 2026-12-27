@@ -16,7 +16,9 @@ import {
   Save,
   Search,
   Sparkles,
+  SpellCheck2,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import {
@@ -41,6 +43,12 @@ import {
   parseMonthFolderMeta,
   screenDevotionCandidate,
 } from '../utils/devotionMatching';
+import {
+  countWords,
+  proofreadDevotionFields,
+  type DevotionProofreadFields,
+  type DevotionProofreadResult,
+} from '../utils/devotionGrammar';
 
 interface AdminDevotionsTabProps {
   devotions: DevotionRecord[];
@@ -57,6 +65,25 @@ interface AdminDevotionsTabProps {
 interface IgnoredDuplicateState {
   existing: DevotionRecord;
   reason: string;
+}
+
+interface GrammarSummaryState {
+  result: DevotionProofreadResult;
+  source: 'paste' | 'manual';
+  undoSnapshot: DevotionProofreadFields;
+}
+
+interface BatchScanItem {
+  devotion: DevotionRecord;
+  result: DevotionProofreadResult;
+  validationError: string | null;
+  wordsBefore: number;
+  wordsAfter: number;
+}
+
+interface BatchScanState {
+  items: BatchScanItem[];
+  scannedCount: number;
 }
 
 function formatDate(ts: { toDate: () => Date } | null | undefined): string {
@@ -110,10 +137,14 @@ export function AdminDevotionsTab({
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
   const [ignoredDuplicate, setIgnoredDuplicate] = useState<IgnoredDuplicateState | null>(null);
+  const [grammarSummary, setGrammarSummary] = useState<GrammarSummaryState | null>(null);
+  const [batchScan, setBatchScan] = useState<BatchScanState | null>(null);
+  const [batchApplying, setBatchApplying] = useState(false);
 
   useEffect(() => {
     setConfirmDeleteId(null);
     setPreviewMode(false);
+    setGrammarSummary(null);
     if (selectedId === 'new') {
       setSeriesLabel('');
       setTitle('');
@@ -250,28 +281,185 @@ export function AdminDevotionsTab({
       return;
     }
 
+    const rawFields: DevotionProofreadFields = {
+      title: parsed.title,
+      scriptureQuote: parsed.scriptureQuote,
+      body: parsed.body,
+      prayerPoint: parsed.prayerPoint,
+    };
+    const proofread = proofreadDevotionFields(rawFields);
+
     setIgnoredDuplicate(null);
     setSeriesLabel(parsed.seriesLabel);
-    setTitle(parsed.title);
+    setTitle(proofread.fields.title);
     setDevotionDate(parsed.devotionDate);
     setScriptureRef(parsed.scriptureRef);
-    setScriptureQuote(parsed.scriptureQuote);
-    setBody(parsed.body);
+    setScriptureQuote(proofread.fields.scriptureQuote);
+    setBody(proofread.fields.body);
     setFurtherStudy(parsed.furtherStudy);
-    setPrayerPoint(parsed.prayerPoint);
+    setPrayerPoint(proofread.fields.prayerPoint);
     setAuthor(parsed.author);
     setPasteRaw('');
     setShowPasteBox(false);
+    setGrammarSummary(
+      proofread.hasChanges
+        ? { result: proofread, source: 'paste', undoSnapshot: rawFields }
+        : null
+    );
     onError(null);
+
+    const grammarNote = proofread.hasChanges
+      ? ` Light grammar check fixed ${proofread.totalChanges} ${proofread.totalChanges === 1 ? 'item' : 'items'} while keeping the exact words and length.`
+      : '';
 
     if (screened.status === 'same_theme_variant') {
       onNotice(
-        `Same theme found (${screened.variants.length} existing) — different edition detected! Review the comparison notes below, then click Save.`
+        `Same theme found (${screened.variants.length} existing) — different edition detected! Review the comparison notes below, then click Save.${grammarNote}`
       );
     } else {
       onNotice(
-        'Devotion formatted and filled in! Check the details below and click Save when ready.'
+        `Devotion formatted and filled in! Check the details below and click Save when ready.${grammarNote}`
       );
+    }
+  };
+
+  const handleManualGrammarCheck = () => {
+    const rawFields: DevotionProofreadFields = {
+      title,
+      scriptureQuote,
+      body,
+      prayerPoint,
+    };
+    const proofread = proofreadDevotionFields(rawFields);
+    onError(null);
+
+    if (!proofread.hasChanges) {
+      setGrammarSummary(null);
+      onNotice(
+        'No grammar or spelling issues found — your exact words, meaning, and length are unchanged.'
+      );
+      return;
+    }
+
+    setTitle(proofread.fields.title);
+    setScriptureQuote(proofread.fields.scriptureQuote);
+    setBody(proofread.fields.body);
+    setPrayerPoint(proofread.fields.prayerPoint);
+    setGrammarSummary({
+      result: proofread,
+      source: 'manual',
+      undoSnapshot: rawFields,
+    });
+    onNotice(
+      `Fixed ${proofread.totalChanges} grammar/spelling ${proofread.totalChanges === 1 ? 'item' : 'items'} while keeping the exact words and length. You can undo anytime below.`
+    );
+  };
+
+  const handleUndoGrammar = () => {
+    if (!grammarSummary) return;
+    setTitle(grammarSummary.undoSnapshot.title);
+    setScriptureQuote(grammarSummary.undoSnapshot.scriptureQuote);
+    setBody(grammarSummary.undoSnapshot.body);
+    setPrayerPoint(grammarSummary.undoSnapshot.prayerPoint);
+    setGrammarSummary(null);
+    onNotice('Restored the original unedited wording.');
+  };
+
+  const handleScanExistingDevotions = () => {
+    onError(null);
+    const items: BatchScanItem[] = [];
+    for (const d of devotions) {
+      const result = proofreadDevotionFields({
+        title: d.title,
+        scriptureQuote: d.scriptureQuote,
+        body: d.body,
+        prayerPoint: d.prayerPoint,
+      });
+      if (!result.hasChanges) continue;
+      const validationError = validateDevotionInput({
+        seriesLabel: d.seriesLabel ?? '',
+        title: result.fields.title,
+        devotionDate: d.devotionDate ?? '',
+        scriptureRef: d.scriptureRef,
+        scriptureQuote: result.fields.scriptureQuote,
+        body: result.fields.body,
+        furtherStudy: d.furtherStudy ?? '',
+        prayerPoint: result.fields.prayerPoint,
+        author: d.author,
+        status: d.status,
+      });
+      items.push({
+        devotion: d,
+        result,
+        validationError,
+        wordsBefore: countWords(d.body),
+        wordsAfter: countWords(result.fields.body),
+      });
+    }
+
+    setBatchScan({ items, scannedCount: devotions.length });
+    if (items.length === 0) {
+      onNotice(
+        `Scanned all ${devotions.length} saved devotions — no grammar or spelling issues found.`
+      );
+    } else {
+      onNotice(null);
+    }
+  };
+
+  const handleApplyBatchGrammar = async () => {
+    if (!batchScan || batchApplying || busyAction) return;
+    const validItems = batchScan.items.filter((item) => !item.validationError);
+    if (validItems.length === 0) {
+      onError('None of the flagged devotions can be auto-updated until their required fields are filled in.');
+      return;
+    }
+
+    setBatchApplying(true);
+    setBusyAction(true);
+    onError(null);
+    onNotice(null);
+    let updatedCount = 0;
+    const failedTitles: string[] = [];
+
+    try {
+      for (const item of validItems) {
+        const d = item.devotion;
+        try {
+          await updateDevotionAdmin(d.id, {
+            seriesLabel: d.seriesLabel ?? '',
+            title: item.result.fields.title,
+            devotionDate: d.devotionDate ?? '',
+            scriptureRef: d.scriptureRef,
+            scriptureQuote: item.result.fields.scriptureQuote,
+            body: item.result.fields.body,
+            furtherStudy: d.furtherStudy ?? '',
+            prayerPoint: item.result.fields.prayerPoint,
+            author: d.author,
+            status: d.status,
+          });
+          updatedCount += 1;
+        } catch {
+          failedTitles.push(d.title);
+        }
+      }
+
+      await onRefresh();
+      setBatchScan(null);
+
+      const skippedCount = batchScan.items.length - validItems.length;
+      if (failedTitles.length > 0) {
+        onError(
+          `Updated ${updatedCount} devotion(s), but ${failedTitles.length} could not be saved: ${failedTitles.slice(0, 3).join(', ')}.`
+        );
+      } else {
+        onNotice(
+          `Updated ${updatedCount} existing ${updatedCount === 1 ? 'devotion' : 'devotions'} with light grammar and spelling fixes — exact words and length preserved.${skippedCount > 0 ? ` (${skippedCount} older entry/entries skipped because a required field is missing.)` : ''}`
+        );
+      }
+    } finally {
+      setBatchApplying(false);
+      setBusyAction(false);
     }
   };
 
@@ -370,18 +558,139 @@ export function AdminDevotionsTab({
     <div className="p-5 sm:p-7 flex-1 space-y-5">
       {/* Privacy banner */}
       <div className="bg-[#F3EFE6] border border-[#D4AF37]/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#3B352E]">
-        <div className="flex items-start gap-2">
+        <div className="flex items-start gap-2 min-w-0 flex-1">
           <Lock className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
           <p>
-            <span className="font-semibold text-[#1C1917]">Private — Admins Only.</span> Unlimited
-            storage with automatic duplicate screening. Exact repeats are ignored, while same-theme
-            teachings with different content, dates, or preachers are kept distinct.
+            <span className="font-semibold text-[#1C1917]">Private — Admins Only.</span> No word
+            limit with automatic duplicate screening and gentle grammar fixes that preserve your
+            exact words, meaning, and length.
           </p>
         </div>
-        <span className="shrink-0 tabular-nums text-[#6B6257]">
-          {readyCount} ready · {devotions.length} total
-        </span>
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {devotions.length > 0 && (
+            <button
+              type="button"
+              disabled={busyAction || batchApplying}
+              onClick={handleScanExistingDevotions}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-[#D4AF37]/70 bg-white text-[#7F5E10] hover:bg-[#FAF8F3] transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <SpellCheck2 className="w-3.5 h-3.5" />
+              Check Existing
+            </button>
+          )}
+          <span className="tabular-nums text-[#6B6257]">
+            {readyCount} ready · {devotions.length} total
+          </span>
+        </div>
       </div>
+
+      {/* Batch grammar scan preview panel */}
+      {batchScan && (
+        <div className="bg-white border border-[#D4AF37]/70 p-4 sm:p-5 space-y-3 text-xs text-[#3B352E]">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <SpellCheck2 className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold uppercase tracking-[0.08em] text-[#1C1917]">
+                  {batchScan.items.length === 0
+                    ? `All ${batchScan.scannedCount} Saved Devotions Look Clean`
+                    : `${batchScan.items.length} of ${batchScan.scannedCount} Saved Devotions Have Grammar Fixes`}
+                </p>
+                <p className="text-[#575049] leading-relaxed">
+                  {batchScan.items.length === 0
+                    ? 'No unambiguous grammar, spelling, spacing, or apostrophe errors were found.'
+                    : 'Only spelling, punctuation, apostrophes, duplicate words, and capitalization are fixed — exact words, meaning, British/Ugandan spellings, and length are kept intact.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBatchScan(null)}
+              aria-label="Close grammar scan summary"
+              className="text-[#6B6257] hover:text-[#1C1917] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {batchScan.items.length > 0 && (() => {
+            const validCount = batchScan.items.filter((i) => !i.validationError).length;
+            const skippedCount = batchScan.items.length - validCount;
+            return (
+              <>
+                <div className="max-h-56 overflow-y-auto divide-y divide-[#E4DDD0] border border-[#E4DDD0] bg-[#FAF8F3]">
+                  {batchScan.items.map(({ devotion, result, validationError, wordsBefore, wordsAfter }) => (
+                    <div key={devotion.id} className="p-3 space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-medium text-[#1C1917]">
+                          {devotion.title}
+                          <span className="font-normal text-[#6B6257]">
+                            {' '}
+                            · {devotion.devotionDate || 'No date'} · {devotion.author}
+                          </span>
+                        </p>
+                        <span className="text-[11px] tabular-nums text-[#7F5E10]">
+                          {result.totalChanges} {result.totalChanges === 1 ? 'fix' : 'fixes'} ·{' '}
+                          {wordsBefore} → {wordsAfter} words
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#575049]">
+                        {result.changes
+                          .slice(0, 5)
+                          .map((c) => (c.count > 1 ? `${c.label} (×${c.count})` : c.label))
+                          .join(' · ')}
+                        {result.changes.length > 5
+                          ? ` · +${result.changes.length - 5} more`
+                          : ''}
+                      </p>
+                      {validationError && (
+                        <p className="text-[11px] text-[#9A3412]">
+                          Skipped during batch update: {validationError}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <p className="text-[11px] text-[#6B6257]">
+                    {skippedCount > 0
+                      ? `${skippedCount} older entry/entries will be skipped until required fields are added.`
+                      : 'Review the sample fixes above before applying.'}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={batchApplying}
+                      onClick={() => setBatchScan(null)}
+                      className="px-3 py-1.5 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer disabled:opacity-60"
+                    >
+                      Cancel
+                    </button>
+                    {validCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={batchApplying || busyAction}
+                        onClick={() => void handleApplyBatchGrammar()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium uppercase tracking-[0.06em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-70"
+                      >
+                        {batchApplying ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <SpellCheck2 className="w-3.5 h-3.5" />
+                        )}
+                        {batchApplying
+                          ? 'Applying Fixes...'
+                          : `Apply Fixes to All (${validCount})`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Sidebar list */}
@@ -570,6 +879,20 @@ export function AdminDevotionsTab({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                disabled={
+                  busyAction ||
+                  batchApplying ||
+                  (!title.trim() && !scriptureQuote.trim() && !body.trim() && !prayerPoint.trim())
+                }
+                onClick={handleManualGrammarCheck}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D4AF37]/60 text-[#7F5E10] hover:bg-[#FAF8F3] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <SpellCheck2 className="w-3.5 h-3.5" />
+                Fix Grammar
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setShowPasteBox((prev) => !prev)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D4AF37]/60 text-[#7F5E10] hover:bg-[#FAF8F3] transition-colors cursor-pointer"
               >
@@ -678,6 +1001,57 @@ export function AdminDevotionsTab({
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   Auto-Fill Fields
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Grammar fix summary with one-click Undo */}
+          {grammarSummary && (
+            <div
+              role="status"
+              className="bg-[#FAF8F3] border border-[#D4AF37]/70 p-3.5 flex flex-wrap items-start justify-between gap-3 text-xs text-[#3B352E]"
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <SpellCheck2 className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
+                <div className="space-y-1 min-w-0">
+                  <p className="font-semibold uppercase tracking-[0.07em] text-[#7F5E10]">
+                    {grammarSummary.source === 'paste'
+                      ? 'Auto Grammar Check Applied'
+                      : 'Grammar Fixes Applied'}{' '}
+                    ({grammarSummary.result.totalChanges}{' '}
+                    {grammarSummary.result.totalChanges === 1 ? 'item' : 'items'})
+                  </p>
+                  <p className="text-[11px] text-[#575049] leading-relaxed">
+                    {grammarSummary.result.changes
+                      .slice(0, 6)
+                      .map((c) => (c.count > 1 ? `${c.label} (×${c.count})` : c.label))
+                      .join(' · ')}
+                    {grammarSummary.result.changes.length > 6
+                      ? ` · +${grammarSummary.result.changes.length - 6} more`
+                      : ''}
+                  </p>
+                  <p className="text-[11px] text-[#6B6257]">
+                    Original wording, British/Ugandan spellings, meaning, and length were preserved.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleUndoGrammar}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium border border-[#1C1917] bg-white text-[#1C1917] hover:bg-[#F3EFE6] transition-colors cursor-pointer"
+                >
+                  <Undo2 className="w-3 h-3" />
+                  Undo Fixes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGrammarSummary(null)}
+                  aria-label="Dismiss grammar summary"
+                  className="text-[#6B6257] hover:text-[#1C1917] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -958,7 +1332,6 @@ export function AdminDevotionsTab({
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  maxLength={DEVOTION_LIMITS.TITLE_MAX}
                   placeholder="e.g. The Full Armour Of God"
                   disabled={busyAction}
                   className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
@@ -1017,7 +1390,6 @@ export function AdminDevotionsTab({
                   id="devotion-quote"
                   value={scriptureQuote}
                   onChange={(e) => setScriptureQuote(e.target.value)}
-                  maxLength={DEVOTION_LIMITS.SCRIPTURE_QUOTE_MAX}
                   rows={2}
                   disabled={busyAction}
                   placeholder="Optional key verse text..."
@@ -1034,14 +1406,14 @@ export function AdminDevotionsTab({
                     Teaching Body <span className="text-[#9A3412]">*</span>
                   </label>
                   <span className="text-[11px] tabular-nums text-[#7A7063]">
-                    {body.trim().length} / {DEVOTION_LIMITS.BODY_MAX}
+                    {countWords(body).toLocaleString()}{' '}
+                    {countWords(body) === 1 ? 'word' : 'words'} · no word limit
                   </span>
                 </div>
                 <textarea
                   id="devotion-body"
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
-                  maxLength={DEVOTION_LIMITS.BODY_MAX}
                   rows={10}
                   disabled={busyAction}
                   placeholder="Start any section heading with ## Heading (automatically created when using Quick Paste)..."
@@ -1069,7 +1441,6 @@ export function AdminDevotionsTab({
                     required
                     value={furtherStudy}
                     onChange={(e) => setFurtherStudy(e.target.value)}
-                    maxLength={DEVOTION_LIMITS.FURTHER_STUDY_MAX}
                     rows={4}
                     disabled={busyAction}
                     placeholder={'Ephesians 6:14–18\nJohn 17:17\nIsaiah 45:19'}
@@ -1089,7 +1460,6 @@ export function AdminDevotionsTab({
                     required
                     value={prayerPoint}
                     onChange={(e) => setPrayerPoint(e.target.value)}
-                    maxLength={DEVOTION_LIMITS.PRAYER_POINT_MAX}
                     rows={4}
                     disabled={busyAction}
                     placeholder="Closing prayer..."

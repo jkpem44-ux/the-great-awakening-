@@ -23,22 +23,22 @@ import { SAFE_ID_PATTERN } from './testimoniesService';
 
 // Verbatim validation bounds synchronized with firebase-blueprint.json and firestore.rules
 export const DEVOTION_LIMITS = {
-  SERIES_LABEL_MAX: 80,
+  SERIES_LABEL_MAX: 200,
   TITLE_MIN: 2,
-  TITLE_MAX: 120,
+  TITLE_MAX: 500,
   DEVOTION_DATE_MIN: 4,
-  DEVOTION_DATE_MAX: 40,
+  DEVOTION_DATE_MAX: 60,
   SCRIPTURE_REF_MIN: 2,
-  SCRIPTURE_REF_MAX: 80,
-  SCRIPTURE_QUOTE_MAX: 1000,
+  SCRIPTURE_REF_MAX: 300,
+  SCRIPTURE_QUOTE_MAX: 20000,
   BODY_MIN: 20,
-  BODY_MAX: 20000,
+  BODY_MAX: 500000,
   FURTHER_STUDY_MIN: 3,
-  FURTHER_STUDY_MAX: 1000,
+  FURTHER_STUDY_MAX: 20000,
   PRAYER_POINT_MIN: 10,
-  PRAYER_POINT_MAX: 2500,
+  PRAYER_POINT_MAX: 50000,
   AUTHOR_MIN: 2,
-  AUTHOR_MAX: 80,
+  AUTHOR_MAX: 200,
 } as const;
 
 export type DevotionStatus = 'draft' | 'ready';

@@ -173,15 +173,15 @@ service cloud.firestore {
     }
 
     function isValidDevotionFields(data) {
-      return (!('seriesLabel' in data.keys()) || (data.seriesLabel is string && data.seriesLabel.size() <= 80)) &&
-             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
-             data.devotionDate is string && data.devotionDate.size() >= 4 && data.devotionDate.size() <= 40 &&
-             data.scriptureRef is string && data.scriptureRef.size() >= 2 && data.scriptureRef.size() <= 80 &&
-             data.scriptureQuote is string && data.scriptureQuote.size() <= 1000 &&
-             data.body is string && data.body.size() >= 20 && data.body.size() <= 20000 &&
-             data.furtherStudy is string && data.furtherStudy.size() >= 3 && data.furtherStudy.size() <= 1000 &&
-             data.prayerPoint is string && data.prayerPoint.size() >= 10 && data.prayerPoint.size() <= 2500 &&
-             data.author is string && data.author.size() >= 2 && data.author.size() <= 80 &&
+      return (!('seriesLabel' in data.keys()) || (data.seriesLabel is string && data.seriesLabel.size() <= 200)) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 500 &&
+             data.devotionDate is string && data.devotionDate.size() >= 4 && data.devotionDate.size() <= 60 &&
+             data.scriptureRef is string && data.scriptureRef.size() >= 2 && data.scriptureRef.size() <= 300 &&
+             data.scriptureQuote is string && data.scriptureQuote.size() <= 20000 &&
+             data.body is string && data.body.size() >= 20 && data.body.size() <= 500000 &&
+             data.furtherStudy is string && data.furtherStudy.size() >= 3 && data.furtherStudy.size() <= 20000 &&
+             data.prayerPoint is string && data.prayerPoint.size() >= 10 && data.prayerPoint.size() <= 50000 &&
+             data.author is string && data.author.size() >= 2 && data.author.size() <= 200 &&
              data.status in ['draft', 'ready'];
     }
 
