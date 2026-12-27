@@ -14,18 +14,26 @@ const SUBMISSION_COOLDOWN_MS = 60_000;
 const MIN_FORM_FILL_MS = 3_000;
 const LAST_SUBMIT_KEY = 'ga_last_testimony_submit_at';
 
-interface ShareTestimonyPageProps {
-  onBack: () => void;
+export interface TestimonyPrefill {
+  name?: string;
+  phone?: string;
+  body?: string;
 }
 
-export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
-  const [name, setName] = useState('');
+interface ShareTestimonyPageProps {
+  onBack: () => void;
+  prefill?: TestimonyPrefill | null;
+}
+
+export function ShareTestimonyPage({ onBack, prefill }: ShareTestimonyPageProps) {
+  const [name, setName] = useState(prefill?.name ?? '');
   const [age, setAge] = useState('');
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(prefill?.phone ?? '');
   const [email, setEmail] = useState('');
   const [howHeard, setHowHeard] = useState('');
   const [invitedBy, setInvitedBy] = useState('');
-  const [body, setBody] = useState('');
+  const [body, setBody] = useState(prefill?.body ?? '');
+  const [showPrefillNotice, setShowPrefillNotice] = useState(Boolean(prefill));
   const [photoUrl, setPhotoUrl] = useState('');
   const [photoProcessing, setPhotoProcessing] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -39,6 +47,14 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const formOpenedAtRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    if (!prefill) return;
+    if (prefill.name) setName(prefill.name);
+    if (prefill.phone) setPhone(prefill.phone);
+    if (prefill.body) setBody(prefill.body);
+    setShowPrefillNotice(true);
+  }, [prefill]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -80,6 +96,7 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
     setHowHeard('');
     setInvitedBy('');
     setBody('');
+    setShowPrefillNotice(false);
     setPhotoUrl('');
     setPhotoError(null);
     setPrivacyConfirmed(false);
@@ -280,6 +297,13 @@ export function ShareTestimonyPage({ onBack }: ShareTestimonyPageProps) {
                 onChange={(e) => setHoneypot(e.target.value)}
               />
             </div>
+
+            {showPrefillNotice && (
+              <div className="bg-[#FEF3C7]/45 border border-[#D4AF37]/60 px-4 py-3.5 text-xs sm:text-sm text-[#3B352E]">
+                Pre-filled from your answered prayer. Add the remaining details below and share
+                what the Lord has done.
+              </div>
+            )}
 
             <div className="pb-6 border-b border-[#E4DDD0]">
               <p className="text-xs tracking-[0.12em] uppercase text-[#7F5E10]">

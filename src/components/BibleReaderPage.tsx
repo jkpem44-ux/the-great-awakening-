@@ -36,6 +36,7 @@ import {
   shareOrDownloadScriptureImage,
 } from '../utils/renderScriptureImage';
 import { fetchKjvBook, type KjvBookData } from '../utils/kjvService';
+import type { User } from 'firebase/auth';
 import {
   exportBibleStudyJson,
   loadBibleStudyStore,
@@ -46,9 +47,21 @@ import {
   type BibleStudyStore,
   type HighlightColor,
 } from '../utils/bibleStudyStorage';
+import {
+  deleteCloudHighlight,
+  deleteCloudNote,
+  hasChosenGuestMode,
+  loadAndMergeCloudBibleStudy,
+  saveCloudHighlight,
+  saveCloudNote,
+  saveCloudStudyState,
+  uploadMergedStudyEntries,
+} from '../lib/memberSyncService';
+import { MemberAccountButton, MemberChoiceBanner } from './MemberAuthPanel';
 
 interface BibleReaderPageProps {
   initialRef?: string | null;
+  authUser?: User | null;
   onBack: () => void;
 }
 
@@ -155,8 +168,13 @@ function getHighlightMeta(color: HighlightColor | undefined) {
   return HIGHLIGHT_OPTIONS.find((item) => item.id === color) ?? null;
 }
 
-export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
+export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleReaderPageProps) {
   const [store, setStore] = useState<BibleStudyStore>(() => loadBibleStudyStore());
+  const [guestMode, setGuestMode] = useState<boolean>(() => hasChosenGuestMode());
+  const [showAuthPanel, setShowAuthPanel] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const syncedUidRef = useRef<string | null>(null);
+  const lastSavedStateKeyRef = useRef<string>('');
   const [location, setLocation] = useState<{ book: string; chapter: number }>(() => {
     if (initialRef) {
       const parsed = parseScriptureReference(initialRef);
@@ -242,7 +260,49 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
     }
   }, [initialRef]);
 
-  // Persist last read position
+  // Load & merge cloud study state when a user signs in with Google
+  useEffect(() => {
+    if (!authUser) {
+      syncedUidRef.current = null;
+      lastSavedStateKeyRef.current = '';
+      return;
+    }
+    if (syncedUidRef.current === authUser.uid) return;
+    syncedUidRef.current = authUser.uid;
+    let active = true;
+    setCloudSyncing(true);
+    setShowAuthPanel(false);
+    setGuestMode(false);
+
+    const localSnapshot = loadBibleStudyStore();
+    loadAndMergeCloudBibleStudy(authUser.uid, localSnapshot)
+      .then(({ store: merged, mergedLocalCount }) => {
+        if (!active) return;
+        setStore(merged);
+        saveBibleStudyStore(merged);
+        lastSavedStateKeyRef.current = `${merged.lastRead.book}|${merged.lastRead.chapter}|${merged.fontSize}|${merged.theme}`;
+        if (!initialRef && getBookMeta(merged.lastRead.book)) {
+          setLocation({ book: merged.lastRead.book, chapter: merged.lastRead.chapter });
+        }
+        if (mergedLocalCount > 0) {
+          showToast(`Synced ${mergedLocalCount} saved item(s) to your Google account`);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          showToast('Could not sync your cloud notes right now. Showing local copy.');
+        }
+      })
+      .finally(() => {
+        if (active) setCloudSyncing(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authUser, initialRef]);
+
+  // Persist last read position locally & debounced to cloud when signed in
   useEffect(() => {
     updateStore((prev) => {
       if (prev.lastRead.book === location.book && prev.lastRead.chapter === location.chapter) {
@@ -251,6 +311,19 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
       return { ...prev, lastRead: { book: location.book, chapter: location.chapter } };
     });
   }, [location.book, location.chapter, updateStore]);
+
+  useEffect(() => {
+    if (!authUser || syncedUidRef.current !== authUser.uid) return;
+    const stateKey = `${location.book}|${location.chapter}|${store.fontSize}|${store.theme}`;
+    if (lastSavedStateKeyRef.current === stateKey) return;
+    const timer = window.setTimeout(() => {
+      lastSavedStateKeyRef.current = stateKey;
+      void saveCloudStudyState(authUser.uid, location, store.fontSize, store.theme).catch(() => {
+        // silent background sync failure; local copy remains safe
+      });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [authUser, location, store.fontSize, store.theme]);
 
   // Load current book from cache or jsDelivr public-domain KJV JSON
   const loadBook = useCallback(async (bookName: string) => {
@@ -371,14 +444,11 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
   const handleToggleHighlight = (verseNum: number, verseText: string, color: HighlightColor) => {
     const key = makeVerseKey(location.book, location.chapter, verseNum);
     const ref = `${location.book} ${location.chapter}:${verseNum}`;
-    updateStore((prev) => {
-      const existing = prev.highlights[key];
-      const nextHighlights = { ...prev.highlights };
-      if (existing?.color === color) {
-        delete nextHighlights[key];
-        showToast(`Highlight removed from ${ref}`);
-      } else {
-        nextHighlights[key] = {
+    const existing = store.highlights[key];
+    const removing = existing?.color === color;
+    const nextEntry = removing
+      ? null
+      : {
           key,
           book: location.book,
           chapter: location.chapter,
@@ -388,23 +458,34 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
           color,
           updatedAt: new Date().toISOString(),
         };
+
+    updateStore((prev) => {
+      const nextHighlights = { ...prev.highlights };
+      if (!nextEntry) {
+        delete nextHighlights[key];
+        showToast(`Highlight removed from ${ref}`);
+      } else {
+        nextHighlights[key] = nextEntry;
         showToast(`Highlighted ${ref}`);
       }
       return { ...prev, highlights: nextHighlights };
     });
+
+    if (authUser) {
+      if (!nextEntry) {
+        void deleteCloudHighlight(authUser.uid, key).catch(() => {});
+      } else {
+        void saveCloudHighlight(authUser.uid, nextEntry).catch(() => {});
+      }
+    }
   };
 
   const handleSaveNote = (verseNum: number, verseText: string) => {
     const trimmed = noteDraft.trim();
     const key = makeVerseKey(location.book, location.chapter, verseNum);
     const ref = `${location.book} ${location.chapter}:${verseNum}`;
-    updateStore((prev) => {
-      const nextNotes = { ...prev.notes };
-      if (!trimmed) {
-        delete nextNotes[key];
-        showToast(`Note removed from ${ref}`);
-      } else {
-        nextNotes[key] = {
+    const nextEntry = trimmed
+      ? {
           key,
           book: location.book,
           chapter: location.chapter,
@@ -413,11 +494,28 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
           textPreview: verseText.slice(0, 180),
           note: trimmed,
           updatedAt: new Date().toISOString(),
-        };
+        }
+      : null;
+
+    updateStore((prev) => {
+      const nextNotes = { ...prev.notes };
+      if (!nextEntry) {
+        delete nextNotes[key];
+        showToast(`Note removed from ${ref}`);
+      } else {
+        nextNotes[key] = nextEntry;
         showToast(`Personal note saved for ${ref}`);
       }
       return { ...prev, notes: nextNotes };
     });
+
+    if (authUser) {
+      if (!nextEntry) {
+        void deleteCloudNote(authUser.uid, key).catch(() => {});
+      } else {
+        void saveCloudNote(authUser.uid, nextEntry).catch(() => {});
+      }
+    }
   };
 
   const handleDeleteNote = (key: string, ref: string) => {
@@ -429,6 +527,9 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
     if (selectedVerse !== null && makeVerseKey(location.book, location.chapter, selectedVerse) === key) {
       setNoteDraft('');
     }
+    if (authUser) {
+      void deleteCloudNote(authUser.uid, key).catch(() => {});
+    }
     showToast(`Deleted note for ${ref}`);
   };
 
@@ -438,6 +539,9 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
       delete nextHighlights[key];
       return { ...prev, highlights: nextHighlights };
     });
+    if (authUser) {
+      void deleteCloudHighlight(authUser.uid, key).catch(() => {});
+    }
     showToast(`Removed highlight from ${ref}`);
   };
 
@@ -554,6 +658,13 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
       const text = await file.text();
       const result = mergeImportedStudyJson(store, text);
       updateStore(() => result.store);
+      if (authUser) {
+        void uploadMergedStudyEntries(
+          authUser.uid,
+          Object.values(result.store.highlights),
+          Object.values(result.store.notes)
+        ).catch(() => {});
+      }
       showToast(
         `Restored ${result.importedHighlights} highlight(s) and ${result.importedNotes} note(s).`
       );
@@ -678,19 +789,26 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setNotesDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 text-xs sm:text-sm tracking-[0.04em] text-[#E8DFCE] hover:text-[#EED486] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <NotebookPen className="w-4 h-4 text-[#D4AF37]" />
-            <span className="hidden sm:inline">My Notes</span>
-            {(totalHighlights > 0 || totalNotes > 0) && (
-              <span className="tabular-nums text-[11px] text-[#EED486]">
-                ({totalHighlights + totalNotes})
-              </span>
-            )}
-          </button>
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <MemberAccountButton
+              authUser={authUser}
+              syncing={cloudSyncing}
+              onOpenSignIn={() => setShowAuthPanel(true)}
+            />
+            <button
+              type="button"
+              onClick={() => setNotesDrawerOpen(true)}
+              className="inline-flex items-center gap-1.5 text-xs sm:text-sm tracking-[0.04em] text-[#E8DFCE] hover:text-[#EED486] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <NotebookPen className="w-4 h-4 text-[#D4AF37]" />
+              <span className="hidden sm:inline">My Notes</span>
+              {(totalHighlights > 0 || totalNotes > 0) && (
+                <span className="tabular-nums text-[11px] text-[#EED486]">
+                  ({totalHighlights + totalNotes})
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -783,6 +901,22 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
       {/* Main reading canvas */}
       <main className="flex-1 py-10 sm:py-14 px-5 sm:px-8">
         <div className="max-w-2xl mx-auto">
+          {!authUser && (!guestMode || showAuthPanel) && (
+            <div className="mb-8">
+              <MemberChoiceBanner
+                contextLabel="Keep Your Bible Study Across Devices"
+                description="Sign in with Google to save your highlights, personal notes, and reading place across your phone and laptop — or continue as a guest on this device."
+                isNight={isNight}
+                onSignedIn={() => setShowAuthPanel(false)}
+                onContinueGuest={() => {
+                  setGuestMode(true);
+                  setShowAuthPanel(false);
+                }}
+                onClose={guestMode ? () => setShowAuthPanel(false) : undefined}
+              />
+            </div>
+          )}
+
           {/* Chapter header */}
           <div className="text-center pb-8 border-b border-[#D4AF37]/30">
             <p className="text-xs tracking-[0.16em] uppercase text-[#B08A24]">
@@ -796,8 +930,9 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
                 isNight ? 'text-[#B9B09E]' : 'text-[#6B6257]'
               }`}
             >
-              Tap any verse to highlight it, add a personal note, copy, or share. Your highlights
-              and notes stay privately on this device.
+              {authUser
+                ? 'Tap any verse to highlight it, add a personal note, copy, or share. Synced privately to your Google account.'
+                : 'Tap any verse to highlight it, add a personal note, copy, or share. Your highlights and notes stay privately on this device.'}
             </p>
           </div>
 
@@ -1181,7 +1316,9 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
           {FELLOWSHIP_META.fullTitle} @{FELLOWSHIP_META.year}
         </p>
         <p className="mt-1">
-          King James Version (Public Domain) · Highlights & notes are saved privately on this device
+          {authUser
+            ? 'King James Version (Public Domain) · Synced privately to your Google account'
+            : 'King James Version (Public Domain) · Highlights & notes are saved privately on this device'}
         </p>
       </footer>
 
@@ -1368,7 +1505,8 @@ export function BibleReaderPage({ initialRef, onBack }: BibleReaderPageProps) {
                   My Highlights &amp; Notes
                 </h2>
                 <p className="text-[11px] text-[#A99F8D] tabular-nums">
-                  {totalHighlights} highlighted · {totalNotes} notes saved on this device
+                  {totalHighlights} highlighted · {totalNotes}{' '}
+                  {authUser ? 'synced to your Google account' : 'notes saved on this device'}
                 </p>
               </div>
               <button

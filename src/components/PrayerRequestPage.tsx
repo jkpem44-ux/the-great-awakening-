@@ -1,30 +1,124 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, Check, Loader2, Lock, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { FIREBASE_CONSOLE_DB_URL } from '../lib/firebase';
 import { formatFriendlyFirestoreError, isQuotaExceededError } from '../lib/firestoreErrors';
 import {
+  fetchPrayerTracker,
+  isValidTrackerIdFormat,
+  loadSavedPrayerReceipts,
+  markPrayerAnsweredBySender,
   PRAYER_CATEGORIES,
   PRAYER_REQUEST_LIMITS,
+  removeLocalPrayerReceipt,
+  requestPrayerRemovalBySender,
   submitPrayerRequest,
+  upsertLocalPrayerReceipt,
   validatePrayerRequestInput,
+  type PrayerStatus,
+  type SavedPrayerReceipt,
 } from '../lib/prayerRequestsService';
+
+import type { User } from 'firebase/auth';
+import {
+  deleteCloudPrayerReceipt,
+  hasChosenGuestMode,
+  loadAndMergeCloudPrayerReceipts,
+  saveCloudPrayerReceipt,
+} from '../lib/memberSyncService';
+import { MemberAccountButton, MemberChoiceBanner } from './MemberAuthPanel';
 
 const SUBMISSION_COOLDOWN_MS = 60_000;
 const MIN_FORM_FILL_MS = 3_000;
 const LAST_SUBMIT_KEY = 'ga_last_prayer_submit_at';
 
+type PageTab = 'send' | 'mine';
+
+interface TestimonyPrefill {
+  name: string;
+  phone: string;
+  body: string;
+}
+
 interface PrayerRequestPageProps {
+  authUser?: User | null;
   onBack: () => void;
   onOpenDailyScripture: () => void;
+  onShareAsTestimony?: (prefill: TestimonyPrefill) => void;
+}
+
+function formatIsoDate(iso: string): string {
+  try {
+    return new Date(iso).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function statusBadgeMeta(
+  status: PrayerStatus,
+  removalRequested: boolean,
+  removedByAdmin?: boolean
+): { label: string; className: string } {
+  if (removedByAdmin) {
+    return {
+      label: 'Removed by Admin',
+      className: 'bg-[#F3EFE6] text-[#6B6257] border-[#D9D1C2]',
+    };
+  }
+  if (removalRequested) {
+    return {
+      label: 'Removal Pending Approval',
+      className: 'bg-[#FEF3C7] text-[#92400E] border-[#D97706]/40',
+    };
+  }
+  if (status === 'answered') {
+    return {
+      label: 'Answered',
+      className: 'bg-[#ECFDF5] text-[#166534] border-[#166534]/30',
+    };
+  }
+  if (status === 'praying') {
+    return {
+      label: 'Being Prayed For',
+      className: 'bg-[#FEF3C7]/70 text-[#7F5E10] border-[#D4AF37]/50',
+    };
+  }
+  return {
+    label: 'Received',
+    className: 'bg-[#F3EFE6] text-[#575049] border-[#CFC7B7]',
+  };
 }
 
 export function PrayerRequestPage({
+  authUser = null,
   onBack,
   onOpenDailyScripture,
+  onShareAsTestimony,
 }: PrayerRequestPageProps) {
+  const [activeTab, setActiveTab] = useState<PageTab>('send');
+  const [guestMode, setGuestMode] = useState<boolean>(() => hasChosenGuestMode());
+  const [showAuthPanel, setShowAuthPanel] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const syncedUidRef = useRef<string | null>(null);
+
+  // Form state
   const [name, setName] = useState('');
-  const [isAnonymous, setIsAnonymous] = useState(false);
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [category, setCategory] = useState<string>('Spiritual Growth');
@@ -35,17 +129,134 @@ export function PrayerRequestPage({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isQuotaError, setIsQuotaError] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [submittedReceipt, setSubmittedReceipt] = useState<SavedPrayerReceipt | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  // My Requests state
+  const [receipts, setReceipts] = useState<SavedPrayerReceipt[]>(() => loadSavedPrayerReceipts());
+  const [syncingReceipts, setSyncingReceipts] = useState(false);
+  const [mineNotice, setMineNotice] = useState<string | null>(null);
+  const [mineError, setMineError] = useState<string | null>(null);
+
+  // Load request by tracking code (for another phone/laptop)
+  const [lookupCode, setLookupCode] = useState('');
+  const [lookupBusy, setLookupBusy] = useState(false);
+
+  // Inline card action states
+  const [activeAction, setActiveAction] = useState<{
+    trackerId: string;
+    type: 'answered' | 'removal';
+  } | null>(null);
+  const [answeredNoteDraft, setAnsweredNoteDraft] = useState('');
+  const [shareAnsweredDraft, setShareAnsweredDraft] = useState(false);
+  const [removalReasonDraft, setRemovalReasonDraft] = useState('');
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const [dismissedTestimonyPromptIds, setDismissedTestimonyPromptIds] = useState<string[]>([]);
+  const [justAnsweredId, setJustAnsweredId] = useState<string | null>(null);
 
   const formOpenedAtRef = useRef<number>(Date.now());
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [submitted]);
+  }, [submittedReceipt, activeTab]);
+
+  const copyTrackingCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(code);
+      window.setTimeout(() => setCopiedCode((prev) => (prev === code ? null : prev)), 2500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const refreshSavedRequests = useCallback(async (showSpinner = true) => {
+    const local = loadSavedPrayerReceipts();
+    setReceipts(local);
+    if (local.length === 0) return;
+
+    if (showSpinner) setSyncingReceipts(true);
+    setMineError(null);
+
+    try {
+      const results = await Promise.all(
+        local.map(async (item) => {
+          try {
+            const tracker = await fetchPrayerTracker(item.trackerId);
+            if (!tracker) {
+              return { ...item, removedByAdmin: true };
+            }
+            return {
+              ...item,
+              status: tracker.status,
+              category: tracker.category,
+              snippet: tracker.snippet || item.snippet,
+              removalRequested: tracker.removalRequested,
+              removalReason: tracker.removalReason ?? item.removalReason,
+              answeredNote: tracker.answeredNote ?? item.answeredNote,
+              shareAnsweredPrayer: tracker.shareAnsweredPrayer,
+              removedByAdmin: false,
+            };
+          } catch {
+            return item;
+          }
+        })
+      );
+
+      for (const updated of results) {
+        upsertLocalPrayerReceipt(updated);
+        if (authUser) {
+          void saveCloudPrayerReceipt(authUser.uid, updated).catch(() => {});
+        }
+      }
+      setReceipts(results);
+    } catch (err) {
+      setMineError(formatFriendlyFirestoreError(err));
+    } finally {
+      if (showSpinner) setSyncingReceipts(false);
+    }
+  }, [authUser]);
+
+  // Sync saved prayer receipts when signed in with Google
+  useEffect(() => {
+    if (!authUser) {
+      syncedUidRef.current = null;
+      return;
+    }
+    if (syncedUidRef.current === authUser.uid) return;
+    syncedUidRef.current = authUser.uid;
+    let active = true;
+    setCloudSyncing(true);
+    setShowAuthPanel(false);
+    setGuestMode(false);
+
+    const local = loadSavedPrayerReceipts();
+    loadAndMergeCloudPrayerReceipts(authUser.uid, local)
+      .then((merged) => {
+        if (!active) return;
+        for (const item of merged) {
+          upsertLocalPrayerReceipt(item);
+        }
+        setReceipts(merged);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setCloudSyncing(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authUser]);
+
+  useEffect(() => {
+    if (activeTab === 'mine') {
+      void refreshSavedRequests(true);
+    }
+  }, [activeTab, refreshSavedRequests]);
 
   const handleReset = () => {
     setName('');
-    setIsAnonymous(false);
     setPhone('');
     setEmail('');
     setCategory('Spiritual Growth');
@@ -54,7 +265,7 @@ export function PrayerRequestPage({
     setHoneypot('');
     setError(null);
     setIsQuotaError(false);
-    setSubmitted(false);
+    setSubmittedReceipt(null);
     formOpenedAtRef.current = Date.now();
   };
 
@@ -64,7 +275,19 @@ export function PrayerRequestPage({
 
     // Silent honeypot trap for automated spam bots
     if (honeypot.trim().length > 0) {
-      setSubmitted(true);
+      setSubmittedReceipt({
+        trackerId: '',
+        requestId: '',
+        name: name.trim(),
+        phone: phone.trim(),
+        category: 'Other',
+        body: '',
+        snippet: '',
+        status: 'new',
+        removalRequested: false,
+        shareAnsweredPrayer: false,
+        createdAtIso: new Date().toISOString(),
+      });
       return;
     }
 
@@ -95,7 +318,6 @@ export function PrayerRequestPage({
 
     const validationError = validatePrayerRequestInput({
       name,
-      isAnonymous,
       phone,
       email,
       category,
@@ -121,9 +343,8 @@ export function PrayerRequestPage({
     setIsQuotaError(false);
 
     try {
-      await submitPrayerRequest({
+      const result = await submitPrayerRequest({
         name,
-        isAnonymous,
         phone,
         email,
         category,
@@ -134,7 +355,11 @@ export function PrayerRequestPage({
       } catch {
         // ignore storage errors
       }
-      setSubmitted(true);
+      setReceipts(loadSavedPrayerReceipts());
+      if (authUser) {
+        void saveCloudPrayerReceipt(authUser.uid, result.receipt).catch(() => {});
+      }
+      setSubmittedReceipt(result.receipt);
     } catch (err) {
       setIsQuotaError(isQuotaExceededError(err));
       setError(formatFriendlyFirestoreError(err));
@@ -142,6 +367,172 @@ export function PrayerRequestPage({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleLookupByCode = async (event: FormEvent) => {
+    event.preventDefault();
+    const cleaned = lookupCode.trim();
+    setMineError(null);
+    setMineNotice(null);
+
+    if (!isValidTrackerIdFormat(cleaned)) {
+      setMineError('Please enter a valid tracking code starting with "pt_".');
+      return;
+    }
+
+    setLookupBusy(true);
+    try {
+      const tracker = await fetchPrayerTracker(cleaned);
+      if (!tracker) {
+        setMineError(
+          'No active prayer request was found for that code. It may have already been removed by an admin.'
+        );
+        return;
+      }
+
+      const existing = receipts.find((r) => r.trackerId === cleaned);
+      const merged: SavedPrayerReceipt = existing
+        ? {
+            ...existing,
+            status: tracker.status,
+            category: tracker.category,
+            snippet: tracker.snippet || existing.snippet,
+            removalRequested: tracker.removalRequested,
+            removalReason: tracker.removalReason,
+            answeredNote: tracker.answeredNote,
+            shareAnsweredPrayer: tracker.shareAnsweredPrayer,
+            removedByAdmin: false,
+          }
+        : {
+            trackerId: tracker.trackerId,
+            requestId: tracker.requestId,
+            name: '',
+            phone: '',
+            category: tracker.category,
+            body: tracker.snippet,
+            snippet: tracker.snippet,
+            status: tracker.status,
+            removalRequested: tracker.removalRequested,
+            removalReason: tracker.removalReason,
+            answeredNote: tracker.answeredNote,
+            shareAnsweredPrayer: tracker.shareAnsweredPrayer,
+            removedByAdmin: false,
+            createdAtIso: tracker.createdAt
+              ? tracker.createdAt.toDate().toISOString()
+              : new Date().toISOString(),
+          };
+
+      const nextList = upsertLocalPrayerReceipt(merged);
+      setReceipts(nextList);
+      if (authUser) {
+        void saveCloudPrayerReceipt(authUser.uid, merged).catch(() => {});
+      }
+      setLookupCode('');
+      setMineNotice(
+        authUser
+          ? 'Prayer request loaded and synced to your Google account.'
+          : 'Prayer request loaded and saved to this device.'
+      );
+    } catch (err) {
+      setMineError(formatFriendlyFirestoreError(err));
+    } finally {
+      setLookupBusy(false);
+    }
+  };
+
+  const openAnsweredForm = (receipt: SavedPrayerReceipt) => {
+    setMineError(null);
+    setMineNotice(null);
+    setAnsweredNoteDraft(receipt.answeredNote ?? '');
+    setShareAnsweredDraft(Boolean(receipt.shareAnsweredPrayer));
+    setActiveAction({ trackerId: receipt.trackerId, type: 'answered' });
+  };
+
+  const openRemovalForm = (receipt: SavedPrayerReceipt) => {
+    setMineError(null);
+    setMineNotice(null);
+    setRemovalReasonDraft(receipt.removalReason ?? '');
+    setActiveAction({ trackerId: receipt.trackerId, type: 'removal' });
+  };
+
+  const handleConfirmAnswered = async (receipt: SavedPrayerReceipt) => {
+    if (actionBusyId) return;
+    setActionBusyId(receipt.trackerId);
+    setMineError(null);
+    setMineNotice(null);
+    try {
+      const cleanedNote = answeredNoteDraft.trim();
+      await markPrayerAnsweredBySender(receipt.trackerId, cleanedNote, shareAnsweredDraft);
+      const updated: SavedPrayerReceipt = {
+        ...receipt,
+        status: 'answered',
+        answeredNote: cleanedNote,
+        shareAnsweredPrayer: shareAnsweredDraft,
+        removedByAdmin: false,
+      };
+      upsertLocalPrayerReceipt(updated);
+      if (authUser) {
+        void saveCloudPrayerReceipt(authUser.uid, updated).catch(() => {});
+      }
+      setReceipts((prev) =>
+        prev.map((item) => (item.trackerId === receipt.trackerId ? updated : item))
+      );
+      setActiveAction(null);
+      setJustAnsweredId(receipt.trackerId);
+      setDismissedTestimonyPromptIds((prev) => prev.filter((id) => id !== receipt.trackerId));
+      setMineNotice('Praise God! Your prayer request has been marked as answered.');
+    } catch (err) {
+      setMineError(formatFriendlyFirestoreError(err));
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleConfirmRemoval = async (receipt: SavedPrayerReceipt) => {
+    if (actionBusyId) return;
+    setActionBusyId(receipt.trackerId);
+    setMineError(null);
+    setMineNotice(null);
+    try {
+      const cleanedReason = removalReasonDraft.trim();
+      await requestPrayerRemovalBySender(receipt.trackerId, cleanedReason);
+      const updated: SavedPrayerReceipt = {
+        ...receipt,
+        removalRequested: true,
+        removalReason: cleanedReason,
+      };
+      upsertLocalPrayerReceipt(updated);
+      if (authUser) {
+        void saveCloudPrayerReceipt(authUser.uid, updated).catch(() => {});
+      }
+      setReceipts((prev) =>
+        prev.map((item) => (item.trackerId === receipt.trackerId ? updated : item))
+      );
+      setActiveAction(null);
+      setMineNotice(
+        'Your removal request has been sent. Once a fellowship admin approves it, the prayer request will be removed from the website.'
+      );
+    } catch (err) {
+      setMineError(formatFriendlyFirestoreError(err));
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleClearLocal = (trackerId: string) => {
+    const next = removeLocalPrayerReceipt(trackerId);
+    setReceipts(next);
+    if (authUser) {
+      void deleteCloudPrayerReceipt(authUser.uid, trackerId).catch(() => {});
+    }
+    setMineNotice(
+      authUser ? 'Removed from your saved list.' : 'Removed from this device.'
+    );
+  };
+
+  const handleOpenMyRequestsAfterSubmit = () => {
+    setSubmittedReceipt(null);
+    setActiveTab('mine');
   };
 
   const bodyLength = body.trim().length;
@@ -161,32 +552,495 @@ export function PrayerRequestPage({
             Back to Home
           </button>
 
-          <span className="font-display text-xs sm:text-sm tracking-[0.14em] text-[#FAF5E9] uppercase truncate">
-            {FELLOWSHIP_META.shortTitle}
-          </span>
+          <div className="flex items-center gap-3 shrink-0 min-w-0">
+            <span className="hidden sm:inline font-display text-xs sm:text-sm tracking-[0.14em] text-[#FAF5E9] uppercase truncate">
+              {FELLOWSHIP_META.shortTitle}
+            </span>
+            <MemberAccountButton
+              authUser={authUser}
+              syncing={cloudSyncing}
+              onOpenSignIn={() => setShowAuthPanel(true)}
+            />
+          </div>
         </div>
       </header>
 
       {/* Hero header band */}
-      <section className="bg-[#0B0A08] text-[#FAF5E9] py-14 md:py-20 border-b border-[#D4AF37]/25">
+      <section className="bg-[#0B0A08] text-[#FAF5E9] py-12 md:py-16 border-b border-[#D4AF37]/25">
         <div className="max-w-3xl mx-auto px-6 md:px-10 text-center">
           <p className="text-xs tracking-[0.16em] text-[#D4AF37] uppercase">
             {FELLOWSHIP_META.fullTitle} · Confidential Intercession
           </p>
           <h1 className="mt-4 font-display text-3xl sm:text-4xl md:text-[2.75rem] tracking-[0.04em] text-[#FAF5E9] leading-tight text-balance">
-            {submitted ? 'Prayer Request Received' : 'Share a Prayer Request'}
+            {activeTab === 'mine'
+              ? 'My Prayer Requests'
+              : submittedReceipt
+                ? 'Prayer Request Received'
+                : 'Share a Prayer Request'}
           </h1>
           <p className="mt-4 text-[15px] md:text-base leading-relaxed text-[#CFC7B6] max-w-xl mx-auto">
-            {submitted
-              ? 'Our fellowship admins will keep your request private and lift it up in prayer.'
-              : 'Let our fellowship leaders stand with you in prayer. Your request is strictly private — only fellowship admins can see and read it.'}
+            {activeTab === 'mine'
+              ? 'Check on the prayers you have sent, mark them as answered, share your testimony, or request removal.'
+              : submittedReceipt
+                ? 'Our fellowship admins will keep your request private and lift it up in prayer.'
+                : 'Let our fellowship leaders stand with you in prayer. Your request is strictly private — only fellowship admins can see and read it.'}
           </p>
+
+          {/* Tab switcher */}
+          <div className="mt-8 inline-flex border border-[#D4AF37]/40 bg-[#070705] p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('send');
+                setMineNotice(null);
+                setMineError(null);
+              }}
+              className={`px-5 py-2 text-xs sm:text-sm tracking-[0.04em] transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'send'
+                  ? 'bg-[#D4AF37] text-[#0A0907] font-medium'
+                  : 'text-[#CFC7B6] hover:text-white'
+              }`}
+            >
+              Send a Prayer Request
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('mine');
+                setError(null);
+              }}
+              className={`px-5 py-2 text-xs sm:text-sm tracking-[0.04em] transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'mine'
+                  ? 'bg-[#D4AF37] text-[#0A0907] font-medium'
+                  : 'text-[#CFC7B6] hover:text-white'
+              }`}
+            >
+              My Requests ({receipts.length})
+            </button>
+          </div>
         </div>
       </section>
 
       {/* Main content */}
-      <main className="flex-1 py-14 md:py-20 px-6 md:px-10">
-        {submitted ? (
+      <main className="flex-1 py-12 md:py-16 px-6 md:px-10">
+        {!authUser && (!guestMode || showAuthPanel) && (
+          <div className="max-w-3xl mx-auto mb-8">
+            <MemberChoiceBanner
+              contextLabel="Keep Your Prayer Requests Across Devices"
+              description="Sign in with Google so every prayer request you send stays synced under My Requests on your phone and laptop — or continue as a guest on this device."
+              onSignedIn={() => setShowAuthPanel(false)}
+              onContinueGuest={() => {
+                setGuestMode(true);
+                setShowAuthPanel(false);
+              }}
+              onClose={guestMode ? () => setShowAuthPanel(false) : undefined}
+            />
+          </div>
+        )}
+
+        {activeTab === 'mine' ? (
+          <div className="max-w-3xl mx-auto space-y-6">
+            {/* Refresh + private info */}
+            <div className="bg-[#F3EFE6] border border-[#D4AF37]/40 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <Lock className="w-5 h-5 text-[#7F5E10] shrink-0 mt-0.5" />
+                <p className="text-xs sm:text-sm leading-relaxed text-[#3B352E]">
+                  {authUser
+                    ? 'Your saved prayer requests are synced privately to your Google account across devices. No other visitor can ever see your prayers or contact details.'
+                    : 'Only requests saved on this device or opened with your private tracking code are shown here. No other visitor can ever see your prayers or contact details.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshSavedRequests(true)}
+                disabled={syncingReceipts || receipts.length === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs tracking-[0.04em] border border-[#1C1917] text-[#1C1917] hover:bg-[#1C1917] hover:text-[#FAF8F3] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingReceipts ? 'animate-spin' : ''}`} />
+                Refresh Status
+              </button>
+            </div>
+
+            {mineError && (
+              <div
+                role="alert"
+                className="border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12]"
+              >
+                {mineError}
+              </div>
+            )}
+
+            {mineNotice && (
+              <div
+                role="status"
+                className="border border-[#166534]/30 bg-[#ECFDF5] px-4 py-3 text-sm text-[#166534]"
+              >
+                {mineNotice}
+              </div>
+            )}
+
+            {/* Load by private tracking code */}
+            <form
+              onSubmit={handleLookupByCode}
+              className="bg-white border border-[#D9D1C2] p-5 sm:p-6 space-y-3"
+            >
+              <label
+                htmlFor="lookup-tracking-code"
+                className="block text-xs tracking-[0.1em] uppercase text-[#3B352E]"
+              >
+                Load Request From Another Device
+              </label>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <input
+                  id="lookup-tracking-code"
+                  type="text"
+                  value={lookupCode}
+                  onChange={(e) => setLookupCode(e.target.value)}
+                  placeholder="Paste your tracking code (starts with pt_)"
+                  disabled={lookupBusy}
+                  className="flex-1 bg-[#FAF8F3] border border-[#CFC7B7] px-4 py-2.5 text-sm font-mono text-[#1C1917] placeholder:text-[#9A9184] placeholder:font-sans focus:outline-none focus:border-[#7F5E10]"
+                />
+                <button
+                  type="submit"
+                  disabled={lookupBusy || lookupCode.trim().length === 0}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                >
+                  {lookupBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Search className="w-4 h-4" />
+                  )}
+                  Load Request
+                </button>
+              </div>
+            </form>
+
+            {/* Saved requests list */}
+            {receipts.length === 0 ? (
+              <div className="bg-white border border-[#D9D1C2] p-10 text-center space-y-4">
+                <p className="font-display text-xl text-[#1C1917]">No Saved Requests Yet</p>
+                <p className="text-sm text-[#575049] max-w-md mx-auto">
+                  When you send a prayer request from this device, it appears here automatically so
+                  you can mark it as answered or request removal anytime.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('send')}
+                  className="inline-flex items-center justify-center px-6 py-2.5 text-sm font-medium bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer"
+                >
+                  Send Your First Prayer Request
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {receipts.map((receipt) => {
+                  const badge = statusBadgeMeta(
+                    receipt.status,
+                    receipt.removalRequested,
+                    receipt.removedByAdmin
+                  );
+                  const isEditingAnswered =
+                    activeAction?.trackerId === receipt.trackerId &&
+                    activeAction.type === 'answered';
+                  const isEditingRemoval =
+                    activeAction?.trackerId === receipt.trackerId &&
+                    activeAction.type === 'removal';
+                  const isBusy = actionBusyId === receipt.trackerId;
+                  const showTestimonyPrompt =
+                    receipt.status === 'answered' &&
+                    !receipt.removedByAdmin &&
+                    !dismissedTestimonyPromptIds.includes(receipt.trackerId);
+
+                  return (
+                    <article
+                      key={receipt.trackerId}
+                      className="bg-white border border-[#D9D1C2] p-5 sm:p-7 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#E4DDD0]">
+                        <div>
+                          <p className="text-[11px] uppercase tracking-[0.12em] text-[#7F5E10]">
+                            {receipt.category}
+                          </p>
+                          <p className="mt-1 text-xs text-[#6B6257]">
+                            Sent {formatIsoDate(receipt.createdAtIso)}
+                            {receipt.name ? ` · ${receipt.name}` : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`inline-flex items-center px-2.5 py-1 text-[11px] font-medium tracking-[0.04em] uppercase border ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+
+                      <p className="text-[15px] leading-[1.75] text-[#2B2621] whitespace-pre-line">
+                        {receipt.body || receipt.snippet}
+                      </p>
+
+                      {/* Tracking code line */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAF8F3] border border-[#E4DDD0] px-3.5 py-2 text-xs">
+                        <span className="text-[#575049]">
+                          Tracking Code:{' '}
+                          <code className="font-mono text-[#1C1917] break-all">
+                            {receipt.trackerId}
+                          </code>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void copyTrackingCode(receipt.trackerId)}
+                          className="inline-flex items-center gap-1 text-[#7F5E10] hover:text-[#1C1917] cursor-pointer whitespace-nowrap"
+                        >
+                          {copiedCode === receipt.trackerId ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      {/* Answered praise note display */}
+                      {receipt.status === 'answered' && receipt.answeredNote && (
+                        <div className="bg-[#ECFDF5] border border-[#166534]/25 p-4 text-sm text-[#14532D] space-y-1">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.08em]">
+                            Praise Note
+                          </p>
+                          <p className="whitespace-pre-line leading-relaxed">
+                            {receipt.answeredNote}
+                          </p>
+                          <p className="text-[11px] text-[#166534]/80 pt-1">
+                            {receipt.shareAnsweredPrayer
+                              ? 'You gave permission for fellowship admins to share this as an answered prayer (without your phone or email).'
+                              : 'Private — fellowship admins will not share this publicly.'}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Removal pending notice */}
+                      {receipt.removalRequested && !receipt.removedByAdmin && (
+                        <div className="bg-[#FFFBEB] border border-[#D97706]/35 px-4 py-3 text-xs sm:text-sm text-[#92400E]">
+                          <p className="font-medium">Removal requested — waiting for admin approval.</p>
+                          {receipt.removalReason && (
+                            <p className="mt-1 text-xs">Reason: {receipt.removalReason}</p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Removed by admin notice */}
+                      {receipt.removedByAdmin && (
+                        <div className="bg-[#F3EFE6] border border-[#D9D1C2] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-[#575049]">
+                          <span>
+                            This prayer request has been approved for removal and deleted from the
+                            website.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleClearLocal(receipt.trackerId)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#C9C0B0] text-[#1C1917] hover:border-[#7F5E10] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Clear from This Device
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Would you like to testify? prompt */}
+                      {showTestimonyPrompt && onShareAsTestimony && (
+                        <div
+                          className={`border p-4 sm:p-5 space-y-3 ${
+                            justAnsweredId === receipt.trackerId
+                              ? 'bg-[#FEF3C7]/45 border-[#D4AF37]'
+                              : 'bg-[#FAF8F3] border-[#D4AF37]/50'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <Sparkles className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
+                            <div>
+                              <p className="font-display text-base text-[#1C1917]">
+                                Would you like to testify?
+                              </p>
+                              <p className="mt-1 text-xs sm:text-sm text-[#4A443D] leading-relaxed">
+                                Your answered prayer can encourage someone else in the fellowship.
+                                We can carry your details straight into the testimony form.
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onShareAsTestimony({
+                                  name: receipt.name,
+                                  phone: receipt.phone,
+                                  body: receipt.answeredNote?.trim() || receipt.body,
+                                })
+                              }
+                              className="px-4 py-2 text-xs sm:text-sm font-medium bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer"
+                            >
+                              Yes, Share My Testimony
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDismissedTestimonyPromptIds((prev) => [
+                                  ...prev,
+                                  receipt.trackerId,
+                                ])
+                              }
+                              className="px-3 py-2 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
+                            >
+                              Not Right Now
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Action buttons */}
+                      {!receipt.removedByAdmin && !isEditingAnswered && !isEditingRemoval && (
+                        <div className="pt-2 flex flex-wrap items-center gap-3">
+                          {receipt.status !== 'answered' && (
+                            <button
+                              type="button"
+                              onClick={() => openAnsweredForm(receipt)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#166534] text-white hover:bg-[#14532D] transition-colors cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              Mark as Answered
+                            </button>
+                          )}
+                          {!receipt.removalRequested && (
+                            <button
+                              type="button"
+                              onClick={() => openRemovalForm(receipt)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs border border-[#C9C0B0] text-[#7C2D12] hover:border-[#9A3412] hover:bg-[#FFF7ED] transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Request Removal
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Inline Mark as Answered form */}
+                      {isEditingAnswered && (
+                        <div className="bg-[#FAF8F3] border border-[#166534]/35 p-4 space-y-3">
+                          <label
+                            htmlFor={`answered-note-${receipt.trackerId}`}
+                            className="block text-xs uppercase tracking-[0.08em] text-[#14532D]"
+                          >
+                            How did God answer this prayer?{' '}
+                            <span className="normal-case text-[#575049]">(Optional praise note)</span>
+                          </label>
+                          <textarea
+                            id={`answered-note-${receipt.trackerId}`}
+                            rows={3}
+                            maxLength={PRAYER_REQUEST_LIMITS.ANSWERED_NOTE_MAX}
+                            value={answeredNoteDraft}
+                            onChange={(e) => setAnsweredNoteDraft(e.target.value)}
+                            placeholder="Write a short praise report..."
+                            disabled={isBusy}
+                            className="w-full bg-white border border-[#CFC7B7] px-3 py-2 text-sm text-[#1C1917] focus:outline-none focus:border-[#166534]"
+                          />
+                          <label className="flex items-start gap-2.5 text-xs text-[#2B2621] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={shareAnsweredDraft}
+                              onChange={(e) => setShareAnsweredDraft(e.target.checked)}
+                              disabled={isBusy}
+                              className="mt-0.5 w-4 h-4 accent-[#166534] shrink-0 cursor-pointer"
+                            />
+                            <span>
+                              Allow fellowship admins to share this as an answered prayer (without
+                              my phone number or email).
+                            </span>
+                          </label>
+                          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleConfirmAnswered(receipt)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#166534] text-white hover:bg-[#14532D] cursor-pointer disabled:opacity-70"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              Confirm Answered
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setActiveAction(null)}
+                              className="px-3 py-2 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Inline Request Removal form */}
+                      {isEditingRemoval && (
+                        <div className="bg-[#FFFBEB] border border-[#D97706]/35 p-4 space-y-3">
+                          <label
+                            htmlFor={`removal-reason-${receipt.trackerId}`}
+                            className="block text-xs uppercase tracking-[0.08em] text-[#92400E]"
+                          >
+                            Reason for removal{' '}
+                            <span className="normal-case text-[#7C2D12]">(Optional)</span>
+                          </label>
+                          <textarea
+                            id={`removal-reason-${receipt.trackerId}`}
+                            rows={2}
+                            maxLength={PRAYER_REQUEST_LIMITS.REMOVAL_REASON_MAX}
+                            value={removalReasonDraft}
+                            onChange={(e) => setRemovalReasonDraft(e.target.value)}
+                            placeholder="Let admins know why you want this request removed..."
+                            disabled={isBusy}
+                            className="w-full bg-white border border-[#D9D1C2] px-3 py-2 text-sm text-[#1C1917] focus:outline-none focus:border-[#D97706]"
+                          />
+                          <p className="text-[11px] text-[#7C2D12]">
+                            An admin will review your request. Once approved, it will be permanently
+                            removed from the website.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleConfirmRemoval(receipt)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#9A3412] text-white hover:bg-[#7C2D12] cursor-pointer disabled:opacity-70"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                              Send Removal Request
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setActiveAction(null)}
+                              className="px-3 py-2 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : submittedReceipt ? (
           <div className="max-w-2xl mx-auto bg-white border border-[#D9D1C2] p-8 sm:p-12 text-center">
             <div className="mx-auto w-14 h-14 border border-[#7F5E10]/45 bg-[#FEF3C7]/45 flex items-center justify-center text-[#7F5E10]">
               <Lock className="w-7 h-7" />
@@ -206,12 +1060,56 @@ export function PrayerRequestPage({
               — only authorized fellowship admins can see and read it as we intercede for you.
             </p>
 
+            {submittedReceipt.trackerId && (
+              <div className="mt-7 max-w-md mx-auto bg-[#FAF8F3] border border-[#D4AF37]/50 p-5 text-left space-y-2.5">
+                <p className="text-[11px] uppercase tracking-[0.12em] text-[#7F5E10] font-semibold">
+                  Your Private Tracking Code
+                </p>
+                <div className="flex items-center justify-between gap-2 bg-white border border-[#D9D1C2] px-3 py-2">
+                  <code className="text-xs font-mono text-[#1C1917] break-all">
+                    {submittedReceipt.trackerId}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void copyTrackingCode(submittedReceipt.trackerId)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] cursor-pointer shrink-0"
+                  >
+                    {copiedCode === submittedReceipt.trackerId ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy Code
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs leading-relaxed text-[#575049]">
+                  Saved automatically on this device under <strong>My Requests</strong>. Keep this
+                  code private if you ever want to mark this prayer answered or request removal from
+                  another phone or laptop.
+                </p>
+              </div>
+            )}
+
             <div className="mt-8 pt-6 border-t border-[#E4DDD0] max-w-md mx-auto flex items-center justify-center gap-2 text-xs text-[#6B6257]">
               <Check className="w-4 h-4 text-[#3F6212] shrink-0" />
               <span>“The effectual fervent prayer of a righteous man availeth much.” — James 5:16</span>
             </div>
 
-            <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-3.5">
+            <div className="mt-10 flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3.5">
+              {submittedReceipt.trackerId && (
+                <button
+                  type="button"
+                  onClick={handleOpenMyRequestsAfterSubmit}
+                  className="w-full sm:w-auto px-7 py-3 text-sm font-medium tracking-[0.05em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
+                >
+                  View My Requests
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenDailyScripture}
@@ -255,9 +1153,8 @@ export function PrayerRequestPage({
                   Strictly Private — Only Fellowship Admins Can Read This
                 </p>
                 <p className="mt-1 text-xs sm:text-sm text-[#4A443D]">
-                  Your prayer request is never posted publicly and cannot be viewed by other
-                  visitors. Only authorized admins of {FELLOWSHIP_META.fullTitle} can access and
-                  pray over what you share.
+                  Your name and phone number are required so fellowship leaders can verify and
+                  pray with you responsibly, and are never shown publicly on the website.
                 </p>
               </div>
             </div>
@@ -281,49 +1178,35 @@ export function PrayerRequestPage({
               </div>
             )}
 
-            {/* Name + Anonymous option */}
-            <div className="space-y-3">
+            {/* Required Name */}
+            <div className="space-y-2">
               <label
                 htmlFor="prayer-name"
                 className="block text-xs tracking-[0.1em] uppercase text-[#3B352E]"
               >
-                Your Name <span className="text-[#7A7063] normal-case tracking-normal">(Optional)</span>
+                Your Name <span className="text-[#9A3412]">*</span>
               </label>
               <input
                 id="prayer-name"
                 type="text"
-                value={isAnonymous ? '' : name}
+                value={name}
                 onChange={(e) => setName(e.target.value)}
                 maxLength={PRAYER_REQUEST_LIMITS.NAME_MAX}
-                placeholder={isAnonymous ? 'Submitting anonymously' : 'Enter your name (or leave blank)'}
-                disabled={submitting || isAnonymous}
+                placeholder="Enter your full name"
+                required
+                disabled={submitting}
                 className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-4 py-3 text-[15px] text-[#1C1917] placeholder:text-[#9A9184] focus:outline-none focus:border-[#7F5E10] transition-colors disabled:opacity-60"
               />
-              <label
-                htmlFor="prayer-anonymous"
-                className="inline-flex items-center gap-2.5 text-xs text-[#4A443D] cursor-pointer"
-              >
-                <input
-                  id="prayer-anonymous"
-                  type="checkbox"
-                  checked={isAnonymous}
-                  onChange={(e) => setIsAnonymous(e.target.checked)}
-                  disabled={submitting}
-                  className="w-4 h-4 accent-[#7F5E10] cursor-pointer"
-                />
-                <span>Submit anonymously (do not attach my name)</span>
-              </label>
             </div>
 
-            {/* Optional Phone & Email for private follow-up */}
+            {/* Required Phone & Optional Email */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
               <div>
                 <label
                   htmlFor="prayer-phone"
                   className="block text-xs tracking-[0.1em] uppercase text-[#3B352E] mb-2"
                 >
-                  Phone Number{' '}
-                  <span className="text-[#7A7063] normal-case tracking-normal">(Optional)</span>
+                  Phone Number <span className="text-[#9A3412]">*</span>
                 </label>
                 <input
                   id="prayer-phone"
@@ -334,11 +1217,12 @@ export function PrayerRequestPage({
                   onChange={(e) => setPhone(e.target.value)}
                   maxLength={PRAYER_REQUEST_LIMITS.PHONE_MAX}
                   placeholder="e.g. +256 759 667 283"
+                  required
                   disabled={submitting}
                   className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-4 py-3 text-[15px] text-[#1C1917] placeholder:text-[#9A9184] tabular-nums focus:outline-none focus:border-[#7F5E10] transition-colors disabled:opacity-60"
                 />
                 <p className="mt-1.5 text-[11px] text-[#6B6257]">
-                  Only add if you would like a leader to reach out privately.
+                  Strictly private — visible only to authorized fellowship admins.
                 </p>
               </div>
 
@@ -424,8 +1308,9 @@ export function PrayerRequestPage({
                 <ShieldCheck className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
                 <p className="text-xs leading-relaxed text-[#4A443D]">
                   Your request is sent directly to our private admin desk. It will never appear on
-                  the public website. If you are under 18 and choose to share phone or email
-                  details, please get a parent or guardian&apos;s permission first.
+                  the public website. After submitting, you will receive a private tracking code so
+                  you can mark it as answered or request removal anytime. If you are under 18,
+                  please get a parent or guardian&apos;s permission before sharing contact details.
                 </p>
               </div>
 

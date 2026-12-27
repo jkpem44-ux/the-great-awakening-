@@ -41,6 +41,8 @@ export const FELLOWSHIP_META = {
     "Hello Minister Joel, I'd love to join The Great Awakening Fellowship."
   )}`,
   leaderWhatsappHref: `https://wa.me/256759667283?text=${encodeURIComponent(WHATSAPP_PREFILLED_TEXT)}`,
+  contactEmail: 'greatawakeningfellowship1@gmail.com',
+  contactMailtoHref: 'mailto:greatawakeningfellowship1@gmail.com',
   websiteUrl: 'https://the-great-awakening.fellowship-c.workers.dev/',
   shareMessage:
     'Join The Great Awakening Fellowship — Arise · Revive · Impact (Joel 2:28). Online prayer, fasting & revival nights led by Minister Joel Mugalya:',

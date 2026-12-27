@@ -21,7 +21,7 @@ import { Navbar } from './components/Navbar';
 import { ScheduleSection } from './components/ScheduleSection';
 import { TestimoniesSection } from './components/TestimoniesSection';
 import { PdfViewerModal } from './components/PdfViewerModal';
-import { ShareTestimonyPage } from './components/ShareTestimonyPage';
+import { ShareTestimonyPage, type TestimonyPrefill } from './components/ShareTestimonyPage';
 import { DailyScripturePage } from './components/DailyScripturePage';
 import { PrayerRequestPage } from './components/PrayerRequestPage';
 import { DevotionsPage } from './components/DevotionsPage';
@@ -80,6 +80,7 @@ export default function App() {
   const [videoError, setVideoError] = useState<string | null>(null);
   const activeSeason = useMemo(() => getActiveChristianSeason(), []);
   const [seasonModalOpen, setSeasonModalOpen] = useState(false);
+  const [testimonyPrefill, setTestimonyPrefill] = useState<TestimonyPrefill | null>(null);
   const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
@@ -204,10 +205,12 @@ export default function App() {
   };
 
   const openShareTestimonyPage = () => {
+    setTestimonyPrefill(null);
     navigateToHash('#share-testimony');
   };
 
   const closeShareTestimonyPage = () => {
+    setTestimonyPrefill(null);
     if (window.location.hash === '#share-testimony') {
       window.history.replaceState(null, '', '#testimonies');
     }
@@ -278,7 +281,7 @@ export default function App() {
   if (isSharePage) {
     return (
       <>
-        <ShareTestimonyPage onBack={closeShareTestimonyPage} />
+        <ShareTestimonyPage onBack={closeShareTestimonyPage} prefill={testimonyPrefill} />
         <AdminModal
           open={adminOpen}
           onClose={closeAdminModal}
@@ -309,7 +312,11 @@ export default function App() {
   if (isBiblePage) {
     return (
       <>
-        <BibleReaderPage initialRef={bibleInitialRef} onBack={navigateHome} />
+        <BibleReaderPage
+          initialRef={bibleInitialRef}
+          authUser={authUser}
+          onBack={navigateHome}
+        />
         <AdminModal
           open={adminOpen}
           onClose={closeAdminModal}
@@ -323,8 +330,13 @@ export default function App() {
     return (
       <>
         <PrayerRequestPage
+          authUser={authUser}
           onBack={navigateHome}
           onOpenDailyScripture={() => navigateToHash('#daily-scripture')}
+          onShareAsTestimony={(prefill) => {
+            setTestimonyPrefill(prefill);
+            navigateToHash('#share-testimony');
+          }}
         />
         <AdminModal
           open={adminOpen}
@@ -641,8 +653,8 @@ export default function App() {
                     KJV Bible Reader
                   </h3>
                   <p className="mt-2.5 text-sm leading-relaxed text-[#443E37]">
-                    Read the Old and New Testaments chapter by chapter, highlight verses in four
-                    colours, and keep private study notes saved on your device.
+                    Read the Old and New Testaments chapter by chapter, highlight verses in ten
+                    colours, and keep private study notes saved across devices.
                   </p>
                   <button
                     type="button"
@@ -1128,6 +1140,14 @@ export default function App() {
               </a>{' '}
               · {FELLOWSHIP_META.scriptureRef}
             </p>
+            <p className="mt-1 text-[#9E9484]">
+              <a
+                href={FELLOWSHIP_META.contactMailtoHref}
+                className="text-[#CFC7B6] hover:text-[#EED486] transition-colors"
+              >
+                {FELLOWSHIP_META.contactEmail}
+              </a>
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-6 tracking-[0.06em]">
@@ -1195,6 +1215,18 @@ export default function App() {
             >
               Booklet PDF
             </button>
+            <a
+              href="/privacy.html"
+              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+            >
+              Privacy Policy
+            </a>
+            <a
+              href="/terms.html"
+              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+            >
+              Terms
+            </a>
             <button
               type="button"
               onClick={() => setAdminOpen(true)}

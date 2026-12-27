@@ -40,6 +40,10 @@ service cloud.firestore {
       return phone is string && phone.size() >= 7 && phone.size() <= 30 && phone.matches('^\\+?[0-9\\s()\\-]{7,30}$');
     }
 
+    function isValidTrackerId(id) {
+      return id is string && id.size() == 35 && id.matches('^pt_[a-f0-9]{32}$');
+    }
+
     function isValidPhotoUrl(data) {
       return !('photoUrl' in data.keys()) || (
         data.photoUrl is string &&
@@ -144,30 +148,80 @@ service cloud.firestore {
     }
 
     function isValidPrayerRequestCreate(data) {
-      return data.keys().hasAll(['name', 'isAnonymous', 'category', 'body', 'status', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['name', 'isAnonymous', 'phone', 'email', 'category', 'body', 'status', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['name', 'isAnonymous', 'phone', 'category', 'body', 'status', 'trackerId', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'isAnonymous', 'phone', 'email', 'category', 'body', 'status', 'trackerId', 'createdAt', 'updatedAt']) &&
              data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
-             data.isAnonymous is bool &&
-             (!('phone' in data.keys()) || isValidPhone(data.phone)) &&
+             data.isAnonymous == false &&
+             isValidPhone(data.phone) &&
              (!('email' in data.keys()) || isValidEmail(data.email)) &&
              isValidPrayerCategory(data.category) &&
              data.body is string && data.body.size() >= 10 && data.body.size() <= 3000 &&
              data.status == 'new' &&
+             isValidTrackerId(data.trackerId) &&
              data.createdAt == request.time &&
              data.updatedAt == request.time;
     }
 
     function isValidPrayerRequestUpdate(data) {
       return data.keys().hasAll(['name', 'isAnonymous', 'category', 'body', 'status', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['name', 'isAnonymous', 'phone', 'email', 'category', 'body', 'status', 'adminNote', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'name',
+               'isAnonymous',
+               'phone',
+               'email',
+               'category',
+               'body',
+               'status',
+               'trackerId',
+               'removalRequested',
+               'removalReason',
+               'answeredNote',
+               'shareAnsweredPrayer',
+               'adminNote',
+               'createdAt',
+               'updatedAt'
+             ]) &&
              data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
              data.isAnonymous is bool &&
              (!('phone' in data.keys()) || isValidPhone(data.phone)) &&
              (!('email' in data.keys()) || isValidEmail(data.email)) &&
+             (!('trackerId' in data.keys()) || isValidTrackerId(data.trackerId)) &&
+             (!('removalRequested' in data.keys()) || data.removalRequested is bool) &&
+             (!('removalReason' in data.keys()) || (data.removalReason is string && data.removalReason.size() <= 400)) &&
+             (!('answeredNote' in data.keys()) || (data.answeredNote is string && data.answeredNote.size() <= 1500)) &&
+             (!('shareAnsweredPrayer' in data.keys()) || data.shareAnsweredPrayer is bool) &&
              isValidPrayerCategory(data.category) &&
              data.body is string && data.body.size() >= 10 && data.body.size() <= 3000 &&
              data.status in ['new', 'praying', 'answered'] &&
              (!('adminNote' in data.keys()) || (data.adminNote is string && data.adminNote.size() <= 1500)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidPrayerTrackerCreate(data) {
+      return data.keys().hasAll(['requestId', 'category', 'snippet', 'status', 'removalRequested', 'shareAnsweredPrayer', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['requestId', 'category', 'snippet', 'status', 'removalRequested', 'shareAnsweredPrayer', 'createdAt', 'updatedAt']) &&
+             isValidId(data.requestId) &&
+             isValidPrayerCategory(data.category) &&
+             data.snippet is string && data.snippet.size() >= 4 && data.snippet.size() <= 180 &&
+             data.status == 'new' &&
+             data.removalRequested == false &&
+             data.shareAnsweredPrayer == false &&
+             data.createdAt == request.time &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidPrayerTrackerUpdate(data) {
+      return data.keys().hasAll(['requestId', 'category', 'snippet', 'status', 'removalRequested', 'shareAnsweredPrayer', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['requestId', 'category', 'snippet', 'status', 'removalRequested', 'removalReason', 'answeredNote', 'shareAnsweredPrayer', 'createdAt', 'updatedAt']) &&
+             isValidId(data.requestId) &&
+             isValidPrayerCategory(data.category) &&
+             data.snippet is string && data.snippet.size() >= 4 && data.snippet.size() <= 180 &&
+             data.status in ['new', 'praying', 'answered'] &&
+             data.removalRequested is bool &&
+             (!('removalReason' in data.keys()) || (data.removalReason is string && data.removalReason.size() <= 400)) &&
+             (!('answeredNote' in data.keys()) || (data.answeredNote is string && data.answeredNote.size() <= 1500)) &&
+             data.shareAnsweredPrayer is bool &&
              data.createdAt is timestamp &&
              data.updatedAt == request.time;
     }
@@ -200,6 +254,101 @@ service cloud.firestore {
              isValidDevotionFields(data) &&
              data.createdBy is string && data.createdBy.size() <= 254 &&
              data.createdAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidHighlightColor(color) {
+      return color in ['gold', 'amber', 'sage', 'teal', 'sky', 'indigo', 'lavender', 'rose', 'peach', 'stone'];
+    }
+
+    function isValidStudyState(data) {
+      return data.keys().hasAll(['lastBook', 'lastChapter', 'fontSize', 'theme', 'updatedAt']) &&
+             data.keys().hasOnly(['lastBook', 'lastChapter', 'fontSize', 'theme', 'updatedAt']) &&
+             data.lastBook is string && data.lastBook.size() >= 2 && data.lastBook.size() <= 40 &&
+             data.lastChapter is int && data.lastChapter >= 1 && data.lastChapter <= 150 &&
+             data.fontSize in ['sm', 'md', 'lg', 'xl'] &&
+             data.theme in ['parchment', 'night'] &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidBibleHighlight(data) {
+      return data.keys().hasAll(['key', 'book', 'chapter', 'verse', 'ref', 'textPreview', 'color', 'updatedAt']) &&
+             data.keys().hasOnly(['key', 'book', 'chapter', 'verse', 'ref', 'textPreview', 'color', 'updatedAt']) &&
+             data.key is string && data.key.size() >= 5 && data.key.size() <= 80 &&
+             data.book is string && data.book.size() >= 2 && data.book.size() <= 40 &&
+             data.chapter is int && data.chapter >= 1 && data.chapter <= 150 &&
+             data.verse is int && data.verse >= 1 && data.verse <= 200 &&
+             data.ref is string && data.ref.size() >= 4 && data.ref.size() <= 60 &&
+             data.textPreview is string && data.textPreview.size() <= 240 &&
+             isValidHighlightColor(data.color) &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidBibleNote(data) {
+      return data.keys().hasAll(['key', 'book', 'chapter', 'verse', 'ref', 'textPreview', 'note', 'updatedAt']) &&
+             data.keys().hasOnly(['key', 'book', 'chapter', 'verse', 'ref', 'textPreview', 'note', 'updatedAt']) &&
+             data.key is string && data.key.size() >= 5 && data.key.size() <= 80 &&
+             data.book is string && data.book.size() >= 2 && data.book.size() <= 40 &&
+             data.chapter is int && data.chapter >= 1 && data.chapter <= 150 &&
+             data.verse is int && data.verse >= 1 && data.verse <= 200 &&
+             data.ref is string && data.ref.size() >= 4 && data.ref.size() <= 60 &&
+             data.textPreview is string && data.textPreview.size() <= 240 &&
+             data.note is string && data.note.size() >= 1 && data.note.size() <= 5000 &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidUserPrayerReceipt(data, trackerId) {
+      return data.keys().hasAll([
+               'trackerId',
+               'requestId',
+               'name',
+               'phone',
+               'category',
+               'body',
+               'snippet',
+               'status',
+               'removalRequested',
+               'shareAnsweredPrayer',
+               'removedByAdmin',
+               'createdAtIso',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'trackerId',
+               'requestId',
+               'name',
+               'phone',
+               'category',
+               'body',
+               'snippet',
+               'status',
+               'removalRequested',
+               'removalReason',
+               'answeredNote',
+               'shareAnsweredPrayer',
+               'removedByAdmin',
+               'createdAtIso',
+               'updatedAt'
+             ]) &&
+             data.trackerId == trackerId &&
+             isValidTrackerId(data.trackerId) &&
+             data.requestId is string && data.requestId.size() <= 128 &&
+             data.name is string && data.name.size() <= 80 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             isValidPrayerCategory(data.category) &&
+             data.body is string && data.body.size() <= 3000 &&
+             data.snippet is string && data.snippet.size() <= 180 &&
+             data.status in ['new', 'praying', 'answered'] &&
+             data.removalRequested is bool &&
+             (!('removalReason' in data.keys()) || (data.removalReason is string && data.removalReason.size() <= 400)) &&
+             (!('answeredNote' in data.keys()) || (data.answeredNote is string && data.answeredNote.size() <= 1500)) &&
+             data.shareAnsweredPrayer is bool &&
+             data.removedByAdmin is bool &&
+             data.createdAtIso is string && data.createdAtIso.size() <= 40 &&
              data.updatedAt == request.time;
     }
 
@@ -288,22 +437,87 @@ service cloud.firestore {
     }
 
     // ---------- /prayerRequests/{requestId} ----------
-    // Visitors can submit new prayer requests (forced to status == 'new', zero adminNote field).
+    // Visitors must supply name and phone, forced to status == 'new', atomically paired with /prayerTrackers/{trackerId}.
     // Strictly ONLY verified admins can read, list, update status/notes, or delete prayer requests.
     match /prayerRequests/{requestId} {
       allow get: if isSignedIn() && isValidId(requestId) && isAdmin();
       allow list: if isAdmin();
 
-      allow create: if isValidId(requestId) && isValidPrayerRequestCreate(incoming());
+      allow create: if isValidId(requestId) &&
+        isValidPrayerRequestCreate(incoming()) &&
+        existsAfter(/databases/$(database)/documents/prayerTrackers/$(incoming().trackerId));
 
       allow update: if isSignedIn() &&
         isValidId(requestId) &&
         isValidPrayerRequestUpdate(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'removalRequested',
+          'removalReason',
+          'answeredNote',
+          'shareAnsweredPrayer',
+          'adminNote',
+          'updatedAt'
+        ]) &&
         isAdmin();
 
       allow delete: if isSignedIn() && isValidId(requestId) && isAdmin();
+    }
+
+    // ---------- /prayerTrackers/{trackerId} ----------
+    // Zero-PII capability-keyed tracking docs (128-bit secret ID). Never listable publicly.
+    // Holders of the exact trackerId can read status, mark their prayer answered, or request removal (pending admin approval).
+    match /prayerTrackers/{trackerId} {
+      allow get: if (isValidTrackerId(trackerId)) || (isSignedIn() && isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidTrackerId(trackerId) &&
+        isValidPrayerTrackerCreate(incoming()) &&
+        existsAfter(/databases/$(database)/documents/prayerRequests/$(incoming().requestId));
+
+      allow update: if isValidTrackerId(trackerId) &&
+        isValidPrayerTrackerUpdate(incoming()) &&
+        incoming().requestId == existing().requestId &&
+        incoming().category == existing().category &&
+        incoming().snippet == existing().snippet &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            isSignedIn() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'removalRequested',
+              'removalReason',
+              'answeredNote',
+              'shareAnsweredPrayer',
+              'updatedAt'
+            ]) &&
+            isAdmin()
+          ) ||
+          (
+            // Requester Action 1: Mark prayer as answered (terminal for non-admins)
+            existing().status != 'answered' &&
+            incoming().status == 'answered' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'answeredNote',
+              'shareAnsweredPrayer',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            // Requester Action 2: Request removal pending admin approval
+            incoming().removalRequested == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'removalRequested',
+              'removalReason',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidTrackerId(trackerId) && isAdmin();
     }
 
     // ---------- /devotions/{devotionId} ----------
@@ -340,6 +554,75 @@ service cloud.firestore {
         isAdmin();
 
       allow delete: if isSignedIn() && isValidId(devotionId) && isAdmin();
+    }
+
+    // ---------- /users/{userId}/... ----------
+    // Strictly private per-account cloud sync for Bible reading progress, highlights, personal notes,
+    // and the signed-in member's own prayer request receipts. Locked to ONE verified Google account UID.
+    match /users/{userId}/studyState/{stateId} {
+      allow get: if isValidId(userId) && stateId == 'main' && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && stateId == 'main' && isValidStudyState(incoming()) && isOwner(userId);
+      allow update: if isValidId(userId) && stateId == 'main' && isValidStudyState(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastBook', 'lastChapter', 'fontSize', 'theme', 'updatedAt']) &&
+        isOwner(userId);
+      allow delete: if isValidId(userId) && stateId == 'main' && isOwner(userId);
+    }
+
+    match /users/{userId}/bibleHighlights/{verseId} {
+      allow get: if isValidId(userId) && isValidId(verseId) && isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isValidId(userId) && isValidId(verseId) && isValidBibleHighlight(incoming()) && isOwner(userId);
+      allow update: if isValidId(userId) && isValidId(verseId) && isValidBibleHighlight(incoming()) &&
+        incoming().key == existing().key &&
+        incoming().book == existing().book &&
+        incoming().chapter == existing().chapter &&
+        incoming().verse == existing().verse &&
+        incoming().ref == existing().ref &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['textPreview', 'color', 'updatedAt']) &&
+        isOwner(userId);
+      allow delete: if isValidId(userId) && isValidId(verseId) && isOwner(userId);
+    }
+
+    match /users/{userId}/bibleNotes/{verseId} {
+      allow get: if isValidId(userId) && isValidId(verseId) && isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isValidId(userId) && isValidId(verseId) && isValidBibleNote(incoming()) && isOwner(userId);
+      allow update: if isValidId(userId) && isValidId(verseId) && isValidBibleNote(incoming()) &&
+        incoming().key == existing().key &&
+        incoming().book == existing().book &&
+        incoming().chapter == existing().chapter &&
+        incoming().verse == existing().verse &&
+        incoming().ref == existing().ref &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['textPreview', 'note', 'updatedAt']) &&
+        isOwner(userId);
+      allow delete: if isValidId(userId) && isValidId(verseId) && isOwner(userId);
+    }
+
+    match /users/{userId}/prayerReceipts/{trackerId} {
+      allow get: if isValidId(userId) && isValidTrackerId(trackerId) && isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isValidId(userId) && isValidTrackerId(trackerId) && isValidUserPrayerReceipt(incoming(), trackerId) && isOwner(userId);
+      allow update: if isValidId(userId) && isValidTrackerId(trackerId) && isValidUserPrayerReceipt(incoming(), trackerId) &&
+        incoming().trackerId == existing().trackerId &&
+        incoming().requestId == existing().requestId &&
+        incoming().createdAtIso == existing().createdAtIso &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'phone',
+          'category',
+          'body',
+          'snippet',
+          'status',
+          'removalRequested',
+          'removalReason',
+          'answeredNote',
+          'shareAnsweredPrayer',
+          'removedByAdmin',
+          'updatedAt'
+        ]) &&
+        isOwner(userId);
+      allow delete: if isValidId(userId) && isValidTrackerId(trackerId) && isOwner(userId);
     }
   }
 }

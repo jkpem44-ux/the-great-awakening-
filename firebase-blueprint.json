@@ -139,22 +139,22 @@
     },
     "PrayerRequest": {
       "title": "PrayerRequest",
-      "description": "A private prayer request submitted by a visitor. Publicly writable only in 'new' status; strictly readable, updatable, and deletable only by verified admins.",
+      "description": "A private prayer request submitted by a visitor with compulsory name and phone number. Publicly writable only in 'new' status paired atomically with a secret zero-PII PrayerTracker; strictly readable, updatable, and deletable only by verified admins.",
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "description": "Sender display name, or 'Anonymous' when submitted anonymously.",
+          "description": "Full name of the person submitting the prayer request (compulsory on new submissions).",
           "minLength": 2,
           "maxLength": 80
         },
         "isAnonymous": {
           "type": "boolean",
-          "description": "Whether the sender chose to remain anonymous."
+          "description": "False on all new submissions (kept for compatibility with earlier anonymous records)."
         },
         "phone": {
           "type": "string",
-          "description": "Optional phone number for private pastoral follow-up (admin-only).",
+          "description": "Phone number for private pastoral follow-up (compulsory on new submissions, admin-only).",
           "pattern": "^\\+?[0-9\\s()\\-]{7,30}$",
           "minLength": 7,
           "maxLength": 30
@@ -190,6 +190,31 @@
           "description": "Admin prayer tracking status. Public creates are forced to 'new'.",
           "enum": ["new", "praying", "answered"]
         },
+        "trackerId": {
+          "type": "string",
+          "description": "Secret 128-bit capability ID referencing the paired /prayerTrackers/{trackerId} document.",
+          "pattern": "^pt_[a-f0-9]{32}$",
+          "minLength": 35,
+          "maxLength": 35
+        },
+        "removalRequested": {
+          "type": "boolean",
+          "description": "Whether the sender has requested removal pending admin approval."
+        },
+        "removalReason": {
+          "type": "string",
+          "description": "Optional short reason provided when requesting removal.",
+          "maxLength": 400
+        },
+        "answeredNote": {
+          "type": "string",
+          "description": "Optional praise note describing how the prayer was answered.",
+          "maxLength": 1500
+        },
+        "shareAnsweredPrayer": {
+          "type": "boolean",
+          "description": "Whether the sender permitted fellowship admins to share this answered prayer."
+        },
         "adminNote": {
           "type": "string",
           "description": "Private admin-only note for tracking prayer follow-up (excluded on create).",
@@ -206,7 +231,74 @@
           "description": "Server timestamp when the prayer request was last updated."
         }
       },
-      "required": ["name", "isAnonymous", "category", "body", "status", "createdAt", "updatedAt"]
+      "required": ["name", "isAnonymous", "phone", "category", "body", "status", "trackerId", "createdAt", "updatedAt"]
+    },
+    "PrayerTracker": {
+      "title": "PrayerTracker",
+      "description": "Zero-PII capability-keyed tracking document (128-bit random ID) allowing only the original sender to view live status, mark their prayer answered, or request removal pending admin approval. Cannot be listed publicly.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Document ID of the paired /prayerRequests/{requestId} record (immutable).",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "category": {
+          "type": "string",
+          "description": "Prayer request topic category (immutable).",
+          "enum": [
+            "Healing",
+            "Family & Relationships",
+            "Spiritual Growth",
+            "Studies & Career",
+            "Deliverance & Breakthrough",
+            "Thanksgiving",
+            "Other"
+          ]
+        },
+        "snippet": {
+          "type": "string",
+          "description": "Short non-PII opening preview so the sender recognizes their request on another device (immutable).",
+          "minLength": 4,
+          "maxLength": 180
+        },
+        "status": {
+          "type": "string",
+          "description": "Synced status of the prayer request.",
+          "enum": ["new", "praying", "answered"]
+        },
+        "removalRequested": {
+          "type": "boolean",
+          "description": "True when the sender requests removal; admins approve by deleting both documents or decline by resetting to false."
+        },
+        "removalReason": {
+          "type": "string",
+          "description": "Optional reason when the sender requests removal.",
+          "maxLength": 400
+        },
+        "answeredNote": {
+          "type": "string",
+          "description": "Optional praise report written by the sender when marking the prayer answered.",
+          "maxLength": 1500
+        },
+        "shareAnsweredPrayer": {
+          "type": "boolean",
+          "description": "Whether the sender gives permission to share this as an answered prayer."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp matching the paired prayer request (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest status update."
+        }
+      },
+      "required": ["requestId", "category", "snippet", "status", "removalRequested", "shareAnsweredPrayer", "createdAt", "updatedAt"]
     },
     "Devotion": {
       "title": "Devotion",
@@ -287,6 +379,208 @@
         }
       },
       "required": ["title", "devotionDate", "scriptureRef", "scriptureQuote", "body", "furtherStudy", "prayerPoint", "author", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "UserStudyState": {
+      "title": "UserStudyState",
+      "description": "Private KJV Bible reading progress and display preferences strictly owned by a single verified Google account.",
+      "type": "object",
+      "properties": {
+        "lastBook": {
+          "type": "string",
+          "description": "Name of the last KJV Bible book opened.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "lastChapter": {
+          "type": "integer",
+          "description": "Last chapter number opened (1–150).",
+          "minimum": 1,
+          "maximum": 150
+        },
+        "fontSize": {
+          "type": "string",
+          "description": "Preferred Bible reader font size.",
+          "enum": ["sm", "md", "lg", "xl"]
+        },
+        "theme": {
+          "type": "string",
+          "description": "Preferred reading theme.",
+          "enum": ["parchment", "night"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest sync."
+        }
+      },
+      "required": ["lastBook", "lastChapter", "fontSize", "theme", "updatedAt"]
+    },
+    "UserBibleHighlight": {
+      "title": "UserBibleHighlight",
+      "description": "A single highlighted KJV verse saved privately under the signed-in member's account.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Canonical verse key (Book|Chapter|Verse).",
+          "minLength": 5,
+          "maxLength": 80
+        },
+        "book": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "chapter": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 150
+        },
+        "verse": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 60
+        },
+        "textPreview": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "color": {
+          "type": "string",
+          "enum": ["gold", "amber", "sage", "teal", "sky", "indigo", "lavender", "rose", "peach", "stone"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["key", "book", "chapter", "verse", "ref", "textPreview", "color", "updatedAt"]
+    },
+    "UserBibleNote": {
+      "title": "UserBibleNote",
+      "description": "A single personal study note attached to a KJV verse, saved privately under the signed-in member's account.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 80
+        },
+        "book": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "chapter": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 150
+        },
+        "verse": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 60
+        },
+        "textPreview": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 5000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["key", "book", "chapter", "verse", "ref", "textPreview", "note", "updatedAt"]
+    },
+    "UserPrayerReceipt": {
+      "title": "UserPrayerReceipt",
+      "description": "Private synced copy of a member's own prayer tracker link so signed-in users see all their prayer requests across devices.",
+      "type": "object",
+      "properties": {
+        "trackerId": {
+          "type": "string",
+          "pattern": "^pt_[a-f0-9]{32}$",
+          "minLength": 35,
+          "maxLength": 35
+        },
+        "requestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Healing",
+            "Family & Relationships",
+            "Spiritual Growth",
+            "Studies & Career",
+            "Deliverance & Breakthrough",
+            "Thanksgiving",
+            "Other"
+          ]
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "snippet": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "praying", "answered"]
+        },
+        "removalRequested": {
+          "type": "boolean"
+        },
+        "removalReason": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "answeredNote": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "shareAnsweredPrayer": {
+          "type": "boolean"
+        },
+        "removedByAdmin": {
+          "type": "boolean"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["trackerId", "requestId", "name", "phone", "category", "body", "snippet", "status", "removalRequested", "shareAnsweredPrayer", "removedByAdmin", "createdAtIso", "updatedAt"]
     }
   },
   "firestore": {
@@ -312,13 +606,43 @@
       "schema": {
         "$ref": "#/entities/PrayerRequest"
       },
-      "description": "Private prayer requests submitted by visitors. Only verified admins can read, update status/notes, or delete."
+      "description": "Private prayer requests submitted by visitors with mandatory name and phone. Only verified admins can read, list, update status/notes, or delete."
+    },
+    "/prayerTrackers/{trackerId}": {
+      "schema": {
+        "$ref": "#/entities/PrayerTracker"
+      },
+      "description": "Zero-PII 128-bit capability-keyed tracking docs paired 1:1 with prayerRequests so senders can check status, mark answered, or request removal. Never listable publicly."
     },
     "/devotions/{devotionId}": {
       "schema": {
         "$ref": "#/entities/Devotion"
       },
       "description": "Private fellowship devotions library strictly restricted to verified admins for all reads and writes."
+    },
+    "/users/{userId}/studyState/{stateId}": {
+      "schema": {
+        "$ref": "#/entities/UserStudyState"
+      },
+      "description": "Private KJV Bible reading progress and display preferences strictly readable and writable only by the owning verified Google user."
+    },
+    "/users/{userId}/bibleHighlights/{verseId}": {
+      "schema": {
+        "$ref": "#/entities/UserBibleHighlight"
+      },
+      "description": "Private highlighted KJV verses strictly readable and writable only by the owning verified Google user."
+    },
+    "/users/{userId}/bibleNotes/{verseId}": {
+      "schema": {
+        "$ref": "#/entities/UserBibleNote"
+      },
+      "description": "Private personal Bible study notes strictly readable and writable only by the owning verified Google user."
+    },
+    "/users/{userId}/prayerReceipts/{trackerId}": {
+      "schema": {
+        "$ref": "#/entities/UserPrayerReceipt"
+      },
+      "description": "Private synced prayer request receipts strictly readable and writable only by the owning verified Google user."
     }
   }
 }
