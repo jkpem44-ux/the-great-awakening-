@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth';
 import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -19,6 +19,47 @@ export const db = initializeFirestore(
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Least-privilege Google Drive scope — allows creating/managing only folders & files created by this app.
+export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
+export const TARGET_DEVOTION_DRIVE_EMAIL = 'htmdevotion@gmail.com';
+
+export const driveGoogleProvider = new GoogleAuthProvider();
+for (const scope of DRIVE_SCOPES) {
+  driveGoogleProvider.addScope(scope);
+}
+driveGoogleProvider.setCustomParameters({
+  prompt: 'select_account',
+  login_hint: TARGET_DEVOTION_DRIVE_EMAIL,
+});
+
+// In-memory Drive access token cache ONLY (never stored in localStorage or sessionStorage).
+let cachedDriveAccessToken: string | null = null;
+let cachedDriveEmail: string | null = null;
+
+export function setDriveAccessToken(token: string | null, email: string | null): void {
+  cachedDriveAccessToken = token;
+  cachedDriveEmail = email ? email.trim().toLowerCase() : null;
+}
+
+export function getDriveAccessToken(): string | null {
+  return cachedDriveAccessToken;
+}
+
+export function getDriveTokenEmail(): string | null {
+  return cachedDriveEmail;
+}
+
+export function clearDriveAccessToken(): void {
+  cachedDriveAccessToken = null;
+  cachedDriveEmail = null;
+}
+
+onAuthStateChanged(auth, (currentUser) => {
+  if (!currentUser) {
+    clearDriveAccessToken();
+  }
+});
 
 export const PRIMARY_OWNER_EMAIL = 'jkpem44@gmail.com';
 export const FIREBASE_CONSOLE_DB_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;

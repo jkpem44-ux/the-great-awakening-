@@ -173,18 +173,21 @@ service cloud.firestore {
     }
 
     function isValidDevotionFields(data) {
-      return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+      return (!('seriesLabel' in data.keys()) || (data.seriesLabel is string && data.seriesLabel.size() <= 80)) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.devotionDate is string && data.devotionDate.size() >= 4 && data.devotionDate.size() <= 40 &&
              data.scriptureRef is string && data.scriptureRef.size() >= 2 && data.scriptureRef.size() <= 80 &&
-             data.scriptureQuote is string && data.scriptureQuote.size() <= 600 &&
-             data.body is string && data.body.size() >= 20 && data.body.size() <= 6000 &&
-             data.prayerPoint is string && data.prayerPoint.size() <= 1000 &&
+             data.scriptureQuote is string && data.scriptureQuote.size() <= 1000 &&
+             data.body is string && data.body.size() >= 20 && data.body.size() <= 20000 &&
+             data.furtherStudy is string && data.furtherStudy.size() >= 3 && data.furtherStudy.size() <= 1000 &&
+             data.prayerPoint is string && data.prayerPoint.size() >= 10 && data.prayerPoint.size() <= 2500 &&
              data.author is string && data.author.size() >= 2 && data.author.size() <= 80 &&
              data.status in ['draft', 'ready'];
     }
 
     function isValidDevotionCreate(data) {
-      return data.keys().hasAll(['title', 'scriptureRef', 'scriptureQuote', 'body', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['title', 'scriptureRef', 'scriptureQuote', 'body', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['title', 'devotionDate', 'scriptureRef', 'scriptureQuote', 'body', 'furtherStudy', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['seriesLabel', 'title', 'devotionDate', 'scriptureRef', 'scriptureQuote', 'body', 'furtherStudy', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
              isValidDevotionFields(data) &&
              data.createdBy is string && data.createdBy.size() <= 254 &&
              data.createdAt == request.time &&
@@ -192,8 +195,8 @@ service cloud.firestore {
     }
 
     function isValidDevotionUpdate(data) {
-      return data.keys().hasAll(['title', 'scriptureRef', 'scriptureQuote', 'body', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['title', 'scriptureRef', 'scriptureQuote', 'body', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['title', 'devotionDate', 'scriptureRef', 'scriptureQuote', 'body', 'furtherStudy', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['seriesLabel', 'title', 'devotionDate', 'scriptureRef', 'scriptureQuote', 'body', 'furtherStudy', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
              isValidDevotionFields(data) &&
              data.createdBy is string && data.createdBy.size() <= 254 &&
              data.createdAt is timestamp &&
@@ -322,10 +325,13 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().createdBy == existing().createdBy &&
         incoming().diff(existing()).affectedKeys().hasOnly([
+          'seriesLabel',
           'title',
+          'devotionDate',
           'scriptureRef',
           'scriptureQuote',
           'body',
+          'furtherStudy',
           'prayerPoint',
           'author',
           'status',

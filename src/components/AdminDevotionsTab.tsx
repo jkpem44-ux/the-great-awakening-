@@ -1,5 +1,24 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Loader2, Lock, Plus, Save, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  ArrowDownUp,
+  Ban,
+  ChevronDown,
+  ChevronRight,
+  ClipboardPaste,
+  Eye,
+  Folder,
+  FolderOpen,
+  GitCompare,
+  Loader2,
+  Lock,
+  PenLine,
+  Plus,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   createDevotionAdmin,
   deleteDevotionAdmin,
@@ -11,6 +30,17 @@ import {
 } from '../lib/devotionsService';
 import { formatFriendlyFirestoreError } from '../lib/firestoreErrors';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
+import {
+  parseDevotionSections,
+  parseFellowshipDevotionText,
+  splitFurtherStudyList,
+} from '../utils/parseDevotionText';
+import {
+  buildThemeEditionMap,
+  groupDevotionsByMonth,
+  parseMonthFolderMeta,
+  screenDevotionCandidate,
+} from '../utils/devotionMatching';
 
 interface AdminDevotionsTabProps {
   devotions: DevotionRecord[];
@@ -20,6 +50,13 @@ interface AdminDevotionsTabProps {
   onError: (message: string | null) => void;
   busyAction: boolean;
   setBusyAction: (busy: boolean) => void;
+  externalSelectId?: string | null;
+  onExternalSelectConsumed?: () => void;
+}
+
+interface IgnoredDuplicateState {
+  existing: DevotionRecord;
+  reason: string;
 }
 
 function formatDate(ts: { toDate: () => Date } | null | undefined): string {
@@ -43,27 +80,52 @@ export function AdminDevotionsTab({
   onError,
   busyAction,
   setBusyAction,
+  externalSelectId,
+  onExternalSelectConsumed,
 }: AdminDevotionsTabProps) {
   const [selectedId, setSelectedId] = useState<string>('new');
+
+  useEffect(() => {
+    if (externalSelectId) {
+      setSelectedId(externalSelectId);
+      onExternalSelectConsumed?.();
+    }
+  }, [externalSelectId, onExternalSelectConsumed]);
+  const [seriesLabel, setSeriesLabel] = useState('');
   const [title, setTitle] = useState('');
+  const [devotionDate, setDevotionDate] = useState('');
   const [scriptureRef, setScriptureRef] = useState('');
   const [scriptureQuote, setScriptureQuote] = useState('');
   const [body, setBody] = useState('');
+  const [furtherStudy, setFurtherStudy] = useState('');
   const [prayerPoint, setPrayerPoint] = useState('');
   const [author, setAuthor] = useState<string>(FELLOWSHIP_META.leader);
   const [status, setStatus] = useState<DevotionStatus>('draft');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const [pasteRaw, setPasteRaw] = useState('');
+  const [showPasteBox, setShowPasteBox] = useState(true);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
+  const [ignoredDuplicate, setIgnoredDuplicate] = useState<IgnoredDuplicateState | null>(null);
+
   useEffect(() => {
     setConfirmDeleteId(null);
+    setPreviewMode(false);
     if (selectedId === 'new') {
+      setSeriesLabel('');
       setTitle('');
+      setDevotionDate('');
       setScriptureRef('');
       setScriptureQuote('');
       setBody('');
+      setFurtherStudy('');
       setPrayerPoint('');
       setAuthor(FELLOWSHIP_META.leader);
       setStatus('draft');
+      setShowPasteBox(true);
       return;
     }
     const found = devotions.find((d) => d.id === selectedId);
@@ -71,24 +133,160 @@ export function AdminDevotionsTab({
       setSelectedId('new');
       return;
     }
+    setIgnoredDuplicate(null);
+    const folderKey = parseMonthFolderMeta(found.devotionDate).monthKey;
+    setCollapsedMonths((prev) =>
+      prev[folderKey] ? { ...prev, [folderKey]: false } : prev
+    );
+    setSeriesLabel(found.seriesLabel ?? '');
     setTitle(found.title);
+    setDevotionDate(found.devotionDate ?? '');
     setScriptureRef(found.scriptureRef);
     setScriptureQuote(found.scriptureQuote);
     setBody(found.body);
+    setFurtherStudy(found.furtherStudy ?? '');
     setPrayerPoint(found.prayerPoint);
     setAuthor(found.author);
     setStatus(found.status);
+    setShowPasteBox(false);
   }, [selectedId, devotions]);
+
+  const editionMap = useMemo(() => buildThemeEditionMap(devotions), [devotions]);
+
+  const filteredDevotions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return devotions;
+    return devotions.filter((item) =>
+      [item.title, item.scriptureRef, item.devotionDate, item.author, item.seriesLabel]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [devotions, searchQuery]);
+
+  const monthFolders = useMemo(
+    () => groupDevotionsByMonth(filteredDevotions, sortOrder),
+    [filteredDevotions, sortOrder]
+  );
+
+  const allFoldersCollapsed =
+    monthFolders.length > 0 &&
+    monthFolders.every((folder) => Boolean(collapsedMonths[folder.monthKey]));
+
+  const toggleMonthFolder = (monthKey: string) => {
+    setCollapsedMonths((prev) => ({
+      ...prev,
+      [monthKey]: !prev[monthKey],
+    }));
+  };
+
+  const toggleAllFolders = () => {
+    if (allFoldersCollapsed) {
+      setCollapsedMonths({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const folder of monthFolders) {
+      next[folder.monthKey] = true;
+    }
+    setCollapsedMonths(next);
+  };
+
+  const hasScreeningInput =
+    title.trim().length >= 3 ||
+    scriptureRef.trim().length >= 3 ||
+    body.trim().length >= 20;
+
+  const screening = useMemo(() => {
+    if (!hasScreeningInput) {
+      return null;
+    }
+    return screenDevotionCandidate(
+      {
+        seriesLabel,
+        title,
+        devotionDate,
+        scriptureRef,
+        body,
+        author,
+      },
+      devotions,
+      selectedId === 'new' ? null : selectedId
+    );
+  }, [
+    hasScreeningInput,
+    seriesLabel,
+    title,
+    devotionDate,
+    scriptureRef,
+    body,
+    author,
+    devotions,
+    selectedId,
+  ]);
+
+  const handleAutoFill = () => {
+    if (!pasteRaw.trim()) {
+      onError('Paste your full devotion message into the quick-import box first.');
+      return;
+    }
+    const parsed = parseFellowshipDevotionText(pasteRaw);
+    const screened = screenDevotionCandidate(
+      parsed,
+      devotions,
+      selectedId === 'new' ? null : selectedId
+    );
+
+    if (screened.status === 'exact_duplicate' && screened.exactMatch) {
+      setIgnoredDuplicate({
+        existing: screened.exactMatch,
+        reason: screened.exactReason || 'This devotion has already been uploaded before.',
+      });
+      setPasteRaw('');
+      onError(null);
+      onNotice(
+        `Already uploaded — ignored "${screened.exactMatch.title}" (${screened.exactMatch.devotionDate || 'no date'} · ${screened.exactMatch.author}). No duplicate was added.`
+      );
+      return;
+    }
+
+    setIgnoredDuplicate(null);
+    setSeriesLabel(parsed.seriesLabel);
+    setTitle(parsed.title);
+    setDevotionDate(parsed.devotionDate);
+    setScriptureRef(parsed.scriptureRef);
+    setScriptureQuote(parsed.scriptureQuote);
+    setBody(parsed.body);
+    setFurtherStudy(parsed.furtherStudy);
+    setPrayerPoint(parsed.prayerPoint);
+    setAuthor(parsed.author);
+    setPasteRaw('');
+    setShowPasteBox(false);
+    onError(null);
+
+    if (screened.status === 'same_theme_variant') {
+      onNotice(
+        `Same theme found (${screened.variants.length} existing) — different edition detected! Review the comparison notes below, then click Save.`
+      );
+    } else {
+      onNotice(
+        'Devotion formatted and filled in! Check the details below and click Save when ready.'
+      );
+    }
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (busyAction) return;
 
     const payload = {
+      seriesLabel,
       title,
+      devotionDate,
       scriptureRef,
       scriptureQuote,
       body,
+      furtherStudy,
       prayerPoint,
       author,
       status,
@@ -100,6 +298,24 @@ export function AdminDevotionsTab({
       return;
     }
 
+    // Final duplicate check right before saving so duplicates are cleanly ignored
+    const screened = screenDevotionCandidate(
+      payload,
+      devotions,
+      selectedId === 'new' ? null : selectedId
+    );
+    if (screened.status === 'exact_duplicate' && screened.exactMatch) {
+      setIgnoredDuplicate({
+        existing: screened.exactMatch,
+        reason: screened.exactReason || 'This devotion has already been uploaded before.',
+      });
+      onError(null);
+      onNotice(
+        `Ignored — this exact devotion was already uploaded as "${screened.exactMatch.title}" (${screened.exactMatch.devotionDate || 'no date'} · ${screened.exactMatch.author}).`
+      );
+      return;
+    }
+
     setBusyAction(true);
     onError(null);
     onNotice(null);
@@ -108,10 +324,16 @@ export function AdminDevotionsTab({
         const newId = await createDevotionAdmin(payload, callerEmail);
         await onRefresh();
         setSelectedId(newId);
-        onNotice('Devotion saved privately for admins.');
+        setIgnoredDuplicate(null);
+        onNotice(
+          screened.status === 'same_theme_variant'
+            ? 'New edition saved privately — kept separate from existing same-theme devotion(s).'
+            : 'Devotion saved privately for admins.'
+        );
       } else {
         await updateDevotionAdmin(selectedId, payload);
         await onRefresh();
+        setIgnoredDuplicate(null);
         onNotice('Devotion updated.');
       }
     } catch (err) {
@@ -130,6 +352,7 @@ export function AdminDevotionsTab({
       await deleteDevotionAdmin(id);
       setConfirmDeleteId(null);
       setSelectedId('new');
+      setIgnoredDuplicate(null);
       await onRefresh();
       onNotice('Devotion deleted.');
     } catch (err) {
@@ -140,6 +363,8 @@ export function AdminDevotionsTab({
   };
 
   const readyCount = devotions.filter((d) => d.status === 'ready').length;
+  const previewSections = parseDevotionSections(body);
+  const previewStudyRefs = splitFurtherStudyList(furtherStudy);
 
   return (
     <div className="p-5 sm:p-7 flex-1 space-y-5">
@@ -148,10 +373,9 @@ export function AdminDevotionsTab({
         <div className="flex items-start gap-2">
           <Lock className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
           <p>
-            <span className="font-semibold text-[#1C1917]">Private — Admins Only.</span> Saved
-            devotions are <span className="font-medium">not shown to public visitors yet</span>.
-            Mark them as <span className="font-medium">Ready</span> so they are queued for the
-            daily shuffle whenever you give the go-ahead.
+            <span className="font-semibold text-[#1C1917]">Private — Admins Only.</span> Unlimited
+            storage with automatic duplicate screening. Exact repeats are ignored, while same-theme
+            teachings with different content, dates, or preachers are kept distinct.
           </p>
         </div>
         <span className="shrink-0 tabular-nums text-[#6B6257]">
@@ -166,6 +390,7 @@ export function AdminDevotionsTab({
             type="button"
             onClick={() => {
               setSelectedId('new');
+              setIgnoredDuplicate(null);
               onError(null);
               onNotice(null);
             }}
@@ -179,243 +404,703 @@ export function AdminDevotionsTab({
             New Devotion
           </button>
 
-          <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
+          {devotions.length > 0 && (
+            <div className="space-y-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#8B8174] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search title, date, preacher..."
+                  aria-label="Search devotions"
+                  className="w-full bg-white border border-[#D9D1C2] pl-8 pr-7 py-2 text-xs text-[#1C1917] placeholder:text-[#9A9184] focus:outline-none focus:border-[#7F5E10]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8B8174] hover:text-[#1C1917] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B6257]">
+                <button
+                  type="button"
+                  onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                  className="inline-flex items-center gap-1 hover:text-[#1C1917] transition-colors cursor-pointer"
+                >
+                  <ArrowDownUp className="w-3 h-3 text-[#7F5E10]" />
+                  {sortOrder === 'asc' ? 'Oldest → Newest' : 'Newest → Oldest'}
+                </button>
+                {monthFolders.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={toggleAllFolders}
+                    className="hover:text-[#1C1917] transition-colors cursor-pointer"
+                  >
+                    {allFoldersCollapsed ? 'Expand all' : 'Collapse all'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2.5 max-h-[560px] overflow-y-auto pr-1">
             {devotions.length === 0 ? (
               <div className="p-4 bg-[#FAF8F3] border border-[#E4DDD0] text-xs text-[#6B6257] text-center">
-                No devotions yet. Create your first one on the right.
+                No devotions yet. Paste your first devotion on the right!
+              </div>
+            ) : monthFolders.length === 0 ? (
+              <div className="p-4 bg-[#FAF8F3] border border-[#E4DDD0] text-xs text-[#6B6257] text-center">
+                No devotions match “{searchQuery}”.
               </div>
             ) : (
-              devotions.map((item) => {
-                const active = item.id === selectedId;
+              monthFolders.map((folder) => {
+                const isExpanded = searchQuery.trim().length > 0 || !collapsedMonths[folder.monthKey];
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedId(item.id);
-                      onError(null);
-                      onNotice(null);
-                    }}
-                    className={`w-full text-left p-3.5 border transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-white border-[#7F5E10]'
-                        : 'bg-[#FAF8F3] border-[#E4DDD0] hover:border-[#C9C0B0]'
-                    }`}
+                  <div
+                    key={folder.monthKey}
+                    className="border border-[#D9D1C2] bg-[#FAF8F3]"
                   >
-                    <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.08em]">
-                      <span className="text-[#7F5E10] truncate">{item.scriptureRef}</span>
-                      <span
-                        className={`shrink-0 font-semibold ${
-                          item.status === 'ready' ? 'text-[#3F6212]' : 'text-[#6B6257]'
-                        }`}
-                      >
-                        {item.status === 'ready' ? 'Ready' : 'Draft'}
+                    <button
+                      type="button"
+                      onClick={() => toggleMonthFolder(folder.monthKey)}
+                      aria-expanded={isExpanded}
+                      className="w-full px-3 py-2.5 flex items-center justify-between gap-2 bg-[#F3EFE6] hover:bg-[#ECE6D9] transition-colors text-left cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        {isExpanded ? (
+                          <FolderOpen className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />
+                        ) : (
+                          <Folder className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />
+                        )}
+                        <span className="text-xs font-semibold tracking-[0.04em] text-[#1C1917] truncate">
+                          {folder.monthLabel}
+                        </span>
                       </span>
-                    </div>
-                    <p className="mt-1 font-display text-sm text-[#1C1917] line-clamp-2">
-                      {item.title}
-                    </p>
-                    <p className="mt-1 text-[11px] text-[#8B8174]">
-                      {item.author} · {formatDate(item.updatedAt ?? item.createdAt)}
-                    </p>
-                  </button>
+                      <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px] tabular-nums text-[#6B6257]">
+                        <span>{folder.items.length}</span>
+                        {isExpanded ? (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
+                      </span>
+                    </button>
+
+                    {isExpanded && (
+                      <div className="divide-y divide-[#E4DDD0]">
+                        {folder.items.map((item) => {
+                          const active = item.id === selectedId;
+                          const edition = editionMap[item.id];
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedId(item.id);
+                                setIgnoredDuplicate(null);
+                                onError(null);
+                                onNotice(null);
+                              }}
+                              className={`w-full text-left p-3.5 transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-white border-l-2 border-l-[#7F5E10]'
+                                  : 'bg-[#FAF8F3] hover:bg-white/75'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.08em]">
+                                <span className="text-[#7F5E10] truncate">
+                                  {item.seriesLabel || item.scriptureRef}
+                                </span>
+                                <span
+                                  className={`shrink-0 font-semibold ${
+                                    item.status === 'ready' ? 'text-[#3F6212]' : 'text-[#6B6257]'
+                                  }`}
+                                >
+                                  {item.status === 'ready' ? 'Ready' : 'Draft'}
+                                </span>
+                              </div>
+                              <p className="mt-1 font-display text-sm text-[#1C1917] line-clamp-2">
+                                {item.title}
+                              </p>
+                              <p className="mt-1 text-[11px] text-[#6B6257] leading-snug tabular-nums">
+                                {item.devotionDate ? `${item.devotionDate} · ` : ''}
+                                {item.author || formatDate(item.updatedAt ?? item.createdAt)}
+                              </p>
+                              {edition && (
+                                <p className="mt-1 inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.07em] text-[#7F5E10]">
+                                  <GitCompare className="w-3 h-3 shrink-0" />
+                                  Edition {edition.editionNumber} of {edition.groupSize} ·{' '}
+                                  {edition.sharedBasis === 'title_and_scripture'
+                                    ? 'same title & scripture'
+                                    : edition.sharedBasis === 'title'
+                                      ? 'same title'
+                                      : 'same scripture'}
+                                </p>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })
             )}
           </div>
         </div>
 
-        {/* Editor form */}
+        {/* Editor / Preview */}
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="lg:col-span-8 bg-white border border-[#D9D1C2] p-5 sm:p-6 space-y-4"
+          className="lg:col-span-8 bg-white border border-[#D9D1C2] p-5 sm:p-6 space-y-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E4DDD0]">
             <h3 className="font-display text-lg text-[#1C1917]">
               {selectedId === 'new' ? 'Add New Devotion' : 'Edit Devotion'}
             </h3>
 
-            {selectedId !== 'new' && (
-              <div>
-                {confirmDeleteId === selectedId ? (
-                  <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPasteBox((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D4AF37]/60 text-[#7F5E10] hover:bg-[#FAF8F3] transition-colors cursor-pointer"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5" />
+                {showPasteBox ? 'Hide Quick Paste' : 'Quick Paste'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPreviewMode((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D9D1C2] text-[#3B352E] hover:border-[#7F5E10] transition-colors cursor-pointer"
+              >
+                {previewMode ? (
+                  <>
+                    <PenLine className="w-3.5 h-3.5" />
+                    Back to Edit
+                  </>
+                ) : (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    Preview
+                  </>
+                )}
+              </button>
+
+              {selectedId !== 'new' && (
+                <div>
+                  {confirmDeleteId === selectedId ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void handleDelete(selectedId)}
+                        className="px-3 py-1.5 text-xs bg-[#991B1B] text-white hover:bg-[#7F1D1D] cursor-pointer"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2 py-1.5 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       type="button"
                       disabled={busyAction}
-                      onClick={() => void handleDelete(selectedId)}
-                      className="px-3 py-1.5 text-xs bg-[#991B1B] text-white hover:bg-[#7F1D1D] cursor-pointer"
+                      onClick={() => setConfirmDeleteId(selectedId)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D9D1C2] text-[#7C2D12] hover:bg-[#FFEDD5]/60 transition-colors cursor-pointer"
                     >
-                      Confirm Delete
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="px-2 py-1.5 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* One-click WhatsApp Devotion Quick Paste */}
+          {showPasteBox && !previewMode && (
+            <div className="bg-[#FAF8F3] border border-[#D4AF37]/50 p-4 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <Sparkles className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#1C1917]">
+                    Fast Upload — Paste Your Whole Devotion Once
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#575049]">
+                    Copy your full formatted message (works both{' '}
+                    <span className="font-medium text-[#1C1917]">with Revival Night</span> and{' '}
+                    <span className="font-medium text-[#1C1917]">without</span>), paste it below,
+                    and click <span className="font-medium text-[#1C1917]">Auto-Fill Fields</span>.
+                    Decorative letters, lines, headings, Further Study, and Prayer are sorted
+                    automatically.
+                  </p>
+                </div>
+              </div>
+
+              <textarea
+                value={pasteRaw}
+                onChange={(e) => setPasteRaw(e.target.value)}
+                rows={6}
+                placeholder="Paste your entire WhatsApp devotion message here..."
+                disabled={busyAction}
+                className="w-full bg-white border border-[#CFC7B7] px-3.5 py-2.5 text-xs leading-relaxed text-[#1C1917] placeholder:text-[#9A9184] focus:outline-none focus:border-[#7F5E10] resize-y"
+              />
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {pasteRaw && (
                   <button
                     type="button"
-                    disabled={busyAction}
-                    onClick={() => setConfirmDeleteId(selectedId)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D9D1C2] text-[#7C2D12] hover:bg-[#FFEDD5]/60 transition-colors cursor-pointer"
+                    onClick={() => setPasteRaw('')}
+                    className="px-3 py-1.5 text-xs text-[#6B6257] hover:text-[#1C1917] cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete
+                    Clear
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={handleAutoFill}
+                  disabled={busyAction}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium uppercase tracking-[0.06em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Auto-Fill Fields
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Duplicate already uploaded — ignored */}
+          {(ignoredDuplicate || (screening?.status === 'exact_duplicate' && screening.exactMatch)) && (() => {
+            const match = ignoredDuplicate?.existing ?? screening?.exactMatch;
+            const reason =
+              ignoredDuplicate?.reason ??
+              screening?.exactReason ??
+              'This devotion has already been uploaded before.';
+            if (!match) return null;
+            return (
+              <div
+                role="status"
+                className="bg-[#F3EFE6] border border-[#9A3412]/40 p-4 space-y-2.5 text-xs text-[#3B352E]"
+              >
+                <div className="flex items-start gap-2.5">
+                  <Ban className="w-4 h-4 text-[#9A3412] shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="font-semibold uppercase tracking-[0.08em] text-[#7C2D12]">
+                      Already Uploaded — Ignored
+                    </p>
+                    <p className="leading-relaxed">
+                      {reason} No second copy will be added.
+                    </p>
+                    <p className="pt-0.5 text-[#1C1917] font-medium">
+                      Matches: “{match.title}”
+                      <span className="font-normal text-[#575049]">
+                        {' '}
+                        · {match.devotionDate || 'No date'} · {match.author}
+                        {match.seriesLabel ? ` · ${match.seriesLabel}` : ''}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pl-6">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIgnoredDuplicate(null);
+                      setSelectedId(match.id);
+                      onError(null);
+                      onNotice(null);
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium border border-[#1C1917] text-[#1C1917] bg-white hover:bg-[#FAF8F3] transition-colors cursor-pointer"
+                  >
+                    Open Existing Devotion
+                  </button>
+                  {ignoredDuplicate && (
+                    <button
+                      type="button"
+                      onClick={() => setIgnoredDuplicate(null)}
+                      className="px-2.5 py-1.5 text-xs text-[#6B6257] hover:text-[#1C1917] cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Same theme / scripture, different edition — allowed and distinguished */}
+          {!ignoredDuplicate &&
+            screening?.status === 'same_theme_variant' &&
+            screening.variants.length > 0 && (
+              <div className="bg-[#FAF8F3] border border-[#D4AF37]/70 p-4 space-y-3 text-xs text-[#3B352E]">
+                <div className="flex items-start gap-2.5">
+                  <GitCompare className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold uppercase tracking-[0.08em] text-[#7F5E10]">
+                      Same Theme Found — Different Edition
+                    </p>
+                    <p className="mt-1 leading-relaxed text-[#4A443D]">
+                      This devotion shares a title or theme scripture with{' '}
+                      {screening.variants.length === 1
+                        ? '1 existing devotion'
+                        : `${screening.variants.length} existing devotions`}
+                      , but differs in content, date, or preacher. It{' '}
+                      <span className="font-medium text-[#1C1917]">will be saved separately</span>{' '}
+                      and clearly labeled as its own edition.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pl-6">
+                  {screening.variants.map((variant) => (
+                    <div
+                      key={variant.existing.id}
+                      className="bg-white border border-[#E4DDD0] p-3 flex flex-wrap items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="font-medium text-[#1C1917]">
+                          {variant.existing.title}
+                          <span className="font-normal text-[#6B6257]">
+                            {' '}
+                            · {variant.existing.devotionDate || 'No date'} ·{' '}
+                            {variant.existing.author}
+                            {variant.existing.seriesLabel
+                              ? ` · ${variant.existing.seriesLabel}`
+                              : ''}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#7F5E10]">
+                          Shared: {variant.matchReasons.join(' · ')}
+                        </p>
+                        {variant.differences.length > 0 && (
+                          <p className="text-[11px] text-[#3F6212]">
+                            Differs: {variant.differences.join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedId(variant.existing.id);
+                          onError(null);
+                          onNotice(null);
+                        }}
+                        className="shrink-0 px-2.5 py-1 text-[11px] border border-[#D9D1C2] text-[#3B352E] hover:border-[#7F5E10] hover:text-[#1C1917] transition-colors cursor-pointer"
+                      >
+                        View
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-            <div className="sm:col-span-8">
-              <label
-                htmlFor="devotion-title"
-                className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
-              >
-                Title <span className="text-[#9A3412]">*</span>
-              </label>
-              <input
-                id="devotion-title"
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                maxLength={DEVOTION_LIMITS.TITLE_MAX}
-                placeholder="e.g. Waiting on the Lord for Fresh Fire"
-                disabled={busyAction}
-                className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
-              />
-            </div>
+          {previewMode ? (
+            <article className="bg-[#FAF8F3] border border-[#D9D1C2] p-6 sm:p-8 space-y-6">
+              <div className="text-center pb-5 border-b border-[#E4DDD0] space-y-2">
+                {seriesLabel.trim() && (
+                  <p className="text-xs font-semibold tracking-[0.18em] uppercase text-[#7F5E10]">
+                    {seriesLabel}
+                  </p>
+                )}
+                <h4 className="font-display text-2xl text-[#1C1917] leading-snug">
+                  {title || 'Untitled Devotion'}
+                </h4>
+                <p className="text-xs text-[#575049]">
+                  {[
+                    devotionDate.trim(),
+                    scriptureRef.trim() ? `Theme Scripture: ${scriptureRef}` : '',
+                    author.trim(),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
 
-            <div className="sm:col-span-4">
-              <label
-                htmlFor="devotion-status"
-                className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
-              >
-                Status
-              </label>
-              <select
-                id="devotion-status"
-                value={status}
-                onChange={(e) => setStatus(e.target.value as DevotionStatus)}
-                disabled={busyAction}
-                className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
-              >
-                <option value="draft">Draft (Private)</option>
-                <option value="ready">Ready for Future Shuffle</option>
-              </select>
-            </div>
-          </div>
+              {scriptureQuote.trim() && (
+                <blockquote className="py-4 px-5 bg-white border-y border-[#E4DDD0] font-serif text-base italic leading-relaxed text-[#2B2621] text-center">
+                  “{scriptureQuote}”
+                </blockquote>
+              )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="devotion-ref"
-                className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
-              >
-                Scripture Reference <span className="text-[#9A3412]">*</span>
-              </label>
-              <input
-                id="devotion-ref"
-                type="text"
-                value={scriptureRef}
-                onChange={(e) => setScriptureRef(e.target.value)}
-                maxLength={DEVOTION_LIMITS.SCRIPTURE_REF_MAX}
-                placeholder="e.g. Isaiah 40:31"
-                disabled={busyAction}
-                className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
-              />
-            </div>
+              <div className="space-y-6">
+                {previewSections.map((section, idx) => (
+                  <div
+                    key={idx}
+                    className={idx > 0 ? 'pt-5 border-t border-[#E4DDD0] space-y-3' : 'space-y-3'}
+                  >
+                    {section.heading && (
+                      <h5 className="font-display text-base tracking-[0.03em] text-[#1C1917]">
+                        {section.heading}
+                      </h5>
+                    )}
+                    {section.paragraphs.map((p, pIdx) => (
+                      <p key={pIdx} className="text-[14.5px] leading-[1.8] text-[#2B2621]">
+                        {p}
+                      </p>
+                    ))}
+                  </div>
+                ))}
+              </div>
 
-            <div>
-              <label
-                htmlFor="devotion-author"
-                className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
-              >
-                Author / Minister <span className="text-[#9A3412]">*</span>
-              </label>
-              <input
-                id="devotion-author"
-                type="text"
-                value={author}
-                onChange={(e) => setAuthor(e.target.value)}
-                maxLength={DEVOTION_LIMITS.AUTHOR_MAX}
-                placeholder="e.g. Minister Joel Mugalya"
-                disabled={busyAction}
-                className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
-              />
-            </div>
-          </div>
+              {previewStudyRefs.length > 0 && (
+                <div className="pt-5 border-t border-[#E4DDD0]">
+                  <p className="text-xs uppercase tracking-[0.12em] text-[#7F5E10] font-semibold">
+                    Further Study
+                  </p>
+                  <ul className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-[#2B2621]">
+                    {previewStudyRefs.map((ref, idx) => (
+                      <li key={idx} className="bg-white border border-[#E4DDD0] px-3 py-1.5">
+                        {ref}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
-          <div>
-            <label
-              htmlFor="devotion-quote"
-              className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
-            >
-              Anchor Scripture Quote{' '}
-              <span className="text-[#7A7063] normal-case tracking-normal">(Optional)</span>
-            </label>
-            <textarea
-              id="devotion-quote"
-              value={scriptureQuote}
-              onChange={(e) => setScriptureQuote(e.target.value)}
-              maxLength={DEVOTION_LIMITS.SCRIPTURE_QUOTE_MAX}
-              rows={2}
-              disabled={busyAction}
-              placeholder="Paste the key verse quote here..."
-              className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
-            />
-          </div>
+              {prayerPoint.trim() && (
+                <div className="pt-5 border-t border-[#E4DDD0]">
+                  <p className="text-xs uppercase tracking-[0.12em] text-[#7F5E10] font-semibold">
+                    Prayer
+                  </p>
+                  <p className="mt-2 text-[14.5px] italic leading-[1.8] text-[#3B352E] whitespace-pre-line">
+                    {prayerPoint}
+                  </p>
+                </div>
+              )}
+            </article>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                <div className="sm:col-span-5">
+                  <label
+                    htmlFor="devotion-series"
+                    className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
+                  >
+                    Series Header{' '}
+                    <span className="text-[#7A7063] normal-case tracking-normal">(Optional)</span>
+                  </label>
+                  <input
+                    id="devotion-series"
+                    type="text"
+                    value={seriesLabel}
+                    onChange={(e) => setSeriesLabel(e.target.value)}
+                    maxLength={DEVOTION_LIMITS.SERIES_LABEL_MAX}
+                    placeholder="e.g. REVIVAL NIGHT 10"
+                    disabled={busyAction}
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                  />
+                </div>
 
-          <div>
-            <div className="flex items-baseline justify-between gap-2 mb-1.5">
-              <label
-                htmlFor="devotion-body"
-                className="block text-xs uppercase tracking-[0.08em] text-[#3B352E]"
-              >
-                Devotion Message <span className="text-[#9A3412]">*</span>
-              </label>
-              <span className="text-[11px] tabular-nums text-[#7A7063]">
-                {body.trim().length} / {DEVOTION_LIMITS.BODY_MAX}
-              </span>
-            </div>
-            <textarea
-              id="devotion-body"
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              maxLength={DEVOTION_LIMITS.BODY_MAX}
-              rows={8}
-              disabled={busyAction}
-              placeholder="Write the full devotional message here..."
-              className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
-            />
-          </div>
+                <div className="sm:col-span-3">
+                  <label
+                    htmlFor="devotion-date"
+                    className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
+                  >
+                    Date <span className="text-[#9A3412]">*</span>
+                  </label>
+                  <input
+                    id="devotion-date"
+                    type="text"
+                    required
+                    value={devotionDate}
+                    onChange={(e) => setDevotionDate(e.target.value)}
+                    maxLength={DEVOTION_LIMITS.DEVOTION_DATE_MAX}
+                    placeholder="15/12/2026"
+                    disabled={busyAction}
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#7F5E10]"
+                  />
+                </div>
 
-          <div>
-            <label
-              htmlFor="devotion-prayer"
-              className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
-            >
-              Closing Prayer Point{' '}
-              <span className="text-[#7A7063] normal-case tracking-normal">(Optional)</span>
-            </label>
-            <textarea
-              id="devotion-prayer"
-              value={prayerPoint}
-              onChange={(e) => setPrayerPoint(e.target.value)}
-              maxLength={DEVOTION_LIMITS.PRAYER_POINT_MAX}
-              rows={2}
-              disabled={busyAction}
-              placeholder="Optional closing prayer..."
-              className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
-            />
-          </div>
+                <div className="sm:col-span-4">
+                  <label
+                    htmlFor="devotion-status"
+                    className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
+                  >
+                    Status
+                  </label>
+                  <select
+                    id="devotion-status"
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value as DevotionStatus)}
+                    disabled={busyAction}
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                  >
+                    <option value="draft">Draft (Private)</option>
+                    <option value="ready">Ready for Future Shuffle</option>
+                  </select>
+                </div>
+              </div>
 
-          <div className="pt-2 flex flex-wrap items-center justify-end gap-3">
+              <div>
+                <label
+                  htmlFor="devotion-title"
+                  className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
+                >
+                  Devotion Title <span className="text-[#9A3412]">*</span>
+                </label>
+                <input
+                  id="devotion-title"
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  maxLength={DEVOTION_LIMITS.TITLE_MAX}
+                  placeholder="e.g. The Full Armour Of God"
+                  disabled={busyAction}
+                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="devotion-ref"
+                    className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
+                  >
+                    Theme Scripture <span className="text-[#9A3412]">*</span>
+                  </label>
+                  <input
+                    id="devotion-ref"
+                    type="text"
+                    value={scriptureRef}
+                    onChange={(e) => setScriptureRef(e.target.value)}
+                    maxLength={DEVOTION_LIMITS.SCRIPTURE_REF_MAX}
+                    placeholder="e.g. Ephesians 6:10–13"
+                    disabled={busyAction}
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="devotion-author"
+                    className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
+                  >
+                    Preacher / Author <span className="text-[#9A3412]">*</span>
+                  </label>
+                  <input
+                    id="devotion-author"
+                    type="text"
+                    value={author}
+                    onChange={(e) => setAuthor(e.target.value)}
+                    maxLength={DEVOTION_LIMITS.AUTHOR_MAX}
+                    placeholder="e.g. Minister Joel Mugalya"
+                    disabled={busyAction}
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="devotion-quote"
+                  className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
+                >
+                  Anchor Scripture Quote{' '}
+                  <span className="text-[#7A7063] normal-case tracking-normal">(Optional)</span>
+                </label>
+                <textarea
+                  id="devotion-quote"
+                  value={scriptureQuote}
+                  onChange={(e) => setScriptureQuote(e.target.value)}
+                  maxLength={DEVOTION_LIMITS.SCRIPTURE_QUOTE_MAX}
+                  rows={2}
+                  disabled={busyAction}
+                  placeholder="Optional key verse text..."
+                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-baseline justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="devotion-body"
+                    className="block text-xs uppercase tracking-[0.08em] text-[#3B352E]"
+                  >
+                    Teaching Body <span className="text-[#9A3412]">*</span>
+                  </label>
+                  <span className="text-[11px] tabular-nums text-[#7A7063]">
+                    {body.trim().length} / {DEVOTION_LIMITS.BODY_MAX}
+                  </span>
+                </div>
+                <textarea
+                  id="devotion-body"
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  maxLength={DEVOTION_LIMITS.BODY_MAX}
+                  rows={10}
+                  disabled={busyAction}
+                  placeholder="Start any section heading with ## Heading (automatically created when using Quick Paste)..."
+                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
+                />
+                <p className="mt-1 text-[11px] text-[#6B6257]">
+                  Tip: Lines starting with <code className="text-[#7F5E10]">## </code> display as
+                  clean section headings with dividers between them.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="devotion-further-study"
+                    className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
+                  >
+                    Further Study <span className="text-[#9A3412]">*</span>{' '}
+                    <span className="text-[#7A7063] normal-case tracking-normal">
+                      (one verse per line)
+                    </span>
+                  </label>
+                  <textarea
+                    id="devotion-further-study"
+                    required
+                    value={furtherStudy}
+                    onChange={(e) => setFurtherStudy(e.target.value)}
+                    maxLength={DEVOTION_LIMITS.FURTHER_STUDY_MAX}
+                    rows={4}
+                    disabled={busyAction}
+                    placeholder={'Ephesians 6:14–18\nJohn 17:17\nIsaiah 45:19'}
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="devotion-prayer"
+                    className="block text-xs uppercase tracking-[0.08em] text-[#3B352E] mb-1.5"
+                  >
+                    Closing Prayer <span className="text-[#9A3412]">*</span>
+                  </label>
+                  <textarea
+                    id="devotion-prayer"
+                    required
+                    value={prayerPoint}
+                    onChange={(e) => setPrayerPoint(e.target.value)}
+                    maxLength={DEVOTION_LIMITS.PRAYER_POINT_MAX}
+                    rows={4}
+                    disabled={busyAction}
+                    placeholder="Closing prayer..."
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          <div className="pt-2 flex flex-wrap items-center justify-end gap-3 border-t border-[#E4DDD0]">
             <button
               type="submit"
               disabled={busyAction}
@@ -423,10 +1108,18 @@ export function AdminDevotionsTab({
             >
               {busyAction ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : screening?.status === 'exact_duplicate' ? (
+                <Ban className="w-3.5 h-3.5" />
               ) : (
                 <Save className="w-3.5 h-3.5" />
               )}
-              {selectedId === 'new' ? 'Save Private Devotion' : 'Save Changes'}
+              {screening?.status === 'exact_duplicate'
+                ? 'Duplicate — Ignored'
+                : selectedId === 'new'
+                  ? screening?.status === 'same_theme_variant'
+                    ? 'Save New Edition'
+                    : 'Save Private Devotion'
+                  : 'Save Changes'}
             </button>
           </div>
         </form>

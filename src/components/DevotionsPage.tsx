@@ -1,9 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowLeft, BookOpen, Loader2, Lock, RefreshCw, Settings } from 'lucide-react';
+import {
+  ArrowDownUp,
+  ArrowLeft,
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Folder,
+  FolderOpen,
+  GitCompare,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Search,
+  Settings,
+  X,
+} from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
+import { buildBibleGatewayUrl } from '../data/dailyVerses';
 import { formatFriendlyFirestoreError } from '../lib/firestoreErrors';
 import { fetchDevotionsAdmin, type DevotionRecord } from '../lib/devotionsService';
+import { parseDevotionSections, splitFurtherStudyList } from '../utils/parseDevotionText';
+import {
+  buildThemeEditionMap,
+  groupDevotionsByMonth,
+  parseMonthFolderMeta,
+} from '../utils/devotionMatching';
 
 interface DevotionsPageProps {
   authUser: User | null;
@@ -35,6 +58,9 @@ export function DevotionsPage({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
 
   const loadDevotions = useCallback(async () => {
     if (!isAdmin) return;
@@ -42,9 +68,11 @@ export function DevotionsPage({
     setError(null);
     try {
       const items = await fetchDevotionsAdmin();
+      const ordered = groupDevotionsByMonth(items, 'asc');
+      const firstId = ordered[0]?.items[0]?.id ?? items[0]?.id ?? null;
       setDevotions(items);
       setSelectedId((prev) =>
-        prev && items.some((d) => d.id === prev) ? prev : items[0]?.id ?? null
+        prev && items.some((d) => d.id === prev) ? prev : firstId
       );
     } catch (err) {
       setError(formatFriendlyFirestoreError(err));
@@ -66,7 +94,65 @@ export function DevotionsPage({
     }
   }, [isAdmin, loadDevotions]);
 
+  const editionMap = useMemo(() => buildThemeEditionMap(devotions), [devotions]);
+
+  const filteredDevotions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return devotions;
+    return devotions.filter((item) =>
+      [item.title, item.scriptureRef, item.devotionDate, item.author, item.seriesLabel]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [devotions, searchQuery]);
+
+  const monthFolders = useMemo(
+    () => groupDevotionsByMonth(filteredDevotions, sortOrder),
+    [filteredDevotions, sortOrder]
+  );
+
+  const allFoldersCollapsed =
+    monthFolders.length > 0 &&
+    monthFolders.every((folder) => Boolean(collapsedMonths[folder.monthKey]));
+
+  const toggleMonthFolder = (monthKey: string) => {
+    setCollapsedMonths((prev) => ({
+      ...prev,
+      [monthKey]: !prev[monthKey],
+    }));
+  };
+
+  const toggleAllFolders = () => {
+    if (allFoldersCollapsed) {
+      setCollapsedMonths({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const folder of monthFolders) {
+      next[folder.monthKey] = true;
+    }
+    setCollapsedMonths(next);
+  };
+
+  const selectDevotion = (item: DevotionRecord) => {
+    setSelectedId(item.id);
+    const folderKey = parseMonthFolderMeta(item.devotionDate).monthKey;
+    setCollapsedMonths((prev) =>
+      prev[folderKey] ? { ...prev, [folderKey]: false } : prev
+    );
+  };
+
   const selected = devotions.find((d) => d.id === selectedId) ?? null;
+  const selectedEdition = selected ? editionMap[selected.id] ?? null : null;
+  const selectedPeers = useMemo(() => {
+    if (!selectedEdition) return [];
+    return selectedEdition.peerIds
+      .map((peerId) => devotions.find((d) => d.id === peerId))
+      .filter((d): d is DevotionRecord => Boolean(d));
+  }, [selectedEdition, devotions]);
+  const sections = selected ? parseDevotionSections(selected.body) : [];
+  const studyRefs = selected ? splitFurtherStudyList(selected.furtherStudy) : [];
 
   return (
     <div className="min-h-screen bg-[#FAF8F3] text-[#1C1917] flex flex-col">
@@ -164,7 +250,7 @@ export function DevotionsPage({
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium tracking-[0.04em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer"
                 >
                   <Settings className="w-3.5 h-3.5" />
-                  Add or Edit in Admin Desk
+                  Paste or Edit in Admin Desk
                 </button>
               </div>
             </div>
@@ -188,8 +274,8 @@ export function DevotionsPage({
                 <BookOpen className="w-8 h-8 mx-auto text-[#8B8174]" />
                 <h2 className="mt-4 font-display text-xl text-[#1C1917]">No Devotions Added Yet</h2>
                 <p className="mt-2 text-sm text-[#575049] max-w-md mx-auto">
-                  Open the Admin Desk and switch to the Devotions tab to add your first private
-                  devotion.
+                  Open the Admin Desk and switch to the Devotions tab to paste and save your first
+                  private devotion in seconds.
                 </p>
                 <button
                   type="button"
@@ -201,69 +287,235 @@ export function DevotionsPage({
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* List */}
-                <div className="lg:col-span-4 space-y-2">
-                  {devotions.map((item) => {
-                    const active = item.id === selectedId;
-                    return (
+                {/* Chronological Month Folders */}
+                <div className="lg:col-span-4 space-y-2.5">
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-[#8B8174] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search title, date, preacher..."
+                        aria-label="Search devotions library"
+                        className="w-full bg-white border border-[#D9D1C2] pl-8 pr-7 py-2 text-xs text-[#1C1917] placeholder:text-[#9A9184] focus:outline-none focus:border-[#7F5E10]"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          aria-label="Clear search"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8B8174] hover:text-[#1C1917] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B6257]">
                       <button
-                        key={item.id}
                         type="button"
-                        onClick={() => setSelectedId(item.id)}
-                        className={`w-full text-left p-4 border transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-white border-[#7F5E10]'
-                            : 'bg-[#F3EFE6] border-[#D9D1C2] hover:border-[#A38A4B]'
-                        }`}
+                        onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                        className="inline-flex items-center gap-1 hover:text-[#1C1917] transition-colors cursor-pointer"
                       >
-                        <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.08em]">
-                          <span className="text-[#7F5E10] truncate">{item.scriptureRef}</span>
-                          <span
-                            className={`shrink-0 font-medium ${
-                              item.status === 'ready' ? 'text-[#3F6212]' : 'text-[#6B6257]'
-                            }`}
-                          >
-                            {item.status === 'ready' ? 'Ready' : 'Draft'}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 font-display text-sm text-[#1C1917] line-clamp-2">
-                          {item.title}
-                        </p>
-                        <p className="mt-1 text-[11px] text-[#6B6257]">
-                          {item.author} · {formatDate(item.updatedAt ?? item.createdAt)}
-                        </p>
+                        <ArrowDownUp className="w-3 h-3 text-[#7F5E10]" />
+                        {sortOrder === 'asc' ? 'Oldest → Newest' : 'Newest → Oldest'}
                       </button>
-                    );
-                  })}
+                      {monthFolders.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={toggleAllFolders}
+                          className="hover:text-[#1C1917] transition-colors cursor-pointer"
+                        >
+                          {allFoldersCollapsed ? 'Expand all' : 'Collapse all'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
+                    {monthFolders.length === 0 ? (
+                      <div className="p-4 bg-[#F3EFE6] border border-[#D9D1C2] text-xs text-[#6B6257] text-center">
+                        No devotions match “{searchQuery}”.
+                      </div>
+                    ) : (
+                      monthFolders.map((folder) => {
+                        const isExpanded =
+                          searchQuery.trim().length > 0 || !collapsedMonths[folder.monthKey];
+                        return (
+                          <div
+                            key={folder.monthKey}
+                            className="border border-[#D9D1C2] bg-[#F3EFE6]"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleMonthFolder(folder.monthKey)}
+                              aria-expanded={isExpanded}
+                              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#ECE6D9] hover:bg-[#E4DDD0] transition-colors text-left cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2 min-w-0">
+                                {isExpanded ? (
+                                  <FolderOpen className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />
+                                ) : (
+                                  <Folder className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />
+                                )}
+                                <span className="text-xs font-semibold tracking-[0.04em] text-[#1C1917] truncate">
+                                  {folder.monthLabel}
+                                </span>
+                              </span>
+                              <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px] tabular-nums text-[#6B6257]">
+                                <span>{folder.items.length}</span>
+                                {isExpanded ? (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                )}
+                              </span>
+                            </button>
+
+                            {isExpanded && (
+                              <div className="divide-y divide-[#D9D1C2]">
+                                {folder.items.map((item) => {
+                                  const active = item.id === selectedId;
+                                  const edition = editionMap[item.id];
+                                  return (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      onClick={() => selectDevotion(item)}
+                                      className={`w-full text-left p-3.5 transition-colors cursor-pointer ${
+                                        active
+                                          ? 'bg-white border-l-2 border-l-[#7F5E10]'
+                                          : 'bg-[#F3EFE6] hover:bg-white/75'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.08em]">
+                                        <span className="text-[#7F5E10] truncate">
+                                          {item.seriesLabel || item.scriptureRef}
+                                        </span>
+                                        <span
+                                          className={`shrink-0 font-medium ${
+                                            item.status === 'ready'
+                                              ? 'text-[#3F6212]'
+                                              : 'text-[#6B6257]'
+                                          }`}
+                                        >
+                                          {item.status === 'ready' ? 'Ready' : 'Draft'}
+                                        </span>
+                                      </div>
+                                      <p className="mt-1.5 font-display text-sm text-[#1C1917] line-clamp-2">
+                                        {item.title}
+                                      </p>
+                                      <p className="mt-1 text-[11px] text-[#6B6257] tabular-nums">
+                                        {item.devotionDate ? `${item.devotionDate} · ` : ''}
+                                        {item.author}
+                                      </p>
+                                      {edition && (
+                                        <p className="mt-1.5 inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.07em] text-[#7F5E10]">
+                                          <GitCompare className="w-3 h-3 shrink-0" />
+                                          Edition {edition.editionNumber} of {edition.groupSize}
+                                        </p>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
 
-                {/* Reader */}
+                {/* Editorial Devotion Reader */}
                 <div className="lg:col-span-8">
                   {selected && (
-                    <article className="bg-white border border-[#D9D1C2] p-7 sm:p-10 space-y-6">
-                      <div className="pb-5 border-b border-[#E4DDD0]">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs uppercase tracking-[0.12em]">
-                          <span className="text-[#7F5E10]">{selected.scriptureRef}</span>
+                    <article className="bg-white border border-[#D9D1C2] p-7 sm:p-11 space-y-8">
+                      <header className="text-center pb-7 border-b border-[#E4DDD0] space-y-3">
+                        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] uppercase tracking-[0.14em]">
+                          <span className="text-[#7F5E10]">
+                            {selected.seriesLabel || FELLOWSHIP_META.fullTitle}
+                          </span>
+                          <span aria-hidden="true" className="text-[#C9C0B0]">·</span>
                           <span
                             className={
-                              selected.status === 'ready' ? 'text-[#3F6212] font-medium' : 'text-[#6B6257]'
+                              selected.status === 'ready'
+                                ? 'text-[#3F6212] font-medium'
+                                : 'text-[#6B6257]'
                             }
                           >
                             {selected.status === 'ready'
                               ? 'Ready for Future Shuffle'
                               : 'Private Draft'}
                           </span>
+                          {selectedEdition && (
+                            <>
+                              <span aria-hidden="true" className="text-[#C9C0B0]">·</span>
+                              <span className="text-[#7F5E10] font-medium">
+                                Edition {selectedEdition.editionNumber} of{' '}
+                                {selectedEdition.groupSize}
+                              </span>
+                            </>
+                          )}
                         </div>
-                        <h2 className="mt-3 font-display text-2xl sm:text-3xl text-[#1C1917] leading-snug">
+
+                        <h2 className="font-display text-2xl sm:text-3xl md:text-[2rem] tracking-[0.03em] text-[#1C1917] leading-snug text-balance">
                           {selected.title}
                         </h2>
-                        <p className="mt-2 text-xs text-[#6B6257]">
-                          By {selected.author} · Updated {formatDate(selected.updatedAt ?? selected.createdAt)}
-                        </p>
-                      </div>
+
+                        <div className="pt-1 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs sm:text-sm text-[#575049]">
+                          {selected.devotionDate && (
+                            <span className="tabular-nums">{selected.devotionDate}</span>
+                          )}
+                          <a
+                            href={buildBibleGatewayUrl(selected.scriptureRef, 'KJV')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[#7F5E10] hover:underline font-medium"
+                          >
+                            {selected.scriptureRef}
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                          <span>{selected.author}</span>
+                        </div>
+
+                        {selectedPeers.length > 0 && (
+                          <div className="pt-3 mt-3 border-t border-[#E4DDD0] text-left bg-[#FAF8F3] px-4 py-3 space-y-2">
+                            <p className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.09em] text-[#7F5E10] font-medium">
+                              <GitCompare className="w-3.5 h-3.5" />
+                              Other editions sharing this{' '}
+                              {selectedEdition?.sharedBasis === 'title_and_scripture'
+                                ? 'title & scripture'
+                                : selectedEdition?.sharedBasis === 'title'
+                                  ? 'title'
+                                  : 'theme scripture'}
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {selectedPeers.map((peer) => {
+                                const peerEd = editionMap[peer.id];
+                                return (
+                                  <button
+                                    key={peer.id}
+                                    type="button"
+                                    onClick={() => selectDevotion(peer)}
+                                    className="text-left text-xs px-3 py-1.5 bg-white border border-[#D9D1C2] hover:border-[#7F5E10] text-[#2B2621] transition-colors cursor-pointer"
+                                  >
+                                    <span className="font-medium text-[#7F5E10]">
+                                      Ed. {peerEd?.editionNumber ?? '—'}:
+                                    </span>{' '}
+                                    {peer.devotionDate || 'No date'} · {peer.author}
+                                    {peer.seriesLabel ? ` (${peer.seriesLabel})` : ''}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </header>
 
                       {selected.scriptureQuote && (
-                        <blockquote className="py-5 px-6 bg-[#FAF8F3] border-y border-[#E4DDD0] font-serif text-lg italic leading-relaxed text-[#2B2621]">
+                        <blockquote className="py-5 px-6 bg-[#FAF8F3] border-y border-[#E4DDD0] font-serif text-lg italic leading-relaxed text-[#2B2621] text-center">
                           “{selected.scriptureQuote}”
                           <footer className="mt-2 not-italic text-xs tracking-[0.1em] uppercase text-[#7F5E10]">
                             {selected.scriptureRef}
@@ -271,20 +523,72 @@ export function DevotionsPage({
                         </blockquote>
                       )}
 
-                      <div className="space-y-4 text-[15.5px] leading-[1.85] text-[#2B2621] whitespace-pre-line">
-                        {selected.body}
+                      {/* Structured teaching sections */}
+                      <div className="space-y-8">
+                        {sections.map((section, idx) => (
+                          <section
+                            key={idx}
+                            className={
+                              idx > 0
+                                ? 'pt-7 border-t border-[#E4DDD0] space-y-4'
+                                : 'space-y-4'
+                            }
+                          >
+                            {section.heading && (
+                              <h3 className="font-display text-lg sm:text-xl tracking-[0.03em] text-[#1C1917]">
+                                {section.heading}
+                              </h3>
+                            )}
+                            {section.paragraphs.map((p, pIdx) => (
+                              <p
+                                key={pIdx}
+                                className="text-[15.5px] leading-[1.85] text-[#2B2621]"
+                              >
+                                {p}
+                              </p>
+                            ))}
+                          </section>
+                        ))}
                       </div>
 
-                      {selected.prayerPoint && (
-                        <div className="pt-6 border-t border-[#E4DDD0]">
-                          <p className="text-xs uppercase tracking-[0.12em] text-[#7F5E10]">
-                            Prayer Point
+                      {/* Further Study clickable references */}
+                      {studyRefs.length > 0 && (
+                        <section className="pt-7 border-t border-[#E4DDD0]">
+                          <p className="text-xs uppercase tracking-[0.14em] text-[#7F5E10] font-semibold">
+                            Further Study
                           </p>
-                          <p className="mt-2 text-[15px] italic leading-relaxed text-[#3B352E] whitespace-pre-line">
+                          <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                            {studyRefs.map((ref, idx) => (
+                              <a
+                                key={idx}
+                                href={buildBibleGatewayUrl(ref, 'KJV')}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="group bg-[#FAF8F3] border border-[#D9D1C2] hover:border-[#7F5E10] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[#1C1917] transition-colors"
+                              >
+                                <span className="truncate">{ref}</span>
+                                <ExternalLink className="w-3 h-3 text-[#8B8174] group-hover:text-[#7F5E10] shrink-0" />
+                              </a>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+
+                      {/* Closing Prayer */}
+                      {selected.prayerPoint && (
+                        <section className="bg-[#F3EFE6] border border-[#D4AF37]/35 p-6 sm:p-7 space-y-2.5">
+                          <p className="text-xs uppercase tracking-[0.14em] text-[#7F5E10] font-semibold">
+                            Prayer
+                          </p>
+                          <p className="font-serif text-[16px] italic leading-[1.85] text-[#2B2621] whitespace-pre-line">
                             {selected.prayerPoint}
                           </p>
-                        </div>
+                        </section>
                       )}
+
+                      <footer className="pt-4 border-t border-[#E4DDD0] text-center text-[11px] text-[#8B8174]">
+                        Last updated {formatDate(selected.updatedAt ?? selected.createdAt)}
+                      </footer>
                     </article>
                   )}
                 </div>

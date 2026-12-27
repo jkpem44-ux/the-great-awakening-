@@ -1,0 +1,788 @@
+import { useMemo, useState } from 'react';
+import { signInWithPopup } from 'firebase/auth';
+import {
+  ArrowDownUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CloudUpload,
+  ExternalLink,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GitCompare,
+  Loader2,
+  Lock,
+  UserPlus,
+} from 'lucide-react';
+import {
+  auth,
+  clearDriveAccessToken,
+  driveGoogleProvider,
+  getDriveAccessToken,
+  getDriveTokenEmail,
+  PRIMARY_OWNER_EMAIL,
+  setDriveAccessToken,
+  TARGET_DEVOTION_DRIVE_EMAIL,
+} from '../lib/firebase';
+import { GoogleAuthProvider } from 'firebase/auth';
+import type { DevotionRecord } from '../lib/devotionsService';
+import type { AdminMemberRecord } from '../lib/testimoniesService';
+import {
+  createYearAndMonthFolderInDrive,
+  DriveAuthExpiredError,
+  executeDriveSync,
+  planDriveSync,
+  ROOT_DRIVE_FOLDER_NAME,
+  type DriveSyncPlan,
+  type DriveSyncResult,
+} from '../lib/driveDevotionsSync';
+import {
+  buildThemeEditionMap,
+  groupDevotionsByYearAndMonth,
+} from '../utils/devotionMatching';
+
+interface AdminDevotionArchivesTabProps {
+  devotions: DevotionRecord[];
+  admins: AdminMemberRecord[];
+  onOpenDevotion: (id: string) => void;
+  onOpenAdminTeam: () => void;
+  onNotice: (message: string | null) => void;
+  onError: (message: string | null) => void;
+  busyAction: boolean;
+  setBusyAction: (busy: boolean) => void;
+}
+
+const MONTH_OPTIONS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+export function AdminDevotionArchivesTab({
+  devotions,
+  admins,
+  onOpenDevotion,
+  onOpenAdminTeam,
+  onNotice,
+  onError,
+  busyAction,
+  setBusyAction,
+}: AdminDevotionArchivesTabProps) {
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [collapsedYears, setCollapsedYears] = useState<Record<string, boolean>>({});
+  const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
+
+  // In-memory Drive session state synced from firebase.ts cache
+  const [driveEmail, setDriveEmail] = useState<string | null>(() => getDriveTokenEmail());
+  const [hasDriveToken, setHasDriveToken] = useState<boolean>(() => Boolean(getDriveAccessToken()));
+  const [driveConnecting, setDriveConnecting] = useState(false);
+
+  // Dry-run sync plan confirmation state (explicit user confirmation before writes)
+  const [syncPlan, setSyncPlan] = useState<DriveSyncPlan | null>(null);
+  const [syncProgress, setSyncProgress] = useState<{ text: string; done: number; total: number } | null>(null);
+  const [lastSyncResult, setLastSyncResult] = useState<DriveSyncResult | null>(null);
+
+  // Manual Year / Month folder opener for upcoming years (e.g. 2027 Devotions / January 2027)
+  const defaultNextYear = String(new Date().getFullYear());
+  const [newFolderYear, setNewFolderYear] = useState(defaultNextYear);
+  const [newFolderMonth, setNewFolderMonth] = useState<string>('');
+  const [createdFolderLink, setCreatedFolderLink] = useState<{ label: string; url: string } | null>(null);
+
+  const editionMap = useMemo(() => buildThemeEditionMap(devotions), [devotions]);
+  const yearClusters = useMemo(
+    () => groupDevotionsByYearAndMonth(devotions, sortOrder),
+    [devotions, sortOrder]
+  );
+
+  const isTargetEmailAdmin = useMemo(() => {
+    const target = TARGET_DEVOTION_DRIVE_EMAIL.toLowerCase();
+    return (
+      target === PRIMARY_OWNER_EMAIL.toLowerCase() ||
+      admins.some((m) => m.email.toLowerCase() === target)
+    );
+  }, [admins]);
+
+  const allCollapsed =
+    yearClusters.length > 0 &&
+    yearClusters.every((yc) => Boolean(collapsedYears[yc.yearKey]));
+
+  const toggleAllYears = () => {
+    if (allCollapsed) {
+      setCollapsedYears({});
+      setCollapsedMonths({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const yc of yearClusters) {
+      next[yc.yearKey] = true;
+    }
+    setCollapsedYears(next);
+  };
+
+  const handleConnectDrive = async () => {
+    setDriveConnecting(true);
+    onError(null);
+    onNotice(null);
+    setSyncPlan(null);
+    try {
+      const result = await signInWithPopup(auth, driveGoogleProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      const token = credential?.accessToken ?? null;
+      if (!token) {
+        throw new Error('Google did not return a Drive access token. Please try again.');
+      }
+      const signedEmail = result.user.email?.trim().toLowerCase() ?? null;
+      setDriveAccessToken(token, signedEmail);
+      setDriveEmail(signedEmail);
+      setHasDriveToken(true);
+      onNotice(
+        signedEmail === TARGET_DEVOTION_DRIVE_EMAIL.toLowerCase()
+          ? `Connected Google Drive for ${signedEmail}.`
+          : `Connected Google Drive for ${signedEmail || 'your Google account'}. Note: your target fellowship Drive email is ${TARGET_DEVOTION_DRIVE_EMAIL}.`
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Could not connect Google Drive. Please try again.';
+      onError(message);
+    } finally {
+      setDriveConnecting(false);
+    }
+  };
+
+  const handleDisconnectDrive = () => {
+    clearDriveAccessToken();
+    setHasDriveToken(false);
+    setDriveEmail(null);
+    setSyncPlan(null);
+    setSyncProgress(null);
+    onNotice('Google Drive connection cleared from this session.');
+  };
+
+  const handleExpiredToken = () => {
+    clearDriveAccessToken();
+    setHasDriveToken(false);
+    setDriveEmail(null);
+    setSyncPlan(null);
+    setSyncProgress(null);
+  };
+
+  const handlePrepareSync = async () => {
+    const token = getDriveAccessToken();
+    if (!token) {
+      onError('Please sign in with Google to connect Google Drive first.');
+      return;
+    }
+    if (devotions.length === 0) {
+      onError('There are no devotions to sync yet. Add your first devotion in the Devotions tab.');
+      return;
+    }
+
+    setBusyAction(true);
+    onError(null);
+    onNotice(null);
+    setSyncPlan(null);
+    setLastSyncResult(null);
+    try {
+      const plan = await planDriveSync(token, yearClusters, editionMap);
+      setSyncPlan(plan);
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        handleExpiredToken();
+      }
+      onError(err instanceof Error ? err.message : 'Could not check Google Drive.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleConfirmSync = async () => {
+    const token = getDriveAccessToken();
+    if (!token || !syncPlan) return;
+
+    setBusyAction(true);
+    onError(null);
+    onNotice(null);
+    setSyncProgress({ text: 'Preparing folders...', done: 0, total: syncPlan.uploads.length });
+    try {
+      const result = await executeDriveSync(token, syncPlan, (text, done, total) => {
+        setSyncProgress({ text, done, total });
+      });
+      setLastSyncResult(result);
+      setSyncPlan(null);
+      onNotice(
+        `Google Drive synced: ${result.uploadedCount} new devotion${
+          result.uploadedCount === 1 ? '' : 's'
+        } uploaded, ${result.skippedCount} already present and skipped.`
+      );
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        handleExpiredToken();
+      }
+      onError(err instanceof Error ? err.message : 'Google Drive upload failed.');
+    } finally {
+      setBusyAction(false);
+      setSyncProgress(null);
+    }
+  };
+
+  const handleCreateYearOrMonthFolder = async () => {
+    const token = getDriveAccessToken();
+    if (!token) {
+      onError('Please connect Google Drive first.');
+      return;
+    }
+    const cleanYear = newFolderYear.trim();
+    if (!/^\d{4}$/.test(cleanYear)) {
+      onError('Please enter a 4-digit year (e.g. 2027).');
+      return;
+    }
+
+    setBusyAction(true);
+    onError(null);
+    onNotice(null);
+    try {
+      const res = await createYearAndMonthFolderInDrive(
+        token,
+        cleanYear,
+        newFolderMonth || undefined
+      );
+      setCreatedFolderLink({ label: res.createdLabel, url: res.yearFolderUrl });
+      onNotice(`Folder ready in Google Drive: "${res.createdLabel}".`);
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        handleExpiredToken();
+      }
+      onError(err instanceof Error ? err.message : 'Could not create Drive folder.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const driveMatchesTarget =
+    driveEmail?.toLowerCase() === TARGET_DEVOTION_DRIVE_EMAIL.toLowerCase();
+
+  return (
+    <div className="p-5 sm:p-7 flex-1 space-y-6">
+      {/* Privacy banner */}
+      <div className="bg-[#F3EFE6] border border-[#D4AF37]/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#3B352E]">
+        <div className="flex items-start gap-2">
+          <Lock className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
+          <p>
+            <span className="font-semibold text-[#1C1917]">Admin-Only Year & Month Clusters.</span>{' '}
+            Your regular list in the <span className="font-medium">Devotions</span> tab stays intact.
+            Here, every devotion is neatly clustered by <span className="font-medium">Year</span>{' '}
+            (<span className="tabular-nums">2026 Devotions</span>,{' '}
+            <span className="tabular-nums">2027 Devotions</span>, and each new year automatically)
+            with chronological <span className="font-medium">month subfolders</span> inside.
+          </p>
+        </div>
+        <span className="shrink-0 tabular-nums text-[#6B6257]">
+          {yearClusters.length} year{yearClusters.length === 1 ? '' : 's'} · {devotions.length} total
+        </span>
+      </div>
+
+      {/* Google Drive Sync Section */}
+      <section className="bg-white border border-[#D9D1C2] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.1em] text-[#7F5E10]">
+              <CloudUpload className="w-4 h-4" />
+              Google Drive Archive Sync
+            </p>
+            <h3 className="font-display text-lg text-[#1C1917]">
+              Target Drive: {TARGET_DEVOTION_DRIVE_EMAIL}
+            </h3>
+            <p className="text-xs leading-relaxed text-[#575049] max-w-2xl">
+              Syncs your clusters into{' '}
+              <span className="font-medium text-[#1C1917]">{ROOT_DRIVE_FOLDER_NAME}</span> with
+              matching year folders and month subfolders, saving each devotion as a formatted Google
+              Doc and skipping any that are already uploaded. Only folders and documents created by
+              this app are accessed.
+            </p>
+          </div>
+
+          {hasDriveToken && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-[#3F6212] font-medium">
+                Connected: {driveEmail || 'Google account'}
+              </span>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={handleDisconnectDrive}
+                className="px-2.5 py-1 text-[11px] border border-[#D9D1C2] text-[#575049] hover:text-[#1C1917] hover:border-[#7F5E10] cursor-pointer"
+              >
+                Disconnect
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Helpful reminder if htmdevotion@gmail.com isn't in Admin Team yet */}
+        {!isTargetEmailAdmin && (
+          <div className="bg-[#FAF8F3] border border-[#D4AF37]/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#3B352E]">
+            <p>
+              To sign directly into the Admin Desk and upload to{' '}
+              <span className="font-semibold text-[#1C1917]">{TARGET_DEVOTION_DRIVE_EMAIL}</span>,
+              add it under <span className="font-medium">Admin Team</span> first.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenAdminTeam}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#1C1917] text-[#1C1917] bg-white hover:bg-[#F3EFE6] transition-colors cursor-pointer shrink-0"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              Open Admin Team
+            </button>
+          </div>
+        )}
+
+        {!hasDriveToken ? (
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-4 border-t border-[#E4DDD0]">
+            <p className="text-xs text-[#575049]">
+              Sign in with <span className="font-medium text-[#1C1917]">{TARGET_DEVOTION_DRIVE_EMAIL}</span>{' '}
+              to grant permission to create your devotion folders and documents in Google Drive.
+            </p>
+            <button
+              type="button"
+              disabled={driveConnecting || busyAction}
+              onClick={() => void handleConnectDrive()}
+              className="inline-flex items-center gap-2.5 px-4 py-2.5 bg-white border border-[#747775] rounded-[4px] text-[13px] font-medium text-[#1F1F1F] hover:bg-[#F8F9FA] transition-colors cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              {driveConnecting ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#1F1F1F]" />
+              ) : (
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 48 48"
+                  aria-hidden="true"
+                  className="shrink-0"
+                >
+                  <path
+                    fill="#EA4335"
+                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                  />
+                </svg>
+              )}
+              Sign in with Google
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4 pt-2 border-t border-[#E4DDD0]">
+            {!driveMatchesTarget && (
+              <div className="bg-[#FAF8F3] border border-[#D4AF37]/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#575049]">
+                <span>
+                  Currently connected as{' '}
+                  <span className="font-medium text-[#1C1917]">{driveEmail}</span> (not{' '}
+                  {TARGET_DEVOTION_DRIVE_EMAIL}). Uploads will go into the connected account’s Drive.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleConnectDrive()}
+                  className="text-xs font-medium text-[#7F5E10] hover:underline cursor-pointer"
+                >
+                  Switch Google Account
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busyAction || devotions.length === 0}
+                onClick={() => void handlePrepareSync()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-medium uppercase tracking-[0.06em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {busyAction && !syncProgress ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CloudUpload className="w-3.5 h-3.5" />
+                )}
+                Check &amp; Sync to Google Drive
+              </button>
+
+              {lastSyncResult && (
+                <a
+                  href={lastSyncResult.rootFolderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs border border-[#D4AF37]/60 text-[#7F5E10] hover:bg-[#FAF8F3] transition-colors"
+                >
+                  Open Folder in Google Drive
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+            </div>
+
+            {/* Live upload progress */}
+            {syncProgress && (
+              <div className="bg-[#FAF8F3] border border-[#D9D1C2] px-4 py-3 text-xs text-[#3B352E] flex items-center gap-2.5">
+                <Loader2 className="w-4 h-4 animate-spin text-[#7F5E10] shrink-0" />
+                <span>{syncProgress.text}</span>
+              </div>
+            )}
+
+            {/* Explicit user confirmation before creating folders & uploading docs */}
+            {syncPlan && (
+              <div className="bg-[#FAF8F3] border border-[#7F5E10]/50 p-4 space-y-3 text-xs text-[#3B352E]">
+                <p className="font-semibold uppercase tracking-[0.08em] text-[#1C1917]">
+                  Confirm Upload to Google Drive ({driveEmail})
+                </p>
+                <p className="leading-relaxed">
+                  Review what will happen inside{' '}
+                  <span className="font-medium text-[#1C1917]">{syncPlan.rootFolderName}</span>.
+                  Existing folders and already-uploaded devotions will not be overwritten or
+                  duplicated.
+                </p>
+
+                <ul className="space-y-1 pl-4 list-disc text-[#2B2621]">
+                  <li>
+                    New year folders to create:{' '}
+                    <span className="font-medium">
+                      {syncPlan.yearsToCreate.length > 0
+                        ? syncPlan.yearsToCreate.join(', ')
+                        : 'None (all already exist)'}
+                    </span>
+                  </li>
+                  <li>
+                    New month subfolders to create:{' '}
+                    <span className="font-medium">
+                      {syncPlan.monthsToCreate.length > 0
+                        ? syncPlan.monthsToCreate
+                            .map((m) => `${m.monthLabel}`)
+                            .join(', ')
+                        : 'None (all already exist)'}
+                    </span>
+                  </li>
+                  <li>
+                    New devotions to upload as Google Docs:{' '}
+                    <span className="font-semibold text-[#1C1917]">{syncPlan.uploads.length}</span>
+                  </li>
+                  <li>
+                    Already uploaded (will be skipped):{' '}
+                    <span className="font-medium">{syncPlan.skippedCount}</span>
+                  </li>
+                </ul>
+
+                {syncPlan.uploads.length === 0 &&
+                syncPlan.yearsToCreate.length === 0 &&
+                syncPlan.monthsToCreate.length === 0 ? (
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <span className="inline-flex items-center gap-1.5 text-[#3F6212] font-medium">
+                      <Check className="w-4 h-4" />
+                      Everything is already up to date in Google Drive.
+                    </span>
+                    {syncPlan.rootFolderId && (
+                      <a
+                        href={`https://drive.google.com/drive/folders/${syncPlan.rootFolderId}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[#7F5E10] hover:underline"
+                      >
+                        Open Drive Folder
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSyncPlan(null)}
+                      className="text-[#6B6257] hover:text-[#1C1917] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleConfirmSync()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium uppercase tracking-[0.06em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Confirm &amp; Upload
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => setSyncPlan(null)}
+                      className="px-3 py-2 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Open a new Year folder or Month subfolder directly in Drive */}
+            <div className="pt-3 border-t border-[#E4DDD0] flex flex-wrap items-end gap-3">
+              <div>
+                <label
+                  htmlFor="drive-new-year"
+                  className="block text-[11px] uppercase tracking-[0.08em] text-[#575049] mb-1"
+                >
+                  Open Year Folder
+                </label>
+                <input
+                  id="drive-new-year"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={newFolderYear}
+                  onChange={(e) => setNewFolderYear(e.target.value.replace(/[^\d]/g, ''))}
+                  placeholder="2027"
+                  disabled={busyAction}
+                  className="w-24 bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-1.5 text-xs tabular-nums text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="drive-new-month"
+                  className="block text-[11px] uppercase tracking-[0.08em] text-[#575049] mb-1"
+                >
+                  Month Subfolder (Optional)
+                </label>
+                <select
+                  id="drive-new-month"
+                  value={newFolderMonth}
+                  onChange={(e) => setNewFolderMonth(e.target.value)}
+                  disabled={busyAction}
+                  className="bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-1.5 text-xs text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                >
+                  <option value="">Year folder only</option>
+                  {MONTH_OPTIONS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleCreateYearOrMonthFolder()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs border border-[#1C1917] text-[#1C1917] bg-white hover:bg-[#F3EFE6] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                Create in Drive
+              </button>
+
+              {createdFolderLink && (
+                <a
+                  href={createdFolderLink.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-[#7F5E10] hover:underline py-1.5"
+                >
+                  Open {createdFolderLink.label}
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Year -> Month Cluster View */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-display text-lg text-[#1C1917]">
+            Yearly &amp; Monthly Devotion Clusters
+          </h3>
+          {yearClusters.length > 0 && (
+            <div className="flex items-center gap-4 text-xs text-[#575049]">
+              <button
+                type="button"
+                onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                className="inline-flex items-center gap-1.5 hover:text-[#1C1917] transition-colors cursor-pointer"
+              >
+                <ArrowDownUp className="w-3.5 h-3.5 text-[#7F5E10]" />
+                {sortOrder === 'asc' ? 'Oldest → Newest' : 'Newest → Oldest'}
+              </button>
+              <button
+                type="button"
+                onClick={toggleAllYears}
+                className="hover:text-[#1C1917] transition-colors cursor-pointer"
+              >
+                {allCollapsed ? 'Expand all years' : 'Collapse all years'}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {yearClusters.length === 0 ? (
+          <div className="bg-white border border-[#D9D1C2] p-10 text-center text-sm text-[#6B6257]">
+            No devotion clusters yet. As soon as you add a devotion in the{' '}
+            <span className="font-medium text-[#1C1917]">Devotions</span> tab, its Year folder
+            (for example <span className="font-medium">2026 Devotions</span> or{' '}
+            <span className="font-medium">2027 Devotions</span>) and month subfolder will appear
+            here automatically.
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {yearClusters.map((yearCluster) => {
+              const yearExpanded = !collapsedYears[yearCluster.yearKey];
+              return (
+                <section
+                  key={yearCluster.yearKey}
+                  className="bg-white border border-[#D9D1C2]"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedYears((prev) => ({
+                        ...prev,
+                        [yearCluster.yearKey]: !prev[yearCluster.yearKey],
+                      }))
+                    }
+                    aria-expanded={yearExpanded}
+                    className="w-full px-5 py-4 bg-[#0B0A08] text-[#FAF5E9] flex flex-wrap items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-3 min-w-0">
+                      {yearExpanded ? (
+                        <FolderOpen className="w-5 h-5 text-[#D4AF37] shrink-0" />
+                      ) : (
+                        <Folder className="w-5 h-5 text-[#D4AF37] shrink-0" />
+                      )}
+                      <span className="font-display text-lg tracking-[0.04em] truncate">
+                        {yearCluster.yearLabel}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-3 text-xs text-[#CFC7B6] tabular-nums shrink-0">
+                      <span>
+                        {yearCluster.months.length} month
+                        {yearCluster.months.length === 1 ? '' : 's'} · {yearCluster.totalCount}{' '}
+                        devotion{yearCluster.totalCount === 1 ? '' : 's'} ·{' '}
+                        {yearCluster.readyCount} ready
+                      </span>
+                      {yearExpanded ? (
+                        <ChevronDown className="w-4 h-4 text-[#D4AF37]" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-[#D4AF37]" />
+                      )}
+                    </span>
+                  </button>
+
+                  {yearExpanded && (
+                    <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {yearCluster.months.map((monthFolder) => {
+                        const monthExpanded = !collapsedMonths[monthFolder.monthKey];
+                        return (
+                          <div
+                            key={monthFolder.monthKey}
+                            className="border border-[#D9D1C2] bg-[#FAF8F3]"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedMonths((prev) => ({
+                                  ...prev,
+                                  [monthFolder.monthKey]: !prev[monthFolder.monthKey],
+                                }))
+                              }
+                              aria-expanded={monthExpanded}
+                              className="w-full px-4 py-3 bg-[#F3EFE6] hover:bg-[#ECE6D9] transition-colors flex items-center justify-between gap-2 text-left cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2 min-w-0">
+                                {monthExpanded ? (
+                                  <FolderOpen className="w-4 h-4 text-[#7F5E10] shrink-0" />
+                                ) : (
+                                  <Folder className="w-4 h-4 text-[#7F5E10] shrink-0" />
+                                )}
+                                <span className="text-sm font-semibold tracking-[0.03em] text-[#1C1917] truncate">
+                                  {monthFolder.monthLabel}
+                                </span>
+                              </span>
+                              <span className="inline-flex items-center gap-2 text-xs text-[#6B6257] tabular-nums shrink-0">
+                                <span>{monthFolder.items.length}</span>
+                                {monthExpanded ? (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                )}
+                              </span>
+                            </button>
+
+                            {monthExpanded && (
+                              <ul className="divide-y divide-[#E4DDD0]">
+                                {monthFolder.items.map((item) => {
+                                  const edition = editionMap[item.id];
+                                  return (
+                                    <li key={item.id}>
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenDevotion(item.id)}
+                                        className="w-full text-left px-4 py-3 hover:bg-white transition-colors cursor-pointer space-y-1"
+                                      >
+                                        <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.07em]">
+                                          <span className="text-[#7F5E10] truncate">
+                                            {item.seriesLabel || item.scriptureRef}
+                                          </span>
+                                          <span
+                                            className={`shrink-0 font-semibold ${
+                                              item.status === 'ready'
+                                                ? 'text-[#3F6212]'
+                                                : 'text-[#6B6257]'
+                                            }`}
+                                          >
+                                            {item.status === 'ready' ? 'Ready' : 'Draft'}
+                                          </span>
+                                        </div>
+                                        <p className="font-display text-sm text-[#1C1917] leading-snug">
+                                          {item.title}
+                                        </p>
+                                        <p className="text-[11px] text-[#6B6257] tabular-nums">
+                                          {item.devotionDate} · {item.author}
+                                        </p>
+                                        {edition && (
+                                          <p className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.07em] text-[#7F5E10]">
+                                            <GitCompare className="w-3 h-3 shrink-0" />
+                                            Edition {edition.editionNumber} of {edition.groupSize}
+                                          </p>
+                                        )}
+                                      </button>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -13,7 +13,13 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { auth, FIREBASE_CONSOLE_DB_URL, googleProvider, PRIMARY_OWNER_EMAIL } from '../lib/firebase';
+import {
+  auth,
+  clearDriveAccessToken,
+  FIREBASE_CONSOLE_DB_URL,
+  googleProvider,
+  PRIMARY_OWNER_EMAIL,
+} from '../lib/firebase';
 import { formatFriendlyFirestoreError, isQuotaExceededError } from '../lib/firestoreErrors';
 import {
   addAdminMember,
@@ -41,6 +47,7 @@ import {
 import { fetchDevotionsAdmin, type DevotionRecord } from '../lib/devotionsService';
 import { AdminPrayerRequestsTab } from './AdminPrayerRequestsTab';
 import { AdminDevotionsTab } from './AdminDevotionsTab';
+import { AdminDevotionArchivesTab } from './AdminDevotionArchivesTab';
 
 interface AdminModalProps {
   open: boolean;
@@ -48,7 +55,7 @@ interface AdminModalProps {
   onApprovedChanged: () => void;
 }
 
-type AdminTab = 'testimonies' | 'prayers' | 'devotions' | 'admins';
+type AdminTab = 'testimonies' | 'prayers' | 'devotions' | 'archives' | 'admins';
 type StatusFilter = 'pending' | 'approved' | 'rejected' | 'all';
 
 function formatTimestamp(ts: { toDate: () => Date } | null | undefined): string {
@@ -78,6 +85,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
   const [testimonyMetaMap, setTestimonyMetaMap] = useState<Record<string, TestimonyMetaRecord>>({});
   const [prayerRequests, setPrayerRequests] = useState<PrayerRequestRecord[]>([]);
   const [devotions, setDevotions] = useState<DevotionRecord[]>([]);
+  const [pendingDevotionId, setPendingDevotionId] = useState<string | null>(null);
   const [admins, setAdmins] = useState<AdminMemberRecord[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
@@ -259,9 +267,11 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
     setNotice(null);
     try {
       await signOut(auth);
+      clearDriveAccessToken();
       setTestimonies([]);
       setPrayerRequests([]);
       setDevotions([]);
+      setPendingDevotionId(null);
       setAdmins([]);
       setIsAdmin(false);
       populateEditor(null);
@@ -583,6 +593,23 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                     }`}
                   >
                     Devotions ({devotions.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'archives'}
+                    onClick={() => {
+                      setTab('archives');
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      tab === 'archives'
+                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
+                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
+                    }`}
+                  >
+                    Archives
                   </button>
                   <button
                     type="button"
@@ -1120,6 +1147,31 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                   devotions={devotions}
                   callerEmail={user?.email ?? ''}
                   onRefresh={loadDashboardData}
+                  onNotice={setNotice}
+                  onError={setError}
+                  busyAction={busyAction}
+                  setBusyAction={setBusyAction}
+                  externalSelectId={pendingDevotionId}
+                  onExternalSelectConsumed={() => setPendingDevotionId(null)}
+                />
+              )}
+
+              {/* Tab 4: Private Year & Month Clusters + Google Drive Sync (Admins Only) */}
+              {tab === 'archives' && (
+                <AdminDevotionArchivesTab
+                  devotions={devotions}
+                  admins={admins}
+                  onOpenDevotion={(devotionId) => {
+                    setPendingDevotionId(devotionId);
+                    setTab('devotions');
+                    setError(null);
+                    setNotice(null);
+                  }}
+                  onOpenAdminTeam={() => {
+                    setTab('admins');
+                    setError(null);
+                    setNotice(null);
+                  }}
                   onNotice={setNotice}
                   onError={setError}
                   busyAction={busyAction}
