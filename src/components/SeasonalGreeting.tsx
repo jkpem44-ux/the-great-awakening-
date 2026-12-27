@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Download, ImageDown, Loader2, X } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import type { ActiveSeason, SeasonMotif } from '../utils/seasonalTheme';
+import {
+  downloadNewYearCard,
+  shareOrDownloadNewYearCard,
+} from '../utils/renderNewYearCard';
+
+const OFFICIAL_SITE_URL = 'https://the-great-awakening.fellowship-c.workers.dev/';
 
 interface SeasonalGreetingStripProps {
   season: ActiveSeason;
@@ -110,6 +116,28 @@ export function SeasonalGreetingStrip({ season, onOpenCard }: SeasonalGreetingSt
 
 export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetingModalProps) {
   const [visible, setVisible] = useState(open);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [iosPreview, setIosPreview] = useState<{ url: string; filename: string } | null>(null);
+
+  const siteUrl = useMemo(() => {
+    if (
+      typeof window !== 'undefined' &&
+      !window.location.origin.startsWith('http://localhost') &&
+      !window.location.origin.startsWith('http://127.') &&
+      !window.location.hostname.endsWith('.run.app')
+    ) {
+      return `${window.location.origin}${window.location.pathname}`;
+    }
+    return OFFICIAL_SITE_URL;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (iosPreview?.url) URL.revokeObjectURL(iosPreview.url);
+    };
+  }, [iosPreview]);
 
   useEffect(() => {
     setVisible(open);
@@ -122,7 +150,14 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose();
+        if (iosPreview) {
+          setIosPreview((prev) => {
+            if (prev?.url) URL.revokeObjectURL(prev.url);
+            return null;
+          });
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -131,7 +166,43 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [visible, onClose]);
+  }, [visible, onClose, iosPreview]);
+
+  const handleShareCard = async () => {
+    if (shareBusy || saveBusy) return;
+    setShareBusy(true);
+    setFeedback(null);
+    try {
+      const outcome = await shareOrDownloadNewYearCard(season, siteUrl);
+      setFeedback(outcome === 'downloaded' ? 'Image saved to your device' : 'Image ready to share');
+      window.setTimeout(() => setFeedback(null), 3000);
+    } catch {
+      setFeedback('Could not create image. Please try again.');
+      window.setTimeout(() => setFeedback(null), 3500);
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const handleSaveCard = async () => {
+    if (saveBusy || shareBusy) return;
+    setSaveBusy(true);
+    setFeedback(null);
+    try {
+      const result = await downloadNewYearCard(season, siteUrl);
+      if (result.mode === 'preview' && result.url) {
+        setIosPreview({ url: result.url, filename: result.filename });
+      } else {
+        setFeedback('Saved to your Gallery / Downloads');
+        window.setTimeout(() => setFeedback(null), 3000);
+      }
+    } catch {
+      setFeedback('Could not save image. Please try again.');
+      window.setTimeout(() => setFeedback(null), 3500);
+    } finally {
+      setSaveBusy(false);
+    }
+  };
 
   if (!visible) return null;
 
@@ -146,8 +217,21 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
       }}
     >
       <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/50 shadow-2xl">
+        {/* Redesigned sacred background artwork for the 2027 theme */}
+        {season.artworkImage && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+            <img
+              src={season.artworkImage}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-center opacity-80"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-[#050504]/82 via-[#050504]/58 to-[#050504]/88" />
+          </div>
+        )}
+
         {/* Inner heirloom double-frame border */}
-        <div className="m-2 sm:m-3 border border-[#D4AF37]/25 relative px-6 sm:px-11 py-10 sm:py-12 text-center overflow-hidden">
+        <div className="m-2 sm:m-3 border border-[#D4AF37]/30 relative px-6 sm:px-11 py-10 sm:py-12 text-center overflow-hidden">
           {/* Gentle gold starlight glow */}
           <div
             aria-hidden="true"
@@ -197,9 +281,15 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
               {season.eyebrow}
             </p>
 
+            {season.displayYear && (
+              <p className="mt-2 font-display text-5xl sm:text-6xl font-semibold tracking-[0.12em] text-[#EED486] tabular-nums drop-shadow-[0_4px_20px_rgba(212,175,55,0.3)]">
+                {season.displayYear}
+              </p>
+            )}
+
             <h2
               id="seasonal-greeting-title"
-              className="mt-3 font-display text-2xl sm:text-3xl md:text-[2.1rem] tracking-[0.04em] text-[#FAF5E9] leading-snug text-balance"
+              className="mt-2 font-display text-2xl sm:text-3xl md:text-[2.05rem] tracking-[0.04em] text-[#FAF5E9] leading-snug text-balance"
             >
               {season.headline}
             </h2>
@@ -214,15 +304,17 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
               <span className="h-px w-12 bg-[#D4AF37]/40" />
             </div>
 
-            <div className="space-y-4 text-[14.5px] sm:text-[15.5px] leading-[1.82] text-[#E6DFD2] max-w-xl mx-auto">
+            <div className="space-y-4 text-[14.5px] sm:text-[15.5px] leading-[1.82] text-[#F1EAE0] max-w-xl mx-auto">
               {season.message.map((paragraph, index) => (
                 <p key={index}>{paragraph}</p>
               ))}
             </div>
 
-            <blockquote className="mt-7 pt-6 border-t border-[#D4AF37]/25 max-w-lg mx-auto">
-              <p className="text-sm italic leading-relaxed text-[#EED486]">“{season.scripture}”</p>
-              <footer className="mt-2 text-[11px] tracking-[0.16em] uppercase text-[#B9B09E]">
+            <blockquote className="mt-7 pt-6 border-t border-[#D4AF37]/30 max-w-lg mx-auto">
+              <p className="text-base sm:text-lg italic leading-relaxed text-[#EED486]">
+                “{season.scripture}”
+              </p>
+              <footer className="mt-2 text-[11px] tracking-[0.16em] uppercase text-[#CFC7B6]">
                 {season.scriptureRef}
               </footer>
             </blockquote>
@@ -231,12 +323,42 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
               <p className="font-display tracking-[0.12em] text-[#FAF5E9] uppercase">
                 With Love · {FELLOWSHIP_META.leader}
               </p>
-              <p className="mt-1 tracking-[0.08em] text-[#A99F8D]">
+              <p className="mt-1 tracking-[0.08em] text-[#B9B09E]">
                 {FELLOWSHIP_META.fullTitle}
               </p>
             </div>
 
-            <div className="mt-8">
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+              {season.artworkImage && (
+                <>
+                  <button
+                    type="button"
+                    disabled={shareBusy || saveBusy}
+                    onClick={() => void handleShareCard()}
+                    className="inline-flex items-center gap-2 px-5 py-3 text-xs uppercase tracking-[0.06em] border border-[#D4AF37]/70 bg-[#070705]/70 text-[#EED486] hover:border-[#EED486] hover:text-white transition-colors cursor-pointer disabled:opacity-65"
+                  >
+                    {shareBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ImageDown className="w-3.5 h-3.5" />
+                    )}
+                    {shareBusy ? 'Creating...' : 'Share as Image'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saveBusy || shareBusy}
+                    onClick={() => void handleSaveCard()}
+                    className="inline-flex items-center gap-2 px-5 py-3 text-xs uppercase tracking-[0.06em] border border-white/30 bg-[#070705]/60 text-[#FAF5E9] hover:border-[#D4AF37] hover:text-[#EED486] transition-colors cursor-pointer disabled:opacity-65"
+                  >
+                    {saveBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    {saveBusy ? 'Saving...' : 'Save to Phone'}
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={onClose}
@@ -245,9 +367,73 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
                 Continue to Fellowship
               </button>
             </div>
+
+            {feedback && (
+              <p role="status" className="mt-3 text-[11px] tracking-[0.06em] text-[#EED486]">
+                {feedback}
+              </p>
+            )}
           </div>
         </div>
       </div>
+
+      {/* iPhone / iPad Save-to-Photos preview modal for the New Year card */}
+      {iosPreview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Save New Year card to Photos"
+          className="fixed inset-0 z-[60] bg-[#050504]/92 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm bg-[#0D0B07] border border-[#D4AF37]/45 p-5 text-center space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-display text-xs tracking-[0.12em] uppercase text-[#EED486]">
+                Save to Photos
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  URL.revokeObjectURL(iosPreview.url);
+                  setIosPreview(null);
+                }}
+                aria-label="Close image preview"
+                className="p-1 text-[#CFC7B6] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={iosPreview.url}
+              alt={`${season.displayYear || '2027'} ${season.headline} card`}
+              className="w-full h-auto border border-[#D4AF37]/30"
+            />
+            <p className="text-xs leading-relaxed text-[#CFC7B6]">
+              Press and hold the image above, then tap{' '}
+              <span className="text-[#FAF5E9] font-medium">Save to Photos</span>.
+            </p>
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              <a
+                href={iosPreview.url}
+                download={iosPreview.filename}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs uppercase tracking-[0.06em] border border-[#D4AF37]/55 text-[#EED486] hover:text-white"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Save File
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  URL.revokeObjectURL(iosPreview.url);
+                  setIosPreview(null);
+                }}
+                className="px-4 py-2 text-xs uppercase tracking-[0.06em] bg-[#D4AF37] text-[#0A0907] font-medium cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

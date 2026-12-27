@@ -1,5 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Lock, Menu, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  BookMarked,
+  ChevronDown,
+  HeartHandshake,
+  Lock,
+  Menu,
+  Sun,
+  X,
+} from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 
 interface NavbarProps {
@@ -8,7 +16,7 @@ interface NavbarProps {
   onOpenAdmin?: () => void;
 }
 
-const NAV_LINKS = [
+const SECTION_LINKS = [
   { href: '#about', label: 'About' },
   { href: '#story', label: 'Story' },
   { href: '#schedule', label: 'Schedule' },
@@ -17,14 +25,17 @@ const NAV_LINKS = [
 ];
 
 const MOBILE_EXTRA_LINKS = [
-  { href: '#daily-scripture', label: 'Daily Scripture' },
-  { href: '#prayer-request', label: 'Prayer Request' },
+  { href: '#daily-scripture', label: 'Daily Scripture', icon: Sun },
+  { href: '#bible', label: 'KJV Bible', icon: BookMarked },
+  { href: '#prayer-request', label: 'Prayer Request', icon: HeartHandshake },
 ];
 
 export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarProps) {
   const [scrollProgress, setScrollProgress] = useState(0);
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [fellowshipMenuOpen, setFellowshipMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -37,6 +48,24 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
+
+  useEffect(() => {
+    if (!fellowshipMenuOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setFellowshipMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setFellowshipMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [fellowshipMenuOpen]);
 
   return (
     <header
@@ -53,29 +82,102 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
         style={{ width: `${scrollProgress}%` }}
       />
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-4 lg:gap-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-3 lg:gap-6">
         {/* Zone 1: Single-element brand wordmark */}
         <a
           href="#top"
-          className="font-display text-sm sm:text-base lg:text-lg tracking-[0.1em] lg:tracking-[0.12em] text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0"
+          className="font-display text-sm sm:text-base lg:text-lg tracking-[0.08em] lg:tracking-[0.12em] text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0"
         >
           {FELLOWSHIP_META.shortTitle}
         </a>
 
-        {/* Zone 2: 5 concise single-line navigation links */}
+        {/* Zone 2: Direct single-line navigation links + Fellowship section dropdown */}
         <nav
           aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-4 lg:gap-7 text-xs lg:text-[13px] tracking-[0.04em] lg:tracking-[0.06em] text-[#CFC7B6]"
+          className="hidden md:flex items-center gap-3 lg:gap-5 xl:gap-6 text-xs lg:text-[13px] tracking-[0.03em] lg:tracking-[0.05em] text-[#CFC7B6]"
         >
-          {NAV_LINKS.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]/60"
+          <div ref={menuRef} className="relative shrink-0">
+            <button
+              type="button"
+              aria-expanded={fellowshipMenuOpen}
+              aria-haspopup="true"
+              onClick={() => setFellowshipMenuOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1 hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 hover:underline decoration-[#D4AF37]/60"
             >
-              {link.label}
+              <span>Fellowship</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[#D4AF37]/80 transition-transform duration-150 ${
+                  fellowshipMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {fellowshipMenuOpen && (
+              <div
+                role="menu"
+                className="absolute left-0 top-full mt-3 w-48 bg-[#0C0B08] border border-[#D4AF37]/30 py-1.5 shadow-xl z-50"
+              >
+                {SECTION_LINKS.map((link) => (
+                  <a
+                    key={link.href}
+                    role="menuitem"
+                    href={link.href}
+                    onClick={() => setFellowshipMenuOpen(false)}
+                    className="block px-4 py-2.5 text-xs lg:text-[13px] text-[#E6DEC9] hover:bg-[#D4AF37]/15 hover:text-[#FAF5E9] transition-colors whitespace-nowrap"
+                  >
+                    {link.label}
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <a
+            href="#daily-scripture"
+            className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+          >
+            <span className="xl:hidden">Scripture</span>
+            <span className="hidden xl:inline">Daily Scripture</span>
+          </a>
+
+          <a
+            href="#bible"
+            className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+          >
+            <span className="lg:hidden">Bible</span>
+            <span className="hidden lg:inline">KJV Bible</span>
+          </a>
+
+          <a
+            href="#prayer-request"
+            className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+          >
+            <span className="xl:hidden">Prayer</span>
+            <span className="hidden xl:inline">Prayer Request</span>
+          </a>
+
+          {isAdmin && (
+            <a
+              href="#devotions"
+              className="inline-flex items-center gap-1 text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+            >
+              <span>Devotions</span>
+              <Lock className="w-3 h-3 text-[#D4AF37]/80 shrink-0" />
             </a>
-          ))}
+          )}
+
+          {onOpenAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className={`inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 hover:underline decoration-[#D4AF37]/70 ${
+                isAdmin ? 'text-[#F5E7BA] hover:text-white' : 'text-[#CFC7B6] hover:text-[#F5E7BA]'
+              }`}
+            >
+              <span>{isAdmin ? 'Admin Desk' : 'Sign In'}</span>
+              {isAdmin && <Lock className="w-3 h-3 text-[#D4AF37]/80 shrink-0" />}
+            </button>
+          )}
         </nav>
 
         {/* Zone 3: 1 primary action */}
@@ -103,7 +205,7 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
       {/* Mobile navigation drawer */}
       {mobileOpen && (
         <div className="md:hidden bg-[#070705] border-t border-[#D4AF37]/15 px-6 py-5 space-y-1">
-          {NAV_LINKS.map((link) => (
+          {SECTION_LINKS.map((link) => (
             <a
               key={link.href}
               href={link.href}
@@ -113,17 +215,24 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
               {link.label}
             </a>
           ))}
-          {MOBILE_EXTRA_LINKS.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              onClick={() => setMobileOpen(false)}
-              className="flex items-center h-11 text-sm tracking-[0.06em] text-[#EED486] hover:text-white border-b border-white/5"
-            >
-              {link.label}
-            </a>
-          ))}
-          {isAdmin && (
+          <div className="pt-3 pb-2 space-y-2 border-b border-white/10">
+            <p className="text-[11px] tracking-[0.14em] text-[#B9B09E]">Word &amp; Prayer</p>
+            {MOBILE_EXTRA_LINKS.map((link) => {
+              const Icon = link.icon;
+              return (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setMobileOpen(false)}
+                  className="flex items-center gap-3 min-h-[44px] px-3.5 text-sm font-medium tracking-[0.04em] text-[#FAF5E9] bg-[#D4AF37]/[0.1] border border-[#D4AF37]/40 hover:bg-[#D4AF37]/20 transition-colors"
+                >
+                  <Icon className="w-4 h-4 text-[#EED486] shrink-0" />
+                  <span>{link.label}</span>
+                </a>
+              );
+            })}
+          </div>
+          {isAdmin ? (
             <>
               <a
                 href="#devotions"
@@ -145,6 +254,19 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
                 <Lock className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0" />
               </button>
             </>
+          ) : (
+            onOpenAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onOpenAdmin();
+                }}
+                className="w-full flex items-center h-11 text-sm tracking-[0.06em] text-[#CFC7B6] hover:text-[#F5E7BA] border-b border-white/5 cursor-pointer text-left"
+              >
+                Admin Sign In
+              </button>
+            )
           )}
           <div className="pt-4">
             <button

@@ -6,6 +6,9 @@ export interface RenderScriptureImageOptions {
   formattedDate: string;
   dayName: string;
   siteUrl: string;
+  shareUrl?: string;
+  headerMeta?: string;
+  editionLabel?: string;
   backgroundImageUrl?: string;
   isEmblemSanctuary?: boolean;
 }
@@ -90,7 +93,17 @@ function sanitizeFilename(reference: string): string {
 export async function renderScriptureCardBlob(
   options: RenderScriptureImageOptions
 ): Promise<{ blob: Blob; filename: string }> {
-  const { verse, formattedDate, dayName, siteUrl, backgroundImageUrl, isEmblemSanctuary } = options;
+  const {
+    verse,
+    formattedDate,
+    dayName,
+    siteUrl,
+    shareUrl,
+    headerMeta,
+    editionLabel,
+    backgroundImageUrl,
+    isEmblemSanctuary,
+  } = options;
 
   // Wait for custom editorial fonts (Cinzel & Lora) if already loading
   if (typeof document !== 'undefined' && document.fonts?.ready) {
@@ -211,7 +224,11 @@ export async function renderScriptureCardBlob(
 
   ctx.fillStyle = 'rgba(207, 199, 182, 0.9)';
   ctx.font = '400 18px "Lora", Georgia, serif';
-  ctx.fillText(`${formattedDate}  ·  ${verse.theme.toUpperCase()}  ·  KJV`, centerX, 316);
+  ctx.fillText(
+    headerMeta ?? `${formattedDate}  ·  ${verse.theme.toUpperCase()}  ·  KJV`,
+    centerX,
+    316
+  );
 
   // Small gold accent rule below header
   ctx.strokeStyle = 'rgba(212, 175, 55, 0.45)';
@@ -282,12 +299,22 @@ export async function renderScriptureCardBlob(
 
   ctx.fillStyle = 'rgba(238, 212, 134, 0.92)';
   ctx.font = '500 18px "Cinzel", Georgia, serif';
-  ctx.fillText(`${dayName.toUpperCase()} EDITION  ·  ARISE  ·  REVIVE  ·  IMPACT`, centerX, 1222);
+  ctx.fillText(
+    editionLabel ?? `${dayName.toUpperCase()} EDITION  ·  ARISE  ·  REVIVE  ·  IMPACT`,
+    centerX,
+    1216
+  );
 
-  const cleanDisplayUrl = siteUrl.replace(/^https?:\/\//, '').replace(/\/+$/, '');
-  ctx.fillStyle = 'rgba(245, 239, 226, 0.85)';
-  ctx.font = '400 19px "Lora", Georgia, serif';
-  ctx.fillText(cleanDisplayUrl, centerX, 1262);
+  const rawFooterUrl = (shareUrl || siteUrl).replace(/^https?:\/\//, '').replace(/\/+$/, '');
+  const maxFooterWidth = CARD_WIDTH - 110;
+  let urlFontSize = 18;
+  ctx.font = `400 ${urlFontSize}px "Lora", Georgia, serif`;
+  while (ctx.measureText(rawFooterUrl).width > maxFooterWidth && urlFontSize > 12) {
+    urlFontSize -= 1;
+    ctx.font = `400 ${urlFontSize}px "Lora", Georgia, serif`;
+  }
+  ctx.fillStyle = 'rgba(245, 239, 226, 0.88)';
+  ctx.fillText(rawFooterUrl, centerX, 1258);
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
@@ -311,7 +338,11 @@ export async function shareOrDownloadScriptureImage(
   const file = new File([blob], filename, { type: 'image/png' });
 
   const cleanUrl = options.siteUrl.replace(/\/+$/, '');
-  const shareText = `Daily Scripture — ${options.verse.ref} (KJV)\n${FELLOWSHIP_META.fullTitle}\n${cleanUrl}/#daily-scripture`;
+  const targetLink = options.shareUrl || `${cleanUrl}/#daily-scripture`;
+  const shareTitle = options.editionLabel
+    ? `${options.verse.ref} (KJV) — ${FELLOWSHIP_META.shortTitle}`
+    : `Daily Scripture — ${options.verse.ref}`;
+  const shareText = `“${options.verse.text}”\n— ${options.verse.ref} (KJV)\n\nRead this verse on our website:\n${targetLink}\n${FELLOWSHIP_META.fullTitle}`;
 
   if (
     typeof navigator !== 'undefined' &&
@@ -321,7 +352,7 @@ export async function shareOrDownloadScriptureImage(
   ) {
     try {
       await navigator.share({
-        title: `Daily Scripture — ${options.verse.ref}`,
+        title: shareTitle,
         text: shareText,
         files: [file],
       });

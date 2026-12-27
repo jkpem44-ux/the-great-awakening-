@@ -1,3 +1,5 @@
+import newYear2027Art from '../assets/images/newyear_2027_territory_1798388094619.jpg';
+
 export type SeasonId =
   | 'christmas'
   | 'newyear'
@@ -14,6 +16,8 @@ export interface ActiveSeason {
   label: string;
   eyebrow: string;
   headline: string;
+  displayYear?: string;
+  artworkImage?: string;
   greetingLine: string;
   message: string[];
   scripture: string;
@@ -107,18 +111,19 @@ export function getActiveChristianSeason(now: Date = new Date()): ActiveSeason |
     const upcomingYear = month === 12 ? year + 1 : year;
     return {
       id: 'newyear',
-      label: `Happy New Year ${upcomingYear}`,
-      eyebrow: `Season’s Greetings · Entering ${upcomingYear}`,
-      headline: `Merry Christmas & Happy New Year ${upcomingYear}`,
-      greetingLine: `We love you and pray this new year becomes your season of revival.`,
+      label: `${upcomingYear} · The Year of Enlargement of Territory`,
+      eyebrow: `Preparing a Generation for Spiritual Awakening · ${upcomingYear} Theme`,
+      headline: `The Year of Enlargement of Territory`,
+      displayYear: String(upcomingYear),
+      artworkImage: newYear2027Art,
+      greetingLine: `Happy New Year ${upcomingYear} — may God bless you indeed and enlarge your territory.`,
       message: [
-        `As one season closes and ${upcomingYear} unfolds, The Great Awakening Fellowship wants you to know how grateful we are for you and how dearly we love you. Through every high and low, the hand of the Lord has carried us this far.`,
-        `We wish you a Merry Christmas and a bright, anointed New Year ${upcomingYear}. May God answer every quiet prayer, strengthen your faith, and use you mightily for His glory in your home, school, and nation.`,
+        `As one season closes and ${upcomingYear} unfolds, The Great Awakening Fellowship celebrates you with deep gratitude and love. Every prayer lifted and every step of faith has brought us into a brand-new horizon.`,
+        `Stepping into ${upcomingYear}, we declare together our fellowship theme — The Year of Enlargement of Territory. May the Lord bless you indeed, expand every godly vision in your hands, keep His mighty hand upon you, and turn every quiet prayer into undeniable testimony.`,
       ],
-      scripture:
-        'The Lord bless you and keep you; the Lord make his face shine on you and be gracious to you; the Lord turn his face toward you and give you peace.',
-      scriptureRef: 'Numbers 6:24–26',
-      motif: 'star',
+      scripture: 'Oh, that you would bless me and enlarge my territory!',
+      scriptureRef: '1 Chronicles 4:10 (NIV)',
+      motif: 'rays',
       yearKey: `newyear-${upcomingYear}`,
       showStarlight: true,
     };

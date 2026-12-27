@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { BookOpen, Check, Download, Loader2, MessageCircle, MessageSquare, Phone } from 'lucide-react';
+import {
+  ArrowRight,
+  BookMarked,
+  BookOpen,
+  Check,
+  Download,
+  HeartHandshake,
+  Loader2,
+  MessageCircle,
+  MessageSquare,
+  Phone,
+  Sun,
+} from 'lucide-react';
+import { getTodaysDailyScripture } from './data/dailyVerses';
 import { downloadVerifiedPdf } from './utils/downloadPdf';
 import { downloadVerifiedVideo } from './utils/downloadVideo';
 import { getActiveChristianSeason } from './utils/seasonalTheme';
@@ -12,6 +25,7 @@ import { ShareTestimonyPage } from './components/ShareTestimonyPage';
 import { DailyScripturePage } from './components/DailyScripturePage';
 import { PrayerRequestPage } from './components/PrayerRequestPage';
 import { DevotionsPage } from './components/DevotionsPage';
+import { BibleReaderPage } from './components/BibleReaderPage';
 import { AdminModal } from './components/AdminModal';
 import { SeasonalGreetingModal, SeasonalGreetingStrip } from './components/SeasonalGreeting';
 import { ShareButton } from './components/ShareButton';
@@ -42,8 +56,14 @@ export default function App() {
   const isDailyScripturePage = activeHash === '#daily-scripture';
   const isPrayerRequestPage = activeHash === '#prayer-request';
   const isDevotionsPage = activeHash === '#devotions';
+  const isBiblePage = activeHash === '#bible' || activeHash.startsWith('#bible?');
+  const bibleInitialRef = useMemo(() => {
+    if (!activeHash.startsWith('#bible?')) return null;
+    const params = new URLSearchParams(activeHash.slice('#bible?'.length));
+    return params.get('ref');
+  }, [activeHash]);
   const isSubPage =
-    isSharePage || isDailyScripturePage || isPrayerRequestPage || isDevotionsPage;
+    isSharePage || isDailyScripturePage || isPrayerRequestPage || isDevotionsPage || isBiblePage;
   const [adminOpen, setAdminOpen] = useState(
     () => typeof window !== 'undefined' && window.location.hash === '#admin'
   );
@@ -73,6 +93,7 @@ export default function App() {
   );
   const visitorInEAT = useMemo(() => isVisitorInEastAfricaTime(now), [now]);
   const visitorTz = useMemo(() => getVisitorTimezoneShort(now), [now]);
+  const todaysScripture = useMemo(() => getTodaysDailyScripture(now), [now]);
 
   useEffect(() => {
     document.title = `${FELLOWSHIP_META.fullTitle} — Arise · Revive · Impact`;
@@ -274,7 +295,21 @@ export default function App() {
           isAdmin={isAdmin}
           onBack={navigateHome}
           onOpenPrayerRequest={() => navigateToHash('#prayer-request')}
+          onOpenBible={(ref) => navigateToHash(`#bible?ref=${encodeURIComponent(ref)}`)}
         />
+        <AdminModal
+          open={adminOpen}
+          onClose={closeAdminModal}
+          onApprovedChanged={() => void loadApprovedTestimonies()}
+        />
+      </>
+    );
+  }
+
+  if (isBiblePage) {
+    return (
+      <>
+        <BibleReaderPage initialRef={bibleInitialRef} onBack={navigateHome} />
         <AdminModal
           open={adminOpen}
           onClose={closeAdminModal}
@@ -328,7 +363,7 @@ export default function App() {
 
       <main>
         {/* Sanctuary Hero — Seamless obsidian backdrop matching the exact PDF cover emblem */}
-        <section className="relative bg-[#070705] text-[#F5EFE2] pt-24 md:pt-28 overflow-hidden">
+        <section className="relative bg-[#070705] text-[#F5EFE2] pt-20 md:pt-24 overflow-hidden">
           {/* Restrained warm sanctuary glow behind the emblem */}
           <div
             aria-hidden="true"
@@ -386,8 +421,45 @@ export default function App() {
                   </button>
                 </div>
 
+                {/* High-visibility quick actions: Daily Scripture, KJV Bible & Prayer Request */}
+                <div className="mt-7 grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-xl mx-auto lg:mx-0">
+                  <a
+                    href="#daily-scripture"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToHash('#daily-scripture');
+                    }}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 py-2.5 text-[13px] font-medium tracking-[0.03em] text-[#FAF5E9] bg-[#D4AF37]/[0.12] border border-[#D4AF37]/55 hover:bg-[#D4AF37]/25 hover:border-[#EED486] transition-colors whitespace-nowrap"
+                  >
+                    <Sun className="w-4 h-4 text-[#EED486] shrink-0" />
+                    <span>Daily Scripture</span>
+                  </a>
+                  <a
+                    href="#bible"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToHash('#bible');
+                    }}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 py-2.5 text-[13px] font-medium tracking-[0.03em] text-[#FAF5E9] bg-[#D4AF37]/[0.12] border border-[#D4AF37]/55 hover:bg-[#D4AF37]/25 hover:border-[#EED486] transition-colors whitespace-nowrap"
+                  >
+                    <BookMarked className="w-4 h-4 text-[#EED486] shrink-0" />
+                    <span>KJV Bible</span>
+                  </a>
+                  <a
+                    href="#prayer-request"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToHash('#prayer-request');
+                    }}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 py-2.5 text-[13px] font-medium tracking-[0.03em] text-[#FAF5E9] bg-[#D4AF37]/[0.12] border border-[#D4AF37]/55 hover:bg-[#D4AF37]/25 hover:border-[#EED486] transition-colors whitespace-nowrap"
+                  >
+                    <HeartHandshake className="w-4 h-4 text-[#EED486] shrink-0" />
+                    <span>Prayer Request</span>
+                  </a>
+                </div>
+
                 {/* Leader direct contact at beginning */}
-                <div className="mt-7 pt-5 border-t border-white/10 max-w-lg mx-auto lg:mx-0 flex flex-col sm:flex-row sm:items-center justify-center lg:justify-start gap-x-4 gap-y-2 text-xs text-[#CFC7B6]">
+                <div className="mt-6 pt-5 border-t border-white/10 max-w-xl mx-auto lg:mx-0 flex flex-col sm:flex-row sm:items-center justify-center lg:justify-start gap-x-4 gap-y-2 text-xs text-[#CFC7B6]">
                   <span className="whitespace-nowrap">
                     <span className="text-[#EED486] font-medium">{FELLOWSHIP_META.leader}</span>
                     <span aria-hidden="true" className="mx-2 text-white/30">·</span>
@@ -425,31 +497,6 @@ export default function App() {
                     <span aria-hidden="true" className="text-white/20">·</span>
                     <ShareButton variant="hero" />
                   </div>
-                </div>
-
-                {/* Quiet direct links to Daily Scripture and Private Prayer Requests */}
-                <div className="mt-4 flex flex-wrap items-center justify-center lg:justify-start gap-x-5 gap-y-2 text-xs text-[#CFC7B6]">
-                  <a
-                    href="#daily-scripture"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigateToHash('#daily-scripture');
-                    }}
-                    className="underline underline-offset-4 decoration-[#D4AF37]/45 hover:text-[#EED486] hover:decoration-[#D4AF37] transition-colors whitespace-nowrap"
-                  >
-                    Today’s Daily Scripture
-                  </a>
-                  <span aria-hidden="true" className="text-white/25">·</span>
-                  <a
-                    href="#prayer-request"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigateToHash('#prayer-request');
-                    }}
-                    className="underline underline-offset-4 decoration-[#D4AF37]/45 hover:text-[#EED486] hover:decoration-[#D4AF37] transition-colors whitespace-nowrap"
-                  >
-                    Send Private Prayer Request
-                  </a>
                 </div>
               </div>
 
@@ -522,6 +569,134 @@ export default function App() {
                 <span className="mt-1 block text-[#F4EFE6]">
                   {FELLOWSHIP_META.leader}
                 </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Dedicated Daily Fellowship Resources Band — Daily Scripture, KJV Bible & Prayer Request */}
+        <section
+          id="resources"
+          aria-labelledby="resources-section-title"
+          className="bg-[#FAF8F3] text-[#1C1917] py-16 md:py-20 border-t border-[#D4AF37]/30"
+        >
+          <div className="max-w-6xl mx-auto px-6 md:px-10">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+              <div>
+                <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
+                  Word &amp; Prayer · Open Daily
+                </p>
+                <h2
+                  id="resources-section-title"
+                  className="mt-2 font-display text-2xl md:text-3xl tracking-[0.03em] text-[#1C1917] text-balance"
+                >
+                  Scripture, Study &amp; Intercession
+                </h2>
+              </div>
+              <p className="text-sm text-[#575049] max-w-md md:text-right">
+                Read today’s verse, open the full KJV Bible, or send a private prayer request
+                directly to the fellowship leadership.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 bg-[#F3EFE6] border border-[#D9D1C2] divide-y lg:divide-y-0 lg:divide-x divide-[#D9D1C2]">
+              {/* Daily Scripture */}
+              <div className="p-7 md:p-8 flex flex-col justify-between gap-6">
+                <div>
+                  <div className="flex items-center gap-2 text-xs tracking-[0.12em] text-[#7F5E10]">
+                    <Sun className="w-4 h-4 shrink-0" />
+                    <span>Daily Scripture · {todaysScripture.verse.theme}</span>
+                  </div>
+                  <h3 className="mt-3 font-display text-xl tracking-[0.03em] text-[#1C1917]">
+                    {todaysScripture.verse.ref}
+                  </h3>
+                  <p className="mt-2.5 text-sm italic leading-relaxed text-[#443E37] line-clamp-3">
+                    “{todaysScripture.verse.text}”
+                  </p>
+                  <p className="mt-2 text-xs text-[#6B6257]">{todaysScripture.formattedDate}</p>
+                </div>
+                <div>
+                  <a
+                    href="#daily-scripture"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToHash('#daily-scripture');
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-medium tracking-[0.03em] bg-[#1C1917] text-[#FAF5E9] hover:bg-[#332E29] transition-colors whitespace-nowrap"
+                  >
+                    <span>Read Today’s Verse</span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </a>
+                </div>
+              </div>
+
+              {/* KJV Bible */}
+              <div className="p-7 md:p-8 flex flex-col justify-between gap-6">
+                <div>
+                  <div className="flex items-center gap-2 text-xs tracking-[0.12em] text-[#7F5E10]">
+                    <BookMarked className="w-4 h-4 shrink-0" />
+                    <span>Full 66 Books · Free Reading</span>
+                  </div>
+                  <h3 className="mt-3 font-display text-xl tracking-[0.03em] text-[#1C1917]">
+                    KJV Bible Reader
+                  </h3>
+                  <p className="mt-2.5 text-sm leading-relaxed text-[#443E37]">
+                    Read the Old and New Testaments chapter by chapter, highlight verses in four
+                    colours, and keep private study notes saved on your device.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigateToHash(`#bible?ref=${encodeURIComponent('1 Chronicles 4:10')}`)
+                    }
+                    className="mt-2.5 text-xs font-medium text-[#7F5E10] underline underline-offset-4 decoration-[#7F5E10]/40 hover:decoration-[#7F5E10] cursor-pointer"
+                  >
+                    Jump to 2027 Theme: 1 Chronicles 4:10
+                  </button>
+                </div>
+                <div>
+                  <a
+                    href="#bible"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToHash('#bible');
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-medium tracking-[0.03em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors whitespace-nowrap"
+                  >
+                    <span>Open KJV Bible</span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </a>
+                </div>
+              </div>
+
+              {/* Private Prayer Request */}
+              <div className="p-7 md:p-8 flex flex-col justify-between gap-6">
+                <div>
+                  <div className="flex items-center gap-2 text-xs tracking-[0.12em] text-[#7F5E10]">
+                    <HeartHandshake className="w-4 h-4 shrink-0" />
+                    <span>Strictly Confidential</span>
+                  </div>
+                  <h3 className="mt-3 font-display text-xl tracking-[0.03em] text-[#1C1917]">
+                    Send a Prayer Request
+                  </h3>
+                  <p className="mt-2.5 text-sm leading-relaxed text-[#443E37]">
+                    Share any burden, thanksgiving, or need privately with Minister Joel Mugalya
+                    and the intercession team. Requests are never published on the website.
+                  </p>
+                </div>
+                <div>
+                  <a
+                    href="#prayer-request"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToHash('#prayer-request');
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-medium tracking-[0.03em] bg-[#1C1917] text-[#FAF5E9] hover:bg-[#332E29] transition-colors whitespace-nowrap"
+                  >
+                    <span>Send Prayer Request</span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </a>
+                </div>
               </div>
             </div>
           </div>
@@ -980,6 +1155,16 @@ export default function App() {
               className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
             >
               Daily Scripture
+            </a>
+            <a
+              href="#bible"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateToHash('#bible');
+              }}
+              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+            >
+              KJV Bible
             </a>
             <a
               href="#prayer-request"

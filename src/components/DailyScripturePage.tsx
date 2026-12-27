@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -25,72 +26,24 @@ import {
   downloadScriptureImage,
   shareOrDownloadScriptureImage,
 } from '../utils/renderScriptureImage';
-import bgMon from '../assets/images/scripture_bg_mon_1798319704344.jpg';
-import bgTue from '../assets/images/scripture_bg_tue_1798319705030.jpg';
-import bgWed from '../assets/images/scripture_bg_wed_1798319705492.jpg';
-import bgThu from '../assets/images/scripture_bg_thu_1798319706900.jpg';
-import bgFri from '../assets/images/scripture_bg_fri_1798319706708.jpg';
-import bgSat from '../assets/images/scripture_bg_sat_1798319706491.jpg';
-
-const OFFICIAL_SITE_URL = 'https://the-great-awakening.fellowship-c.workers.dev';
+import {
+  buildVerseDeepLinkUrl,
+  getPublicSiteBaseUrl,
+  WEEKLY_BACKDROPS,
+} from '../data/scriptureDesigns';
 
 interface DailyScripturePageProps {
   isAdmin: boolean;
   onBack: () => void;
   onOpenPrayerRequest: () => void;
+  onOpenBible?: (ref: string) => void;
 }
-
-interface DailyBackdropConfig {
-  dayName: string;
-  image?: string;
-  isEmblemSanctuary?: boolean;
-  scrimClass: string;
-}
-
-// 7 distinct weekly backdrops keyed by Sunday(0) – Saturday(6) so every backdrop is used once per week.
-const WEEKLY_BACKDROPS: Record<number, DailyBackdropConfig> = {
-  0: {
-    dayName: 'Sunday',
-    isEmblemSanctuary: true,
-    scrimClass:
-      'bg-[radial-gradient(circle_at_center,rgba(212,175,55,0.12)_0%,rgba(7,7,5,0.72)_58%,rgba(5,5,4,0.92)_100%)]',
-  },
-  1: {
-    dayName: 'Monday',
-    image: bgMon,
-    scrimClass: 'bg-gradient-to-b from-[#070705]/70 via-[#070705]/52 to-[#070705]/82',
-  },
-  2: {
-    dayName: 'Tuesday',
-    image: bgTue,
-    scrimClass: 'bg-gradient-to-b from-[#07090F]/72 via-[#07090F]/56 to-[#070705]/84',
-  },
-  3: {
-    dayName: 'Wednesday',
-    image: bgWed,
-    scrimClass: 'bg-gradient-to-b from-[#0A0806]/68 via-[#0A0806]/58 to-[#070705]/84',
-  },
-  4: {
-    dayName: 'Thursday',
-    image: bgThu,
-    scrimClass: 'bg-gradient-to-b from-[#070705]/72 via-[#070705]/52 to-[#070705]/78',
-  },
-  5: {
-    dayName: 'Friday',
-    image: bgFri,
-    scrimClass: 'bg-gradient-to-b from-[#080A0A]/72 via-[#080A0A]/58 to-[#070705]/84',
-  },
-  6: {
-    dayName: 'Saturday',
-    image: bgSat,
-    scrimClass: 'bg-gradient-to-b from-[#080807]/72 via-[#080807]/58 to-[#070705]/84',
-  },
-};
 
 export function DailyScripturePage({
   isAdmin,
   onBack,
   onOpenPrayerRequest,
+  onOpenBible,
 }: DailyScripturePageProps) {
   const [now, setNow] = useState<Date>(() => new Date());
   const [adminOffset, setAdminOffset] = useState<number>(0);
@@ -130,27 +83,21 @@ export function DailyScripturePage({
     [now, effectiveOffset]
   );
 
+  // Daily Scripture always uses the locked image provided for that specific day.
   const backdrop = WEEKLY_BACKDROPS[weekday] ?? WEEKLY_BACKDROPS[0];
 
-  // Always advertise our official public website link
-  const homeUrl = useMemo(() => {
-    if (
-      typeof window !== 'undefined' &&
-      !window.location.origin.startsWith('http://localhost') &&
-      !window.location.origin.startsWith('http://127.') &&
-      !window.location.hostname.endsWith('.run.app')
-    ) {
-      return `${window.location.origin}${window.location.pathname}`;
-    }
-    return `${OFFICIAL_SITE_URL}/`;
-  }, []);
-
-  const shareUrl = `${homeUrl}#daily-scripture`;
+  // Always advertise our official public website link + direct verse link
+  const homeUrl = useMemo(() => getPublicSiteBaseUrl(), []);
+  const verseUrl = useMemo(
+    () => buildVerseDeepLinkUrl(homeUrl, verse.ref),
+    [homeUrl, verse.ref]
+  );
+  const dailyPageUrl = `${homeUrl}#daily-scripture`;
 
   const shareText = useMemo(
     () =>
-      `Daily Scripture (${formattedDate}) — ${FELLOWSHIP_META.fullTitle}\n\n"${verse.text}"\n— ${verse.ref} (KJV)\n\nRead daily Scripture & join our fellowship:\n${shareUrl}\nWebsite: ${homeUrl}`,
-    [formattedDate, verse, shareUrl, homeUrl]
+      `Daily Scripture (${formattedDate}) — ${FELLOWSHIP_META.fullTitle}\n\n"${verse.text}"\n— ${verse.ref} (KJV)\n\nRead this verse directly:\n${verseUrl}\nDaily Scripture: ${dailyPageUrl}`,
+    [formattedDate, verse, verseUrl, dailyPageUrl]
   );
 
   const whatsappHref = useMemo(
@@ -173,8 +120,8 @@ export function DailyScripturePage({
       try {
         await navigator.share({
           title: `Daily Scripture — ${verse.ref} | ${FELLOWSHIP_META.shortTitle}`,
-          text: `"${verse.text}" — ${verse.ref} (KJV)\n\n${FELLOWSHIP_META.fullTitle} — ${homeUrl}`,
-          url: shareUrl,
+          text: `"${verse.text}" — ${verse.ref} (KJV)\n\nRead this verse directly:\n${verseUrl}\n${FELLOWSHIP_META.fullTitle}`,
+          url: verseUrl,
         });
         return;
       } catch {
@@ -194,6 +141,7 @@ export function DailyScripturePage({
         formattedDate,
         dayName: backdrop.dayName,
         siteUrl: homeUrl,
+        shareUrl: verseUrl,
         backgroundImageUrl: backdrop.image,
         isEmblemSanctuary: backdrop.isEmblemSanctuary,
       });
@@ -221,6 +169,7 @@ export function DailyScripturePage({
         formattedDate,
         dayName: backdrop.dayName,
         siteUrl: homeUrl,
+        shareUrl: verseUrl,
         backgroundImageUrl: backdrop.image,
         isEmblemSanctuary: backdrop.isEmblemSanctuary,
       });
@@ -464,7 +413,7 @@ export function DailyScripturePage({
               )}
 
               <p className="text-[11px] tracking-[0.12em] uppercase text-[#CFC7B6]/70">
-                {backdrop.dayName} Edition · Arise · Revive · Impact
+                {backdrop.label} · Arise · Revive · Impact
               </p>
             </div>
           </article>
@@ -479,8 +428,21 @@ export function DailyScripturePage({
                 Read {verse.ref} in Your Preferred Version
               </h2>
               <p className="mt-2 text-xs sm:text-sm leading-relaxed text-[#575049]">
-                Tap any translation below to open {verse.ref} directly on Bible Gateway.
+                Read inside our built-in KJV Bible with highlights &amp; personal notes, or tap any
+                translation below to open {verse.ref} on Bible Gateway.
               </p>
+              {onOpenBible && (
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={() => onOpenBible(verse.ref)}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs uppercase tracking-[0.06em] font-medium bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-[#EED486]" />
+                    Read {verse.ref} in KJV Bible
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 gap-3">
