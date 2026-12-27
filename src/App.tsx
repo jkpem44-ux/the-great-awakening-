@@ -320,7 +320,11 @@ export default function App() {
 
   return (
     <div id="top" className="min-h-screen bg-[#070705] text-[#1C1917]">
-      <Navbar onOpenBooklet={() => setPdfOpen(true)} />
+      <Navbar
+        onOpenBooklet={() => setPdfOpen(true)}
+        isAdmin={isAdmin}
+        onOpenAdmin={() => setAdminOpen(true)}
+      />
 
       <main>
         {/* Sanctuary Hero — Seamless obsidian backdrop matching the exact PDF cover emblem */}

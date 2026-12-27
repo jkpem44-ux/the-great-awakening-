@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Menu, X } from 'lucide-react';
+import { Lock, Menu, X } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 
 interface NavbarProps {
   onOpenBooklet: () => void;
+  isAdmin?: boolean;
+  onOpenAdmin?: () => void;
 }
 
 const NAV_LINKS = [
@@ -19,7 +21,7 @@ const MOBILE_EXTRA_LINKS = [
   { href: '#prayer-request', label: 'Prayer Request' },
 ];
 
-export function Navbar({ onOpenBooklet }: NavbarProps) {
+export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarProps) {
   const [scrollProgress, setScrollProgress] = useState(0);
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -121,6 +123,29 @@ export function Navbar({ onOpenBooklet }: NavbarProps) {
               {link.label}
             </a>
           ))}
+          {isAdmin && (
+            <>
+              <a
+                href="#devotions"
+                onClick={() => setMobileOpen(false)}
+                className="flex items-center justify-between h-11 text-sm tracking-[0.06em] text-[#EED486] hover:text-white border-b border-white/5"
+              >
+                <span>Devotions</span>
+                <Lock className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0" />
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onOpenAdmin?.();
+                }}
+                className="w-full flex items-center justify-between h-11 text-sm tracking-[0.06em] text-[#EED486] hover:text-white border-b border-white/5 cursor-pointer text-left"
+              >
+                <span>Admin Desk</span>
+                <Lock className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0" />
+              </button>
+            </>
+          )}
           <div className="pt-4">
             <button
               type="button"
