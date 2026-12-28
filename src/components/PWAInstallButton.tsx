@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Copy,
@@ -17,7 +18,7 @@ interface PWAInstallButtonProps {
   label?: string;
 }
 
-const APP_SHORT_NAME = 'Awakening';
+const APP_SHORT_NAME = FELLOWSHIP_META.appShortName;
 const APP_ICON_URL = '/pwa-192x192.png';
 
 export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButtonProps) {
@@ -26,6 +27,15 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
   const [copiedLink, setCopiedLink] = useState(false);
 
   // Only hide the install trigger when the app is already running installed on the home screen
+  useEffect(() => {
+    if (!showGuide) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowGuide(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showGuide]);
+
   if (isInstalled) {
     return null;
   }
@@ -54,10 +64,10 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
   const buttonText =
     label ??
     (variant === 'hero'
-      ? 'Install App — Free'
+      ? `Download ${APP_SHORT_NAME} App`
       : variant === 'card'
-        ? 'Install Web App'
-        : 'Install App');
+        ? 'Download App'
+        : 'Download App');
 
   let buttonClass =
     'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium tracking-[0.04em] border border-[#D4AF37]/55 text-[#F5E7BA] bg-[#D4AF37]/10 hover:bg-[#D4AF37]/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer';
@@ -84,16 +94,18 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
         <span>{buttonText}</span>
       </button>
 
-      {showGuide && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Install ${FELLOWSHIP_META.fullTitle} app`}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowGuide(false);
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4"
-        >
+      {showGuide &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Download ${FELLOWSHIP_META.fullTitle} app`}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowGuide(false);
+            }}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 backdrop-blur-xs p-4"
+          >
           <div className="w-full max-w-md bg-[#0C0B08] border border-[#D4AF37]/50 text-[#FAF5E9] p-6 space-y-5 shadow-2xl">
             {/* Branded App Header */}
             <div className="flex items-start justify-between gap-3">
@@ -240,8 +252,9 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
               Got It
             </button>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </>
   );
 }

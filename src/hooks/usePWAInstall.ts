@@ -5,58 +5,86 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+// Module-level store so every Install/Download button and the floating prompt bar
+// receive the beforeinstallprompt event even if they mount after it fires.
+let sharedDeferredPrompt: BeforeInstallPromptEvent | null = null;
+let sharedInstalled = false;
+let listenersAttached = false;
+const subscribers = new Set<() => void>();
+
+function notifySubscribers() {
+  subscribers.forEach((cb) => cb());
+}
+
+function detectStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+  );
+}
+
+function ensureGlobalListeners() {
+  if (typeof window === 'undefined' || listenersAttached) return;
+  listenersAttached = true;
+  sharedInstalled = detectStandalone();
+
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    sharedDeferredPrompt = e as BeforeInstallPromptEvent;
+    notifySubscribers();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    sharedInstalled = true;
+    sharedDeferredPrompt = null;
+    notifySubscribers();
+  });
+}
+
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [, forceUpdate] = useState(0);
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
   const [isInAppBrowser, setIsInAppBrowser] = useState(false);
 
   useEffect(() => {
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(isStandalone);
+    ensureGlobalListeners();
+    sharedInstalled = detectStandalone();
 
     const userAgent = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(userAgent));
     setIsAndroid(/android/.test(userAgent));
-    setIsInAppBrowser(/whatsapp|fban|fbav|instagram|tiktok|bytedancewebview|snapchat|line\//.test(userAgent));
+    setIsInAppBrowser(
+      /whatsapp|fban|fbav|instagram|tiktok|bytedancewebview|snapchat|line\//.test(userAgent)
+    );
 
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    const handleAppInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
+    const onStoreChange = () => forceUpdate((n) => n + 1);
+    subscribers.add(onStoreChange);
+    // Sync immediately in case the prompt fired right before mount
+    onStoreChange();
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      subscribers.delete(onStoreChange);
     };
   }, []);
 
   const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+    if (!sharedDeferredPrompt) return false;
+    await sharedDeferredPrompt.prompt();
+    const { outcome } = await sharedDeferredPrompt.userChoice;
     if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
+      sharedInstalled = true;
+      sharedDeferredPrompt = null;
+      notifySubscribers();
       return true;
     }
     return false;
   };
 
   return {
-    isInstallable: Boolean(deferredPrompt),
-    isInstalled,
+    isInstallable: Boolean(sharedDeferredPrompt),
+    isInstalled: sharedInstalled,
     isIOS,
     isAndroid,
     isInAppBrowser,

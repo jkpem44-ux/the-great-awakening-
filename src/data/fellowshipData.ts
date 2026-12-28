@@ -30,6 +30,7 @@ const WHATSAPP_PREFILLED_TEXT =
 export const FELLOWSHIP_META = {
   fullTitle: 'The Great Awakening Fellowship',
   shortTitle: 'Great Awakening',
+  appShortName: 'GA Fellowship',
   year: CURRENT_YEAR,
   motto: ['Arise', 'Revive', 'Impact'],
   scriptureQuote: 'I will pour out my Spirit on all people...',

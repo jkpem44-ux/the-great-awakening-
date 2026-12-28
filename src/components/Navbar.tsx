@@ -98,7 +98,8 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
               className="w-full h-full object-cover object-top scale-[1.36] origin-[50%_4%]"
             />
           </span>
-          <span>{FELLOWSHIP_META.shortTitle}</span>
+          <span className="sm:hidden">{FELLOWSHIP_META.appShortName}</span>
+          <span className="hidden sm:inline">{FELLOWSHIP_META.shortTitle}</span>
         </a>
 
         {/* Zone 2: Direct single-line navigation links + Fellowship section dropdown */}
@@ -190,10 +191,13 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
           )}
         </nav>
 
-        {/* Zone 3: Install App (when eligible) + 1 primary action */}
+        {/* Zone 3: Always-visible Download/Install App (mobile + desktop) + 1 primary action */}
         <div className="flex items-center gap-2 shrink-0">
+          <div className="lg:hidden">
+            <PWAInstallButton variant="compact" label="Get App" />
+          </div>
           <div className="hidden lg:flex">
-            <PWAInstallButton variant="compact" />
+            <PWAInstallButton variant="compact" label="Download App" />
           </div>
           <button
             type="button"

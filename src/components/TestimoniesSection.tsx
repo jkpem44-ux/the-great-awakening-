@@ -95,11 +95,11 @@ export function TestimoniesSection({
   return (
     <section
       id="testimonies"
-      className="bg-[#F3EFE6] text-[#1C1917] py-16 md:py-20 border-t border-[#E4DDD0] scroll-mt-16"
+      className="bg-[#F3EFE6] text-[#1C1917] py-10 md:py-12 border-t border-[#E4DDD0] scroll-mt-16"
     >
       <div className="max-w-6xl mx-auto px-6 md:px-10">
         {/* Compact header + filter tabs */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-7 border-b border-[#D9D1C2]">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-[#D9D1C2]">
           <div className="max-w-xl">
             <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
               Living Witnesses · Tap Any Story to Read
@@ -165,13 +165,13 @@ export function TestimoniesSection({
         </div>
 
         {/* Interactive compact card grid */}
-        <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="mt-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {visibleItems.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setOpenId(item.id)}
-              className="group text-left bg-[#FAF8F3] border border-[#D9D1C2] hover:border-[#7F5E10] p-5 sm:p-6 flex flex-col justify-between gap-4 transition-colors cursor-pointer"
+              className="group text-left bg-[#FAF8F3] border border-[#D9D1C2] hover:border-[#7F5E10] p-4 sm:p-5 flex flex-col justify-between gap-3 transition-colors cursor-pointer"
             >
               <div className="space-y-3">
                 <div className="flex items-center gap-3">
@@ -207,7 +207,7 @@ export function TestimoniesSection({
         </div>
 
         {/* Compact Record Your Testimony bar */}
-        <div className="mt-8 bg-[#FAF8F3] border border-[#D4AF37]/45 px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="mt-5 bg-[#FAF8F3] border border-[#D4AF37]/45 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <h3 className="font-display text-lg tracking-[0.03em] text-[#1C1917]">
               Has God touched your life in the fellowship?

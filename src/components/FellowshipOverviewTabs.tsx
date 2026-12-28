@@ -68,7 +68,7 @@ export function FellowshipOverviewTabs({
     <section
       id="about"
       aria-labelledby="fellowship-hub-title"
-      className="bg-[#FAF8F3] text-[#1C1917] py-16 md:py-20 border-t border-[#E4DDD0] scroll-mt-16"
+      className="bg-[#FAF8F3] text-[#1C1917] py-10 md:py-12 border-t border-[#E4DDD0] scroll-mt-16"
     >
       {/* Hidden anchor markers so every existing section link (#story, #leadership, #video) lands here smoothly */}
       <span id="story" className="block -mt-20 pt-20 pointer-events-none" aria-hidden="true" />
@@ -77,7 +77,7 @@ export function FellowshipOverviewTabs({
 
       <div className="max-w-6xl mx-auto px-6 md:px-10">
         {/* Heading + interactive tab bar */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-7 border-b border-[#D9D1C2]">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-[#D9D1C2]">
           <div>
             <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
               Inside the Fellowship · Explore Our Heart
@@ -121,7 +121,7 @@ export function FellowshipOverviewTabs({
 
         {/* Tab 1: Who We Are & Vision */}
         {activeTab === 'about' && (
-          <div className="pt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+          <div className="pt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
             <div className="lg:col-span-7 space-y-5">
               <h3 className="font-display text-xl md:text-2xl tracking-[0.03em] text-[#1C1917]">
                 {WHO_WE_ARE.heading}
@@ -197,7 +197,7 @@ export function FellowshipOverviewTabs({
 
         {/* Tab 2: Our Story (Interactive 01 / 02 / 03 Accordion) */}
         {activeTab === 'story' && (
-          <div className="pt-8 divide-y divide-[#D9D1C2] border-b border-[#D9D1C2]">
+          <div className="pt-5 divide-y divide-[#D9D1C2] border-b border-[#D9D1C2]">
             {ORIGIN_SECTIONS.map((item, idx) => {
               const isOpen = expandedStoryIdx === idx;
               return (
@@ -235,7 +235,7 @@ export function FellowshipOverviewTabs({
 
         {/* Tab 3: Impact & Leadership */}
         {activeTab === 'leadership' && (
-          <div className="pt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="pt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
             <div className="lg:col-span-7 space-y-6">
               <div>
                 <p className="text-xs tracking-[0.12em] text-[#7F5E10]">Fruit &amp; Awakening</p>
@@ -286,7 +286,7 @@ export function FellowshipOverviewTabs({
 
         {/* Tab 4: Welcome Film */}
         {activeTab === 'video' && (
-          <div className="pt-8 max-w-4xl mx-auto">
+          <div className="pt-6 max-w-3xl mx-auto">
             <div className="bg-[#070705] p-2 sm:p-3 border border-[#D4AF37]/35">
               <video
                 src={FELLOWSHIP_META.introVideoUrl}

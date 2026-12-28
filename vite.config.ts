@@ -22,7 +22,7 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           name: 'The Great Awakening Fellowship',
-          short_name: 'Awakening',
+          short_name: 'GA Fellowship',
           description:
             'Arise, Revive, Impact — Daily Scripture, multi-version Bible with Study notes, prayer requests & fellowship (Joel 2:28).',
           theme_color: '#070705',
@@ -54,6 +54,9 @@ export default defineConfig(() => {
         workbox: {
           // Only precache the lightweight app shell (never the 51MB public/assets folder)
           globPatterns: ['**/*.{js,css,html,woff2}'],
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/privacy\.html$/, /^\/terms\.html$/],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
