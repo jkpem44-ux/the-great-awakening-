@@ -34,16 +34,32 @@ import {
 const GUEST_PREF_KEY = 'ga_member_guest_mode_v1';
 
 const VALID_HIGHLIGHT_COLORS: readonly HighlightColor[] = [
+  'yellow',
   'gold',
   'amber',
-  'sage',
-  'teal',
-  'sky',
-  'indigo',
-  'lavender',
-  'rose',
+  'orange',
   'peach',
+  'coral',
+  'red',
+  'rose',
+  'pink',
+  'magenta',
+  'lavender',
+  'purple',
+  'indigo',
+  'navy',
+  'blue',
+  'sky',
+  'aqua',
+  'teal',
+  'mint',
+  'green',
+  'lime',
+  'sage',
+  'olive',
+  'brown',
   'stone',
+  'gray',
 ];
 
 const VALID_FONT_SIZES: readonly BibleFontSize[] = ['sm', 'md', 'lg', 'xl'];

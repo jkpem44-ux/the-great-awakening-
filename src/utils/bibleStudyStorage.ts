@@ -1,14 +1,30 @@
 export type HighlightColor =
+  | 'yellow'
   | 'gold'
   | 'amber'
-  | 'sage'
-  | 'teal'
-  | 'sky'
-  | 'indigo'
-  | 'lavender'
-  | 'rose'
+  | 'orange'
   | 'peach'
-  | 'stone';
+  | 'coral'
+  | 'red'
+  | 'rose'
+  | 'pink'
+  | 'magenta'
+  | 'lavender'
+  | 'purple'
+  | 'indigo'
+  | 'navy'
+  | 'blue'
+  | 'sky'
+  | 'aqua'
+  | 'teal'
+  | 'mint'
+  | 'green'
+  | 'lime'
+  | 'sage'
+  | 'olive'
+  | 'brown'
+  | 'stone'
+  | 'gray';
 export type BibleFontSize = 'sm' | 'md' | 'lg' | 'xl';
 export type BibleReadingTheme = 'parchment' | 'night';
 

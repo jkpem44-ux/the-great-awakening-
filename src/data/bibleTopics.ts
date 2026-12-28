@@ -390,9 +390,14 @@ export const BIBLE_TOPICS: BibleTopicEntry[] = [
   },
 ];
 
+function hasWholePhrase(text: string, phrase: string): boolean {
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\b${escaped}\\b`, 'i').test(text);
+}
+
 /**
  * Matches a user's natural-language query or alternate phrasing against our
- * curated topical Scripture guide and ranks the best matches.
+ * curated topical Scripture guide and ranks the best matches with whole-word precision.
  */
 export function matchBibleTopics(rawQuery: string): BibleTopicEntry[] {
   const q = rawQuery
@@ -409,20 +414,29 @@ export function matchBibleTopics(rawQuery: string): BibleTopicEntry[] {
   for (const topic of BIBLE_TOPICS) {
     let score = 0;
     const titleLower = topic.title.toLowerCase();
-    if (titleLower.includes(q)) score += 8;
+    if (hasWholePhrase(titleLower, q)) score += 10;
 
     for (const kw of topic.keywords) {
-      if (q === kw) score += 12;
-      else if (q.includes(kw)) score += 6;
-      else if (words.some((w) => w.length >= 4 && (kw.startsWith(w) || w.startsWith(kw)))) {
+      if (q === kw) {
+        score += 14;
+      } else if (kw.includes(' ')) {
+        if (hasWholePhrase(q, kw)) score += 9;
+      } else if (hasWholePhrase(q, kw)) {
+        score += 8;
+      } else if (
+        words.some(
+          (w) =>
+            w.length >= 4 &&
+            Math.abs(w.length - kw.length) <= 4 &&
+            (kw.startsWith(w) || w.startsWith(kw))
+        )
+      ) {
         score += 4;
-      } else if (words.some((w) => kw === w)) {
-        score += 5;
       }
     }
 
     for (const w of words) {
-      if (w.length >= 3 && titleLower.includes(w)) score += 2;
+      if (w.length >= 3 && hasWholePhrase(titleLower, w)) score += 3;
     }
 
     if (score >= 4) {
@@ -432,6 +446,6 @@ export function matchBibleTopics(rawQuery: string): BibleTopicEntry[] {
 
   return scored
     .sort((a, b) => b.score - a.score)
-    .slice(0, 4)
+    .slice(0, 6)
     .map((item) => item.topic);
 }

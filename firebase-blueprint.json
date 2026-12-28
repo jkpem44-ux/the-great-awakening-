@@ -452,7 +452,7 @@
         },
         "color": {
           "type": "string",
-          "enum": ["gold", "amber", "sage", "teal", "sky", "indigo", "lavender", "rose", "peach", "stone"]
+          "enum": ["yellow", "gold", "amber", "orange", "peach", "coral", "red", "rose", "pink", "magenta", "lavender", "purple", "indigo", "navy", "blue", "sky", "aqua", "teal", "mint", "green", "lime", "sage", "olive", "brown", "stone", "gray"]
         },
         "updatedAt": {
           "type": "string",

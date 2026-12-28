@@ -62,8 +62,11 @@ import {
   fetchChapterCommentary,
   fetchChapterCrossReferences,
   fetchVerseSnippet,
+  RELATED_FILTER_OPTIONS,
+  selectDiverseRelatedRefs,
   type BibleChapterData,
   type CrossReferenceItem,
+  type RelatedFilterMode,
   type StudyNoteEntry,
 } from '../utils/bibleService';
 import {
@@ -160,6 +163,9 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
   const [chapterCommentary, setChapterCommentary] = useState<StudyNoteEntry[]>([]);
   const [loadingCommentary, setLoadingCommentary] = useState(false);
   const [inlineStudyOpen, setInlineStudyOpen] = useState(true);
+  const [inlineCardTab, setInlineCardTab] = useState<'study' | 'related'>('study');
+  const [relatedFilter, setRelatedFilter] = useState<RelatedFilterMode>('balanced');
+  const [inlineShowAllRelated, setInlineShowAllRelated] = useState(false);
   const [footerSnippets, setFooterSnippets] = useState<Record<string, string>>({});
 
   const [noteModalOpen, setNoteModalOpen] = useState(false);
@@ -383,25 +389,76 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
     };
   }, [shouldLoadCommentary, commentaryId, location.book, location.chapter]);
 
-  // Compute bottom-of-chapter "Further Study / Related Passages"
+  // Reset inline related expansion when verse selection, chapter, or filter changes
+  useEffect(() => {
+    setInlineShowAllRelated(false);
+  }, [location.book, location.chapter, selectedVerses.join(','), relatedFilter]);
+
+  // Compute merged, unique related scriptures for the currently tapped verse(s)
+  const inlineRelatedAll = useMemo(() => {
+    if (selectedVerses.length === 0) return [];
+    const dedupe = new Map<string, CrossReferenceItem>();
+    for (const v of selectedVerses) {
+      for (const item of crossRefs.get(v) ?? []) {
+        const k = `${item.book}|${item.chapter}|${item.verse}`;
+        const existing = dedupe.get(k);
+        if (!existing || item.score > existing.score) {
+          dedupe.set(k, item);
+        }
+      }
+    }
+    return Array.from(dedupe.values());
+  }, [crossRefs, selectedVerses]);
+
+  const inlineRelatedFiltered = useMemo(
+    () => selectDiverseRelatedRefs(inlineRelatedAll, relatedFilter),
+    [inlineRelatedAll, relatedFilter]
+  );
+
+  // Compute bottom-of-chapter "Further Study / Connected Scriptures" with precision + diversity
   const chapterRelatedGroups = useMemo(() => {
-    const groups: Array<{ sourceVerse: number; refs: CrossReferenceItem[] }> = [];
+    const groups: Array<{ sourceVerse: number; refs: CrossReferenceItem[]; totalForVerse: number }> = [];
     const sorted = Array.from(crossRefs.entries())
-      .sort((a, b) => b[1].length - a[1].length)
-      .slice(0, 4)
-      .sort((a, b) => a[0] - b[0]);
-    for (const [v, refs] of sorted) {
-      groups.push({ sourceVerse: v, refs: refs.slice(0, 3) });
+      .map(([v, refs]) => {
+        const filtered = selectDiverseRelatedRefs(refs, relatedFilter, 4);
+        const peakScore = filtered[0]?.score ?? 0;
+        const rank = peakScore + filtered.length * 18;
+        return { v, refs: filtered, totalForVerse: refs.length, rank };
+      })
+      .filter((entry) => entry.refs.length > 0)
+      .sort((a, b) => b.rank - a.rank)
+      .slice(0, 6)
+      .sort((a, b) => a.v - b.v);
+
+    for (const entry of sorted) {
+      groups.push({
+        sourceVerse: entry.v,
+        refs: entry.refs,
+        totalForVerse: entry.totalForVerse,
+      });
     }
     return groups;
-  }, [crossRefs]);
+  }, [crossRefs, relatedFilter]);
 
+  // Lazy-fetch scripture preview snippets for ALL visible footer cards AND inline related cards
   useEffect(() => {
     let active = true;
-    const flat = chapterRelatedGroups.flatMap((g) => g.refs).slice(0, 6);
-    for (const refItem of flat) {
+    const footerFlat = chapterRelatedGroups.flatMap((g) => g.refs);
+    const inlineFlat =
+      inlineCardTab === 'related'
+        ? inlineRelatedFiltered.slice(0, inlineShowAllRelated ? 30 : 8)
+        : [];
+    const seen = new Set<string>();
+    const combined: CrossReferenceItem[] = [];
+    for (const refItem of [...inlineFlat, ...footerFlat]) {
       const k = `${version.id}|${refItem.ref}`;
-      if (footerSnippets[k] !== undefined) continue;
+      if (seen.has(k) || footerSnippets[k] !== undefined) continue;
+      seen.add(k);
+      combined.push(refItem);
+    }
+
+    for (const refItem of combined) {
+      const k = `${version.id}|${refItem.ref}`;
       void fetchVerseSnippet(
         version.id,
         refItem.book,
@@ -417,7 +474,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chapterRelatedGroups, version.id]);
+  }, [chapterRelatedGroups, inlineRelatedFiltered, inlineCardTab, inlineShowAllRelated, version.id]);
 
   // Scroll to target verse when jumping from search/deep-link/cross-ref
   useEffect(() => {
@@ -1597,37 +1654,70 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                                           : 'bg-[#FAF8F3] border-[#E4DDD0] border-l-[#D4AF37] text-[#1C1917]'
                                       }`}
                                     >
-                                      <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <span className="inline-flex items-center gap-1.5 font-display text-[11px] tracking-[0.1em] uppercase text-[#B08A24]">
-                                          <BookText className="w-3.5 h-3.5" />
-                                          {selectedRefLabel} · Notes &amp; Commentary
-                                        </span>
-                                        <div className="flex items-center gap-2">
-                                          <select
-                                            aria-label="Study Bible edition"
-                                            value={commentaryId}
-                                            onChange={(e) =>
-                                              updateUiPrefs((prev) => ({
-                                                ...prev,
-                                                preferredCommentary: e.target.value,
-                                              }))
-                                            }
-                                            className={`px-2 py-1 text-[11px] border focus:outline-none focus:border-[#D4AF37] cursor-pointer ${
-                                              isNight
-                                                ? 'bg-[#1C1912] border-[#332E26] text-[#EED486]'
-                                                : 'bg-white border-[#D9D1C2] text-[#1C1917]'
+                                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D4AF37]/20">
+                                        <div className="flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => setInlineCardTab('study')}
+                                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium border transition-colors cursor-pointer touch-manipulation ${
+                                              inlineCardTab === 'study'
+                                                ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907]'
+                                                : isNight
+                                                ? 'border-[#332E26] text-[#CFC7B6] hover:border-[#D4AF37]'
+                                                : 'bg-white border-[#D9D1C2] text-[#4E463B] hover:border-[#D4AF37]'
                                             }`}
                                           >
-                                            {STUDY_COMMENTARIES.map((c) => (
-                                              <option key={c.id} value={c.id}>
-                                                {c.shortName}
-                                              </option>
-                                            ))}
-                                          </select>
+                                            <BookText className="w-3 h-3" />
+                                            <span>Notes &amp; Study</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setInlineCardTab('related')}
+                                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium border transition-colors cursor-pointer touch-manipulation ${
+                                              inlineCardTab === 'related'
+                                                ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907]'
+                                                : isNight
+                                                ? 'border-[#332E26] text-[#CFC7B6] hover:border-[#D4AF37]'
+                                                : 'bg-white border-[#D9D1C2] text-[#4E463B] hover:border-[#D4AF37]'
+                                            }`}
+                                          >
+                                            <Compass className="w-3 h-3" />
+                                            <span>
+                                              Related
+                                              {inlineRelatedAll.length > 0
+                                                ? ` (${inlineRelatedAll.length})`
+                                                : ''}
+                                            </span>
+                                          </button>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                          {inlineCardTab === 'study' && (
+                                            <select
+                                              aria-label="Study Bible edition"
+                                              value={commentaryId}
+                                              onChange={(e) =>
+                                                updateUiPrefs((prev) => ({
+                                                  ...prev,
+                                                  preferredCommentary: e.target.value,
+                                                }))
+                                              }
+                                              className={`px-2 py-1 text-[11px] border focus:outline-none focus:border-[#D4AF37] cursor-pointer ${
+                                                isNight
+                                                  ? 'bg-[#1C1912] border-[#332E26] text-[#EED486]'
+                                                  : 'bg-white border-[#D9D1C2] text-[#1C1917]'
+                                              }`}
+                                            >
+                                              {STUDY_COMMENTARIES.map((c) => (
+                                                <option key={c.id} value={c.id}>
+                                                  {c.shortName}
+                                                </option>
+                                              ))}
+                                            </select>
+                                          )}
                                           <button
                                             type="button"
                                             onClick={() => setInlineStudyOpen(false)}
-                                            aria-label="Hide inline commentary"
+                                            aria-label="Hide inline study and related verses"
                                             className={`text-[11px] hover:text-[#D4AF37] cursor-pointer ${muted}`}
                                           >
                                             Hide
@@ -1635,82 +1725,201 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                                         </div>
                                       </div>
 
-                                      {/* Personal Note(s) saved by the reader */}
-                                      {inlineNotes.length > 0 && (
-                                        <div className="space-y-2">
-                                          {inlineNotes.map((pn) => (
-                                            <div
-                                              key={pn.key}
-                                              className={`p-2.5 border space-y-1 ${
-                                                isNight
-                                                  ? 'bg-[#201A10] border-[#D4AF37]/40'
-                                                  : 'bg-[#FFF9E8] border-[#D4AF37]/55'
-                                              }`}
+                                      {inlineCardTab === 'study' ? (
+                                        <>
+                                          {/* Personal Note(s) saved by the reader */}
+                                          {inlineNotes.length > 0 && (
+                                            <div className="space-y-2">
+                                              {inlineNotes.map((pn) => (
+                                                <div
+                                                  key={pn.key}
+                                                  className={`p-2.5 border space-y-1 ${
+                                                    isNight
+                                                      ? 'bg-[#201A10] border-[#D4AF37]/40'
+                                                      : 'bg-[#FFF9E8] border-[#D4AF37]/55'
+                                                  }`}
+                                                >
+                                                  <div className="flex items-center justify-between gap-2">
+                                                    <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.1em] font-semibold text-[#B08A24]">
+                                                      <NotebookPen className="w-3 h-3" />
+                                                      My Note ({pn.ref})
+                                                    </span>
+                                                    <button
+                                                      type="button"
+                                                      onClick={openNoteEditor}
+                                                      className="text-[10px] text-[#B08A24] hover:underline cursor-pointer"
+                                                    >
+                                                      Edit
+                                                    </button>
+                                                  </div>
+                                                  <p className="text-xs leading-relaxed whitespace-pre-line">
+                                                    {pn.note}
+                                                  </p>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+
+                                          {/* Study Bible Commentary directly beneath tapped verse */}
+                                          {loadingCommentary ? (
+                                            <div className={`py-2 flex items-center gap-2 text-xs ${muted}`}>
+                                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                                              <span>Loading {activeStudyMeta.shortName} commentary...</span>
+                                            </div>
+                                          ) : inlineStudyEntries.length > 0 ? (
+                                            <div className="space-y-2.5">
+                                              {inlineStudyEntries.map((entry) => (
+                                                <div key={`${commentaryId}-${entry.verse}`} className="space-y-1">
+                                                  <p className={`text-[10px] uppercase tracking-[0.1em] ${muted}`}>
+                                                    {activeStudyMeta.name} · v.{entry.verse}
+                                                  </p>
+                                                  <p className="text-xs sm:text-[13px] leading-[1.7] whitespace-pre-line">
+                                                    {entry.text}
+                                                  </p>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          ) : (
+                                            <p className={`text-xs ${muted}`}>
+                                              No {activeStudyMeta.shortName} commentary specifically for{' '}
+                                              {selectedRefLabel}. Switch edition above or open the full
+                                              Study page.
+                                            </p>
+                                          )}
+
+                                          <div className="pt-1 flex items-center justify-between gap-2 border-t border-[#D4AF37]/20">
+                                            <button
+                                              type="button"
+                                              onClick={openNoteEditor}
+                                              className="text-[11px] text-[#B08A24] hover:underline cursor-pointer"
                                             >
-                                              <div className="flex items-center justify-between gap-2">
-                                                <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.1em] font-semibold text-[#B08A24]">
-                                                  <NotebookPen className="w-3 h-3" />
-                                                  My Note ({pn.ref})
-                                                </span>
+                                              {inlineNotes.length > 0 ? 'Edit Personal Note' : '+ Add Personal Note'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => openSection('study')}
+                                              className="text-[11px] font-medium text-[#B08A24] hover:underline cursor-pointer"
+                                            >
+                                              Open Full Study →
+                                            </button>
+                                          </div>
+                                        </>
+                                      ) : (
+                                        <div className="space-y-2.5">
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap gap-1 pb-0.5">
+                                              {RELATED_FILTER_OPTIONS.map((opt) => (
+                                                <button
+                                                  key={opt.id}
+                                                  type="button"
+                                                  onClick={() => setRelatedFilter(opt.id)}
+                                                  className={`shrink-0 px-2 py-1 text-[10px] border transition-colors cursor-pointer touch-manipulation ${
+                                                    relatedFilter === opt.id
+                                                      ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
+                                                      : isNight
+                                                      ? 'bg-[#1C1912] border-[#332E26] text-[#CFC7B6] hover:border-[#D4AF37]'
+                                                      : 'bg-white border-[#D9D1C2] text-[#4E463B] hover:border-[#D4AF37]'
+                                                  }`}
+                                                >
+                                                  {opt.label}
+                                                </button>
+                                              ))}
+                                            </div>
+                                            {inlineRelatedFiltered.length > 0 && (
+                                              <span className={`text-[10px] tabular-nums shrink-0 ${muted}`}>
+                                                {new Set(inlineRelatedFiltered.map((r) => r.book)).size} books
+                                              </span>
+                                            )}
+                                          </div>
+
+                                          {loadingCrossRefs ? (
+                                            <div className={`py-2 flex items-center gap-2 text-xs ${muted}`}>
+                                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                                              <span>Finding related scriptures...</span>
+                                            </div>
+                                          ) : inlineRelatedFiltered.length === 0 ? (
+                                            <p className={`text-xs ${muted}`}>
+                                              {inlineRelatedAll.length > 0
+                                                ? 'No matches under this filter. Tap Best Mix to see every connected scripture.'
+                                                : `No direct cross-references loaded for ${selectedRefLabel} yet.`}
+                                            </p>
+                                          ) : (
+                                            <div className="space-y-2">
+                                              {inlineRelatedFiltered
+                                                .slice(0, inlineShowAllRelated ? 30 : 8)
+                                                .map((item) => {
+                                                  const snip = footerSnippets[`${version.id}|${item.ref}`];
+                                                  return (
+                                                    <button
+                                                      key={item.ref}
+                                                      type="button"
+                                                      onClick={() =>
+                                                        navigateTo(item.book, item.chapter, item.verse)
+                                                      }
+                                                      className={`w-full text-left p-2.5 border transition-colors space-y-1 cursor-pointer ${
+                                                        isNight
+                                                          ? 'bg-[#18150F] border-[#2E2921] hover:border-[#D4AF37]'
+                                                          : 'bg-white border-[#E4DDD0] hover:border-[#D4AF37]'
+                                                      }`}
+                                                    >
+                                                      <div className="flex items-center justify-between gap-2">
+                                                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#B08A24]">
+                                                          <span
+                                                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                                              item.strength === 'strong'
+                                                                ? 'bg-[#D4AF37]'
+                                                                : item.strength === 'moderate'
+                                                                ? 'bg-[#D4AF37]/60'
+                                                                : 'bg-[#A99F8D]/50'
+                                                            }`}
+                                                          />
+                                                          {item.ref}
+                                                        </span>
+                                                        <span className={`text-[10px] whitespace-nowrap ${muted}`}>
+                                                          {item.section} · {item.testament}
+                                                        </span>
+                                                      </div>
+                                                      {snip && (
+                                                        <p className={`text-xs font-serif italic leading-relaxed line-clamp-2 ${muted}`}>
+                                                          {snip}
+                                                        </p>
+                                                      )}
+                                                    </button>
+                                                  );
+                                                })}
+
+                                              <div className="pt-1 flex items-center justify-between gap-2 border-t border-[#D4AF37]/20">
+                                                {inlineRelatedFiltered.length > 8 ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setInlineShowAllRelated((v) => !v)}
+                                                    className="text-[11px] font-medium text-[#B08A24] hover:underline cursor-pointer"
+                                                  >
+                                                    {inlineShowAllRelated
+                                                      ? 'Show fewer'
+                                                      : `Show all ${inlineRelatedFiltered.length} related`}
+                                                  </button>
+                                                ) : (
+                                                  <span className={`text-[10px] ${muted}`}>
+                                                    {inlineRelatedFiltered.length} connected{' '}
+                                                    {inlineRelatedFiltered.length === 1 ? 'verse' : 'verses'}
+                                                  </span>
+                                                )}
                                                 <button
                                                   type="button"
-                                                  onClick={openNoteEditor}
-                                                  className="text-[10px] text-[#B08A24] hover:underline cursor-pointer"
+                                                  onClick={() => {
+                                                    setExploreTab('explore');
+                                                    setExploreOpen(true);
+                                                  }}
+                                                  className="text-[11px] text-[#B08A24] hover:underline cursor-pointer"
                                                 >
-                                                  Edit
+                                                  Open Explore →
                                                 </button>
                                               </div>
-                                              <p className="text-xs leading-relaxed whitespace-pre-line">
-                                                {pn.note}
-                                              </p>
                                             </div>
-                                          ))}
+                                          )}
                                         </div>
                                       )}
-
-                                      {/* Study Bible Commentary directly beneath tapped verse */}
-                                      {loadingCommentary ? (
-                                        <div className={`py-2 flex items-center gap-2 text-xs ${muted}`}>
-                                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
-                                          <span>Loading {activeStudyMeta.shortName} commentary...</span>
-                                        </div>
-                                      ) : inlineStudyEntries.length > 0 ? (
-                                        <div className="space-y-2.5">
-                                          {inlineStudyEntries.map((entry) => (
-                                            <div key={`${commentaryId}-${entry.verse}`} className="space-y-1">
-                                              <p className={`text-[10px] uppercase tracking-[0.1em] ${muted}`}>
-                                                {activeStudyMeta.name} · v.{entry.verse}
-                                              </p>
-                                              <p className="text-xs sm:text-[13px] leading-[1.7] whitespace-pre-line">
-                                                {entry.text}
-                                              </p>
-                                            </div>
-                                          ))}
-                                        </div>
-                                      ) : (
-                                        <p className={`text-xs ${muted}`}>
-                                          No {activeStudyMeta.shortName} commentary specifically for{' '}
-                                          {selectedRefLabel}. Switch edition above or open the full
-                                          Study page.
-                                        </p>
-                                      )}
-
-                                      <div className="pt-1 flex items-center justify-between gap-2 border-t border-[#D4AF37]/20">
-                                        <button
-                                          type="button"
-                                          onClick={openNoteEditor}
-                                          className="text-[11px] text-[#B08A24] hover:underline cursor-pointer"
-                                        >
-                                          {inlineNotes.length > 0 ? 'Edit Personal Note' : '+ Add Personal Note'}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => openSection('study')}
-                                          className="text-[11px] font-medium text-[#B08A24] hover:underline cursor-pointer"
-                                        >
-                                          Open Full Study →
-                                        </button>
-                                      </div>
                                     </div>
                                   )}
                                 </div>
@@ -1761,12 +1970,12 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                   </nav>
 
                   {/* Related Passages / Further Study BELOW chapter */}
-                  {chapterRelatedGroups.length > 0 && (
+                  {crossRefs.size > 0 && (
                     <section className="mt-12 pt-8 border-t border-[#D4AF37]/25 space-y-4">
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-end justify-between gap-3">
                         <div>
                           <p className="text-[10px] uppercase tracking-[0.16em] text-[#B08A24]">
-                            Further Study
+                            Further Study · Precision &amp; Variety
                           </p>
                           <h2 className="mt-1 font-display text-xl tracking-[0.04em]">
                             Connected Scriptures
@@ -1780,48 +1989,93 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                           }}
                           className="text-xs text-[#B08A24] hover:underline cursor-pointer"
                         >
-                          Open Explore →
+                          Explore All →
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {chapterRelatedGroups.map((group) => (
-                          <div
-                            key={group.sourceVerse}
-                            className={`p-4 border space-y-2.5 ${
-                              isNight ? 'bg-[#12100C] border-[#26221B]' : 'bg-white border-[#DFD7C8]'
+                      <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap gap-1.5 pb-1">
+                        {RELATED_FILTER_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setRelatedFilter(opt.id)}
+                            className={`shrink-0 px-2.5 py-1.5 text-[11px] border transition-colors cursor-pointer touch-manipulation ${
+                              relatedFilter === opt.id
+                                ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
+                                : isNight
+                                ? 'bg-[#14120C] border-[#2E2921] text-[#CFC7B6] hover:border-[#D4AF37]'
+                                : 'bg-white border-[#DFD7C8] text-[#4E463B] hover:border-[#D4AF37]'
                             }`}
                           >
-                            <p className={`text-[11px] font-medium ${muted}`}>
-                              From {location.book} {location.chapter}:{group.sourceVerse}
-                            </p>
-                            <div className="space-y-2">
-                              {group.refs.map((refItem) => {
-                                const snip = footerSnippets[`${version.id}|${refItem.ref}`];
-                                return (
-                                  <button
-                                    key={refItem.ref}
-                                    type="button"
-                                    onClick={() =>
-                                      navigateTo(refItem.book, refItem.chapter, refItem.verse)
-                                    }
-                                    className="w-full text-left group cursor-pointer"
-                                  >
-                                    <span className="text-xs font-medium text-[#B08A24] group-hover:underline">
-                                      {refItem.ref}
-                                    </span>
-                                    {snip && (
-                                      <p className={`mt-0.5 text-xs font-serif italic line-clamp-2 ${muted}`}>
-                                        {snip}
-                                      </p>
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
+                            {opt.label}
+                          </button>
                         ))}
                       </div>
+
+                      {chapterRelatedGroups.length === 0 ? (
+                        <p className={`text-xs py-4 ${muted}`}>
+                          No connected verses in this filter for this chapter. Tap Best Mix to see
+                          connections across all books.
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {chapterRelatedGroups.map((group) => (
+                            <div
+                              key={group.sourceVerse}
+                              className={`p-4 border space-y-2.5 ${
+                                isNight ? 'bg-[#12100C] border-[#26221B]' : 'bg-white border-[#DFD7C8]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <p className={`text-[11px] font-medium ${muted}`}>
+                                  From {location.book} {location.chapter}:{group.sourceVerse}
+                                </p>
+                                <span className={`text-[10px] tabular-nums ${muted}`}>
+                                  {group.totalForVerse} total
+                                </span>
+                              </div>
+                              <div className="space-y-2.5">
+                                {group.refs.map((refItem) => {
+                                  const snip = footerSnippets[`${version.id}|${refItem.ref}`];
+                                  return (
+                                    <button
+                                      key={refItem.ref}
+                                      type="button"
+                                      onClick={() =>
+                                        navigateTo(refItem.book, refItem.chapter, refItem.verse)
+                                      }
+                                      className="w-full text-left group cursor-pointer"
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#B08A24] group-hover:underline">
+                                          <span
+                                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                              refItem.strength === 'strong'
+                                                ? 'bg-[#D4AF37]'
+                                                : refItem.strength === 'moderate'
+                                                ? 'bg-[#D4AF37]/60'
+                                                : 'bg-[#A99F8D]/50'
+                                            }`}
+                                          />
+                                          {refItem.ref}
+                                        </span>
+                                        <span className={`text-[10px] whitespace-nowrap ${muted}`}>
+                                          {refItem.section} · {refItem.testament}
+                                        </span>
+                                      </div>
+                                      {snip && (
+                                        <p className={`mt-0.5 text-xs font-serif italic line-clamp-2 ${muted}`}>
+                                          {snip}
+                                        </p>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </section>
                   )}
                 </>
@@ -2045,23 +2299,41 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
               </button>
             </div>
 
-            {/* Row 2: Compact 10-dot highlight bar */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-              {HIGHLIGHT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  title={opt.label}
-                  aria-label={`Highlight ${opt.label}`}
-                  onClick={() => handleApplyHighlight(opt.id)}
-                  className={`w-6 h-6 rounded-full shrink-0 border border-white/25 hover:scale-110 transition-transform cursor-pointer touch-manipulation ${opt.swatch}`}
-                />
-              ))}
+            {/* Row 2: Scrollable on mobile, wrapped cleanly on tablet/laptop, Clear pinned right */}
+            <div className="flex items-center gap-2">
+              <div className="flex flex-1 min-w-0 items-center gap-1.5 sm:flex-wrap overflow-x-auto py-1 px-0.5">
+                {HIGHLIGHT_OPTIONS.map((opt) => {
+                  const isActive =
+                    selectedVerseObjects.length > 0 &&
+                    selectedVerseObjects.every(
+                      (v) =>
+                        store.highlights[makeVerseKey(location.book, location.chapter, v.verse)]
+                          ?.color === opt.id
+                    );
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.label}
+                      aria-label={`Highlight ${opt.label}`}
+                      aria-pressed={isActive}
+                      onClick={() => handleApplyHighlight(opt.id)}
+                      className={`w-6 h-6 rounded-full shrink-0 transition-transform hover:scale-110 cursor-pointer touch-manipulation ${
+                        opt.swatch
+                      } ${
+                        isActive
+                          ? 'ring-2 ring-white ring-offset-1 ring-offset-[#0C0B08] scale-110'
+                          : 'border border-white/25'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
               <button
                 type="button"
                 onClick={handleClearSelectedHighlights}
                 title="Remove highlight"
-                className="ml-auto text-[11px] text-[#CFC7B6] hover:text-white underline whitespace-nowrap shrink-0 cursor-pointer"
+                className="text-[11px] text-[#CFC7B6] hover:text-white underline whitespace-nowrap shrink-0 pl-1 cursor-pointer touch-manipulation"
               >
                 Clear
               </button>

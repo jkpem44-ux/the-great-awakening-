@@ -19,7 +19,10 @@ import type { KjvBookMeta } from '../../data/kjvBooks';
 import {
   fetchChapterCommentary,
   fetchVerseSnippet,
+  RELATED_FILTER_OPTIONS,
+  selectDiverseRelatedRefs,
   type CrossReferenceItem,
+  type RelatedFilterMode,
   type StudyNoteEntry,
 } from '../../utils/bibleService';
 import type { BibleStudyStore } from '../../utils/bibleStudyStorage';
@@ -69,6 +72,8 @@ export function BibleExplorePanel({
   const [studyNotes, setStudyNotes] = useState<StudyNoteEntry[]>([]);
   const [loadingStudy, setLoadingStudy] = useState(false);
   const [loadedStudyKey, setLoadedStudyKey] = useState('');
+  const [relatedMode, setRelatedMode] = useState<RelatedFilterMode>('balanced');
+  const [showAllRelated, setShowAllRelated] = useState(false);
 
   const activeCommentary = getStudyCommentary(commentaryId);
   const studyKey = `${activeCommentary.id}|${bookMeta.name}|${chapter}`;
@@ -95,28 +100,55 @@ export function BibleExplorePanel({
     };
   }, [activeTab, activeCommentary.id, bookMeta.name, chapter, studyKey, loadedStudyKey]);
 
-  // Gather related passages: focus on selected verse(s), otherwise pick the richest chapter verses
+  // Gather related passages: focus on selected verse(s), otherwise pick the highest-precision chapter verses
   const focusedVerseNums =
     selectedVerses.length > 0
-      ? selectedVerses.slice(0, 3)
+      ? selectedVerses.slice(0, 4)
       : Array.from(crossRefs.entries())
-          .sort((a, b) => b[1].length - a[1].length)
-          .slice(0, 3)
+          .sort((a, b) => {
+            const maxA = a[1][0]?.score ?? 0;
+            const maxB = b[1][0]?.score ?? 0;
+            return maxB + b[1].length * 14 - (maxA + a[1].length * 14);
+          })
+          .slice(0, 4)
           .map(([v]) => v)
           .sort((a, b) => a - b);
 
-  const displayRefs = focusedVerseNums.flatMap((v) =>
-    (crossRefs.get(v) ?? []).slice(0, selectedVerses.length > 0 ? 6 : 3).map((item) => ({
-      sourceVerse: v,
-      item,
-    }))
-  );
+  // Merge unique related refs across focused verses while remembering the strongest source link
+  const mergedRelatedMap = new Map<string, { sourceVerse: number; item: CrossReferenceItem }>();
+  for (const v of focusedVerseNums) {
+    for (const item of crossRefs.get(v) ?? []) {
+      const k = `${item.book}|${item.chapter}|${item.verse}`;
+      const existing = mergedRelatedMap.get(k);
+      if (!existing || item.score > existing.item.score) {
+        mergedRelatedMap.set(k, { sourceVerse: v, item });
+      }
+    }
+  }
+  const allMergedItems = Array.from(mergedRelatedMap.values()).map((entry) => entry.item);
+  const filteredRelatedItems = selectDiverseRelatedRefs(allMergedItems, relatedMode);
+  const distinctBooksCount = new Set(filteredRelatedItems.map((i) => i.book)).size;
+  const visibleRelatedItems = showAllRelated
+    ? filteredRelatedItems
+    : filteredRelatedItems.slice(0, 12);
 
-  // Lazy-fetch short preview texts for top 6 visible related passages
+  const displayRefs = visibleRelatedItems.map((item) => {
+    const k = `${item.book}|${item.chapter}|${item.verse}`;
+    return {
+      sourceVerse: mergedRelatedMap.get(k)?.sourceVerse ?? focusedVerseNums[0] ?? 1,
+      item,
+    };
+  });
+
+  // Reset expansion when changing chapter, verse selection, or filter
+  useEffect(() => {
+    setShowAllRelated(false);
+  }, [bookMeta.name, chapter, selectedVerses.join(','), relatedMode]);
+
+  // Lazy-fetch short preview texts for ALL currently visible related passages
   useEffect(() => {
     let active = true;
-    const targets = displayRefs.slice(0, 6);
-    for (const { item } of targets) {
+    for (const { item } of displayRefs) {
       const k = `${version.id}|${item.ref}`;
       if (snippets[k] !== undefined) continue;
       void fetchVerseSnippet(version.id, item.book, item.chapter, item.verse, item.endVerse).then(
@@ -130,7 +162,7 @@ export function BibleExplorePanel({
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookMeta.name, chapter, version.id, selectedVerses.join(','), crossRefs.size]);
+  }, [bookMeta.name, chapter, version.id, selectedVerses.join(','), crossRefs.size, relatedMode, showAllRelated]);
 
   const chapterNotes = Object.values(store.notes)
     .filter((n) => n.book === bookMeta.name && n.chapter === chapter)
@@ -269,11 +301,38 @@ export function BibleExplorePanel({
 
             {/* Related Passages / Cross-References */}
             <div className="space-y-2.5">
-              <p className={`text-[10px] uppercase tracking-[0.14em] ${muted}`}>
-                {selectedVerses.length > 0
-                  ? `Related to ${bookMeta.name} ${chapter}:${selectedVerses.slice(0, 3).join(', ')}`
-                  : 'Related Passages'}
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className={`text-[10px] uppercase tracking-[0.14em] ${muted}`}>
+                  {selectedVerses.length > 0
+                    ? `Related to ${bookMeta.name} ${chapter}:${selectedVerses.slice(0, 3).join(', ')}`
+                    : 'Related Passages'}
+                </p>
+                {filteredRelatedItems.length > 0 && (
+                  <span className={`text-[10px] tabular-nums ${muted}`}>
+                    {filteredRelatedItems.length} · {distinctBooksCount}{' '}
+                    {distinctBooksCount === 1 ? 'book' : 'books'}
+                  </span>
+                )}
+              </div>
+
+              {allMergedItems.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {RELATED_FILTER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setRelatedMode(opt.id)}
+                      className={`px-2 py-1 text-[10px] border transition-colors cursor-pointer touch-manipulation ${
+                        relatedMode === opt.id
+                          ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
+                          : `${cardBg} hover:border-[#D4AF37]`
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {loadingCrossRefs ? (
                 <div className={`py-6 flex items-center justify-center gap-2 text-xs ${muted}`}>
@@ -282,11 +341,13 @@ export function BibleExplorePanel({
                 </div>
               ) : displayRefs.length === 0 ? (
                 <p className={`text-xs leading-relaxed ${muted}`}>
-                  Tap any verse while reading to see connected scriptures for deeper study.
+                  {allMergedItems.length > 0
+                    ? 'No connected verses in this filter yet. Switch back to Best Mix to view all.'
+                    : 'Tap any verse while reading to see connected scriptures for deeper study.'}
                 </p>
               ) : (
                 <div className="space-y-2">
-                  {displayRefs.slice(0, 10).map(({ sourceVerse, item }) => {
+                  {displayRefs.map(({ sourceVerse, item }) => {
                     const snippet = snippets[`${version.id}|${item.ref}`];
                     return (
                       <button
@@ -296,19 +357,53 @@ export function BibleExplorePanel({
                         className={`w-full text-left p-3 border ${cardBg} hover:border-[#D4AF37] transition-colors space-y-1 cursor-pointer`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-medium text-[#D4AF37]">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#D4AF37]">
+                            <span
+                              title={item.strength === 'strong' ? 'Strong direct connection' : 'Connected passage'}
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                item.strength === 'strong'
+                                  ? 'bg-[#D4AF37]'
+                                  : item.strength === 'moderate'
+                                  ? 'bg-[#D4AF37]/60'
+                                  : 'bg-[#A99F8D]/50'
+                              }`}
+                            />
                             {item.ref}
                           </span>
-                          <span className={`text-[10px] ${muted}`}>from v.{sourceVerse}</span>
+                          <span className={`text-[10px] whitespace-nowrap ${muted}`}>
+                            {item.testament} · v.{sourceVerse}
+                          </span>
                         </div>
+                        <p className={`text-[10px] ${muted}`}>
+                          {item.strength === 'strong' ? 'Strong match' : item.strength === 'moderate' ? 'Connected' : 'Broader link'} · {item.section}
+                        </p>
                         {snippet && (
-                          <p className={`text-[11px] leading-relaxed line-clamp-2 font-serif italic ${muted}`}>
+                          <p className={`text-[11px] leading-relaxed line-clamp-3 font-serif italic ${muted}`}>
                             {snippet}
                           </p>
                         )}
                       </button>
                     );
                   })}
+
+                  {filteredRelatedItems.length > visibleRelatedItems.length && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllRelated(true)}
+                      className={`w-full py-2 text-[11px] font-medium border border-[#D4AF37]/45 text-[#B08A24] hover:bg-[#D4AF37]/10 transition-colors cursor-pointer`}
+                    >
+                      Show all {filteredRelatedItems.length} related scriptures
+                    </button>
+                  )}
+                  {showAllRelated && filteredRelatedItems.length > 12 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllRelated(false)}
+                      className={`w-full py-1.5 text-[11px] border ${cardBg} ${muted} hover:text-[#D4AF37] cursor-pointer`}
+                    >
+                      Show fewer
+                    </button>
+                  )}
                 </div>
               )}
             </div>

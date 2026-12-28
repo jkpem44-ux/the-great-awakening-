@@ -47,6 +47,34 @@ export interface BibleSearchResult {
   searchError?: string;
 }
 
+export type BibleBookSection =
+  | 'Law'
+  | 'History'
+  | 'Wisdom & Poetry'
+  | 'Prophets'
+  | 'Gospels & Acts'
+  | 'Epistles'
+  | 'Revelation';
+
+export type RelatedFilterMode =
+  | 'balanced'
+  | 'precise'
+  | 'OT'
+  | 'NT'
+  | 'other-books'
+  | 'same-book';
+
+export const RELATED_FILTER_OPTIONS: Array<{ id: RelatedFilterMode; label: string }> = [
+  { id: 'balanced', label: 'Best Mix' },
+  { id: 'precise', label: 'Most Exact' },
+  { id: 'OT', label: 'Old T.' },
+  { id: 'NT', label: 'New T.' },
+  { id: 'other-books', label: 'Other Books' },
+  { id: 'same-book', label: 'Same Book' },
+];
+
+export type RelatedStrength = 'strong' | 'moderate' | 'broader';
+
 export interface CrossReferenceItem {
   book: string;
   chapter: number;
@@ -54,6 +82,20 @@ export interface CrossReferenceItem {
   endVerse?: number;
   ref: string;
   score: number;
+  testament: 'OT' | 'NT';
+  section: BibleBookSection;
+  isSameBook: boolean;
+  strength: RelatedStrength;
+}
+
+export function getBookSection(bookNum: number): BibleBookSection {
+  if (bookNum <= 5) return 'Law';
+  if (bookNum <= 17) return 'History';
+  if (bookNum <= 22) return 'Wisdom & Poetry';
+  if (bookNum <= 39) return 'Prophets';
+  if (bookNum <= 44) return 'Gospels & Acts';
+  if (bookNum <= 65) return 'Epistles';
+  return 'Revelation';
 }
 
 const CHAPTER_CACHE_PREFIX = 'ga_bible_ch_v2_';
@@ -510,6 +552,10 @@ async function fetchBollsSearchPage(
   return { hits, total: Math.max(reportedTotal, hits.length) };
 }
 
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function rankSearchHits(
   hits: BibleSearchHit[],
   rawQuery: string,
@@ -517,25 +563,61 @@ function rankSearchHits(
   topicRefs: Set<string>
 ): BibleSearchHit[] {
   const phraseLower = rawQuery.trim().toLowerCase();
+  const phraseRegex =
+    phraseLower.length >= 3 ? new RegExp(`\\b${escapeRegex(phraseLower)}\\b`, 'i') : null;
+  const termRegexes = contentTerms.map((term) => ({
+    term,
+    exact: new RegExp(`\\b${escapeRegex(term)}\\b`, 'i'),
+    prefix: new RegExp(`\\b${escapeRegex(term)}`, 'i'),
+  }));
+
   return [...hits].sort((a, b) => {
     const aLower = a.text.toLowerCase();
     const bLower = b.text.toLowerCase();
     let scoreA = 0;
     let scoreB = 0;
 
-    if (phraseLower.length >= 3) {
-      if (aLower.includes(phraseLower)) scoreA += 120;
-      if (bLower.includes(phraseLower)) scoreB += 120;
+    // Exact whole-phrase match gets the highest precision boost
+    if (phraseRegex) {
+      if (phraseRegex.test(aLower)) scoreA += 160;
+      else if (aLower.includes(phraseLower)) scoreA += 95;
+      if (phraseRegex.test(bLower)) scoreB += 160;
+      else if (bLower.includes(phraseLower)) scoreB += 95;
     }
 
-    for (const term of contentTerms) {
-      if (aLower.includes(term)) scoreA += 20;
-      if (bLower.includes(term)) scoreB += 20;
+    // Whole-word precision & unique keyword coverage (prevents "sin" matching "since")
+    let matchedCountA = 0;
+    let matchedCountB = 0;
+    for (const { exact, prefix } of termRegexes) {
+      if (exact.test(aLower)) {
+        scoreA += 42;
+        matchedCountA += 1;
+      } else if (prefix.test(aLower)) {
+        scoreA += 18;
+        matchedCountA += 1;
+      }
+      if (exact.test(bLower)) {
+        scoreB += 42;
+        matchedCountB += 1;
+      } else if (prefix.test(bLower)) {
+        scoreB += 18;
+        matchedCountB += 1;
+      }
     }
 
-    if (topicRefs.has(a.ref)) scoreA += 25;
-    if (topicRefs.has(b.ref)) scoreB += 25;
+    // Strong reward when a verse contains ALL the user's searched keywords
+    if (termRegexes.length >= 2) {
+      if (matchedCountA === termRegexes.length) scoreA += 65;
+      if (matchedCountB === termRegexes.length) scoreB += 65;
+    }
 
+    if (topicRefs.has(a.ref)) scoreA += 35;
+    if (topicRefs.has(b.ref)) scoreB += 35;
+
+    // Prefer concise, crisp verses slightly when tied
+    if (scoreA === scoreB) {
+      return a.text.length - b.text.length;
+    }
     return scoreB - scoreA;
   });
 }
@@ -716,6 +798,13 @@ interface HelloaoCrossRefResponse {
   };
 }
 
+function classifyRefStrength(score: number, maxScore: number): RelatedStrength {
+  if (score <= 0) return 'broader';
+  if (score >= 220 || (maxScore > 0 && score >= maxScore * 0.55)) return 'strong';
+  if (score >= 70 || (maxScore > 0 && score >= maxScore * 0.25)) return 'moderate';
+  return 'broader';
+}
+
 export async function fetchChapterCrossReferences(
   bookName: string,
   chapter: number
@@ -735,28 +824,78 @@ export async function fetchChapterCrossReferences(
 
     for (const entry of data?.chapter?.content ?? []) {
       if (typeof entry.verse !== 'number' || !Array.isArray(entry.references)) continue;
-      const items: CrossReferenceItem[] = [];
+      const rawItems: Array<{
+        book: string;
+        chapter: number;
+        verse: number;
+        endVerse?: number;
+        ref: string;
+        score: number;
+        testament: 'OT' | 'NT';
+        section: BibleBookSection;
+        isSameBook: boolean;
+      }> = [];
+
+      // Deduplicate by target book + chapter + starting verse (keep highest-scoring range)
+      const dedupe = new Map<string, (typeof rawItems)[number]>();
+
       for (const ref of entry.references) {
         if (!ref.book || typeof ref.chapter !== 'number' || typeof ref.verse !== 'number') continue;
         const targetMeta = getBookByUsfm(ref.book);
         if (!targetMeta) continue;
-        const refLabel =
-          ref.endVerse && ref.endVerse > ref.verse
-            ? `${targetMeta.name} ${ref.chapter}:${ref.verse}–${ref.endVerse}`
-            : `${targetMeta.name} ${ref.chapter}:${ref.verse}`;
-        items.push({
+
+        // Skip trivial self-reference to exact same verse
+        if (
+          targetMeta.name === book.name &&
+          ref.chapter === chapter &&
+          ref.verse === entry.verse &&
+          (!ref.endVerse || ref.endVerse === entry.verse)
+        ) {
+          continue;
+        }
+
+        const endVerse =
+          typeof ref.endVerse === 'number' && ref.endVerse > ref.verse ? ref.endVerse : undefined;
+        const refLabel = endVerse
+          ? `${targetMeta.name} ${ref.chapter}:${ref.verse}–${endVerse}`
+          : `${targetMeta.name} ${ref.chapter}:${ref.verse}`;
+        const score = typeof ref.score === 'number' ? ref.score : 0;
+        const key = `${targetMeta.usfm}|${ref.chapter}|${ref.verse}`;
+
+        const candidate = {
           book: targetMeta.name,
           chapter: ref.chapter,
           verse: ref.verse,
-          endVerse: ref.endVerse,
+          endVerse,
           ref: refLabel,
-          score: typeof ref.score === 'number' ? ref.score : 0,
-        });
+          score,
+          testament: targetMeta.testament,
+          section: getBookSection(targetMeta.num),
+          isSameBook: targetMeta.name === book.name,
+        };
+
+        const existing = dedupe.get(key);
+        if (
+          !existing ||
+          candidate.score > existing.score ||
+          (candidate.score === existing.score &&
+            (candidate.endVerse ?? candidate.verse) > (existing.endVerse ?? existing.verse))
+        ) {
+          dedupe.set(key, candidate);
+        }
       }
-      items.sort((a, b) => b.score - a.score);
-      if (items.length > 0) {
-        map.set(entry.verse, items.slice(0, 10));
-      }
+
+      rawItems.push(...dedupe.values());
+      rawItems.sort((a, b) => b.score - a.score);
+      if (rawItems.length === 0) continue;
+
+      const maxScore = rawItems[0].score;
+      const items: CrossReferenceItem[] = rawItems.slice(0, 30).map((item) => ({
+        ...item,
+        strength: classifyRefStrength(item.score, maxScore),
+      }));
+
+      map.set(entry.verse, items);
     }
 
     crossRefMemoryCache.set(cacheKey, map);
@@ -764,6 +903,86 @@ export async function fetchChapterCrossReferences(
   } catch {
     return empty;
   }
+}
+
+/**
+ * Selects related scriptures according to either pure score precision or
+ * balanced cross-book / cross-testament diversity so readers get both accuracy
+ * and a wide variety of biblical witnesses.
+ */
+export function selectDiverseRelatedRefs(
+  items: CrossReferenceItem[],
+  mode: RelatedFilterMode = 'balanced',
+  maxCount = items.length
+): CrossReferenceItem[] {
+  if (items.length === 0 || maxCount <= 0) return [];
+
+  let filtered = items;
+  if (mode === 'OT') filtered = items.filter((i) => i.testament === 'OT');
+  else if (mode === 'NT') filtered = items.filter((i) => i.testament === 'NT');
+  else if (mode === 'other-books') filtered = items.filter((i) => !i.isSameBook);
+  else if (mode === 'same-book') filtered = items.filter((i) => i.isSameBook);
+
+  const sorted = [...filtered].sort((a, b) => b.score - a.score);
+  if (mode !== 'balanced' || sorted.length <= 2) {
+    return sorted.slice(0, maxCount);
+  }
+
+  // Balanced interleave: keep highest-precision hits first while diversifying across
+  // distinct books & canonical sections so one book never monopolizes the list.
+  const picked: CrossReferenceItem[] = [];
+  const usedIndices = new Set<number>();
+  const bookCounts = new Map<string, number>();
+  const sectionCounts = new Map<BibleBookSection, number>();
+
+  // First guarantee the single strongest exact match leads
+  picked.push(sorted[0]);
+  usedIndices.add(0);
+  bookCounts.set(sorted[0].book, 1);
+  sectionCounts.set(sorted[0].section, 1);
+
+  // Also ensure the opposite testament gets represented early when available
+  const oppTestament = sorted[0].testament === 'OT' ? 'NT' : 'OT';
+  const oppIdx = sorted.findIndex((item, idx) => !usedIndices.has(idx) && item.testament === oppTestament);
+  if (oppIdx > 0 && picked.length < maxCount) {
+    picked.push(sorted[oppIdx]);
+    usedIndices.add(oppIdx);
+    bookCounts.set(sorted[oppIdx].book, 1);
+    sectionCounts.set(
+      sorted[oppIdx].section,
+      (sectionCounts.get(sorted[oppIdx].section) ?? 0) + 1
+    );
+  }
+
+  // Greedily pick remaining items optimizing precision + book/section variety
+  while (picked.length < Math.min(maxCount, sorted.length)) {
+    let bestIdx = -1;
+    let bestRank = -Infinity;
+    const maxScore = Math.max(sorted[0].score, 1);
+
+    for (let i = 0; i < sorted.length; i += 1) {
+      if (usedIndices.has(i)) continue;
+      const cand = sorted[i];
+      const normalizedScore = cand.score / maxScore; // 0..1
+      const sameBookPenalty = (bookCounts.get(cand.book) ?? 0) * 0.28;
+      const sameSectionPenalty = (sectionCounts.get(cand.section) ?? 0) * 0.14;
+      const otherBookBonus = cand.isSameBook ? 0 : 0.1;
+      const rank = normalizedScore + otherBookBonus - sameBookPenalty - sameSectionPenalty;
+      if (rank > bestRank) {
+        bestRank = rank;
+        bestIdx = i;
+      }
+    }
+
+    if (bestIdx === -1) break;
+    const chosen = sorted[bestIdx];
+    picked.push(chosen);
+    usedIndices.add(bestIdx);
+    bookCounts.set(chosen.book, (bookCounts.get(chosen.book) ?? 0) + 1);
+    sectionCounts.set(chosen.section, (sectionCounts.get(chosen.section) ?? 0) + 1);
+  }
+
+  return picked;
 }
 
 // ---------- Study Bible Commentaries (Tyndale Open Study Notes, Matthew Henry, JFB, Geneva, Adam Clarke) ----------

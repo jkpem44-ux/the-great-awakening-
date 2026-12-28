@@ -734,11 +734,11 @@ export function BibleHighlightsSection({
         className={`w-full px-3.5 py-2.5 text-base sm:text-xs border focus:outline-none focus:border-[#D4AF37] ${surface}`}
       />
 
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap gap-1.5 pb-1">
         <button
           type="button"
           onClick={() => setColorFilter('all')}
-          className={`px-3 py-1.5 text-xs border cursor-pointer touch-manipulation ${
+          className={`shrink-0 px-3 py-1.5 text-xs border cursor-pointer touch-manipulation ${
             colorFilter === 'all'
               ? isNight
                 ? 'bg-[#D4AF37] text-[#0A0907] border-[#D4AF37] font-medium'
@@ -753,7 +753,7 @@ export function BibleHighlightsSection({
             key={opt.id}
             type="button"
             onClick={() => setColorFilter(opt.id)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs border cursor-pointer touch-manipulation ${
+            className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs border cursor-pointer touch-manipulation whitespace-nowrap ${
               colorFilter === opt.id
                 ? isNight
                   ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#FAF5E9]'
@@ -761,7 +761,7 @@ export function BibleHighlightsSection({
                 : `${surface} hover:border-[#D4AF37]`
             }`}
           >
-            <span className={`w-2.5 h-2.5 rounded-full ${opt.swatch}`} />
+            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${opt.swatch}`} />
             {opt.label}
           </button>
         ))}

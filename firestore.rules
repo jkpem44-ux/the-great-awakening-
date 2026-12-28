@@ -262,7 +262,11 @@ service cloud.firestore {
     }
 
     function isValidHighlightColor(color) {
-      return color in ['gold', 'amber', 'sage', 'teal', 'sky', 'indigo', 'lavender', 'rose', 'peach', 'stone'];
+      return color in [
+        'yellow', 'gold', 'amber', 'orange', 'peach', 'coral', 'red', 'rose', 'pink',
+        'magenta', 'lavender', 'purple', 'indigo', 'navy', 'blue', 'sky', 'aqua', 'teal',
+        'mint', 'green', 'lime', 'sage', 'olive', 'brown', 'stone', 'gray'
+      ];
     }
 
     function isValidStudyState(data) {
