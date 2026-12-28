@@ -18,8 +18,10 @@ interface NavbarProps {
 }
 
 const SECTION_LINKS = [
-  { href: '#about', label: 'About' },
-  { href: '#story', label: 'Story' },
+  { href: '#about', label: 'Who We Are' },
+  { href: '#story', label: 'Our Story' },
+  { href: '#leadership', label: 'Impact & Leader' },
+  { href: '#video', label: 'Welcome Film' },
   { href: '#schedule', label: 'Schedule' },
   { href: '#testimonies', label: 'Testimonies' },
   { href: '#message', label: 'Message' },

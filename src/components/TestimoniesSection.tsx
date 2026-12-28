@@ -1,5 +1,13 @@
-import { useMemo, useState } from 'react';
-import { ArrowRight, Loader2, PenLine, ShieldCheck } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  PenLine,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { TESTIMONIES, type TestimonyItem } from '../data/fellowshipData';
 import {
   deriveExcerpt,
@@ -14,6 +22,8 @@ interface TestimoniesSectionProps {
   onOpenSubmit: () => void;
   onOpenAdmin: () => void;
 }
+
+type TestimonyFilter = 'all' | 'founding' | 'impact';
 
 function formatRecordedDate(ts: { toDate: () => Date } | null | undefined): string | undefined {
   if (!ts) return undefined;
@@ -35,7 +45,8 @@ export function TestimoniesSection({
   onOpenSubmit,
   onOpenAdmin,
 }: TestimoniesSectionProps) {
-  const [activeId, setActiveId] = useState<string>('all');
+  const [filter, setFilter] = useState<TestimonyFilter>('all');
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const communityTestimonies: TestimonyItem[] = useMemo(
     () =>
@@ -53,272 +64,276 @@ export function TestimoniesSection({
     [approvedTestimonies]
   );
 
-  const allTestimonies: TestimonyItem[] = useMemo(
-    () => [...TESTIMONIES, ...communityTestimonies],
-    [communityTestimonies]
-  );
+  const visibleItems: TestimonyItem[] = useMemo(() => {
+    if (filter === 'founding') return TESTIMONIES;
+    if (filter === 'impact') return communityTestimonies;
+    return [...TESTIMONIES, ...communityTestimonies];
+  }, [filter, communityTestimonies]);
 
-  const effectiveActiveId =
-    activeId === 'all' ||
-    activeId === 'group-founding' ||
-    (activeId === 'group-impact' && communityTestimonies.length > 0) ||
-    allTestimonies.some((t) => t.id === activeId)
-      ? activeId
-      : 'all';
+  const activeIndex = openId ? visibleItems.findIndex((t) => t.id === openId) : -1;
+  const activeItem = activeIndex >= 0 ? visibleItems[activeIndex] : null;
 
-  const renderTestimonyArticle = (item: TestimonyItem) => (
-    <article
-      key={item.id}
-      className="py-12 md:py-14 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start"
-    >
-      <div className="lg:col-span-4 lg:sticky lg:top-24">
-        <p className="text-xs tracking-[0.12em] text-[#7F5E10] tabular-nums">
-          {item.isCommunity ? `Impact Story ${item.number}` : `Testimony ${item.number}`}
-          {item.isCommunity && (
-            <span className="text-[#6B6257] tracking-[0.06em]"> · Beyond the Beginning</span>
-          )}
-        </p>
-
-        <div className="mt-3 flex items-center gap-4">
-          {item.photoUrl && (
-            <img
-              src={item.photoUrl}
-              alt={item.name}
-              className="w-16 h-16 object-cover border border-[#D4AF37]/45 shrink-0"
-            />
-          )}
-          <div className="min-w-0">
-            <h3 className="font-display text-2xl tracking-[0.03em] text-[#1C1917] break-words">
-              {item.name}
-            </h3>
-            <p className="mt-1 text-xs tracking-[0.06em] text-[#6B6257]">{item.role}</p>
-            {item.recordedDate && (
-              <p className="mt-1 text-[11px] tracking-[0.05em] text-[#7F5E10] tabular-nums">
-                Recorded {item.recordedDate}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {item.excerpt && (
-          <blockquote className="mt-6 pt-5 border-t border-[#D9D1C2] text-sm italic leading-relaxed text-[#4A443D]">
-            “{item.excerpt}”
-          </blockquote>
-        )}
-      </div>
-
-      <div className="lg:col-span-8 max-w-2xl space-y-5 text-[15.5px] md:text-base leading-[1.82] text-[#2B2621]">
-        {item.paragraphs.map((paragraph, idx) => (
-          <p key={idx} className={idx === 0 ? 'editorial-dropcap' : ''}>
-            {paragraph}
-          </p>
-        ))}
-      </div>
-    </article>
-  );
-
-  const renderImpactGroup = (items: TestimonyItem[]) => (
-    <div className="mt-14 bg-[#FAF8F3] border border-[#D4AF37]/35 px-6 sm:px-10 md:px-12 py-12 md:py-14">
-      <div className="max-w-2xl pb-8 border-b border-[#D9D1C2]">
-        <p className="text-xs tracking-[0.16em] uppercase text-[#7F5E10]">
-          Beyond the Beginning · Ongoing Impact
-        </p>
-        <h3 className="mt-3 font-display text-2xl md:text-3xl tracking-[0.03em] text-[#1C1917] text-balance">
-          Lives Impacted Through the Fellowship
-        </h3>
-        <p className="mt-3 text-[15px] leading-relaxed text-[#575049]">
-          Separate from our six founding testimonies, these accounts come from brothers and
-          sisters touched by The Great Awakening Fellowship as the ministry has grown — reviewed
-          and approved by our leadership before appearing here.
-        </p>
-      </div>
-
-      <div className="divide-y divide-[#E4DDD0]">
-        {items.map((item) => renderTestimonyArticle(item))}
-      </div>
-    </div>
-  );
-
-  const showFoundingGroup = effectiveActiveId === 'all' || effectiveActiveId === 'group-founding';
-  const showImpactGroup =
-    communityTestimonies.length > 0 &&
-    (effectiveActiveId === 'all' || effectiveActiveId === 'group-impact');
-  const selectedSingle = allTestimonies.find((t) => t.id === effectiveActiveId) ?? null;
+  useEffect(() => {
+    if (!activeItem) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenId(null);
+      else if (e.key === 'ArrowRight' && visibleItems.length > 1) {
+        setOpenId(visibleItems[(activeIndex + 1) % visibleItems.length].id);
+      } else if (e.key === 'ArrowLeft' && visibleItems.length > 1) {
+        setOpenId(visibleItems[(activeIndex - 1 + visibleItems.length) % visibleItems.length].id);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [activeItem, activeIndex, visibleItems]);
 
   return (
     <section
       id="testimonies"
-      className="bg-[#F3EFE6] text-[#1C1917] py-20 md:py-28 border-t border-[#E4DDD0] scroll-mt-16"
+      className="bg-[#F3EFE6] text-[#1C1917] py-16 md:py-20 border-t border-[#E4DDD0] scroll-mt-16"
     >
       <div className="max-w-6xl mx-auto px-6 md:px-10">
-        <div className="max-w-2xl">
-          <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
-            Chapter Five · Living Witnesses
-          </p>
-          <h2 className="mt-4 font-display text-3xl md:text-4xl tracking-[0.03em] text-[#1C1917] leading-tight text-balance">
-            Testimonies and Impact Made So Far
-          </h2>
-          <p className="mt-4 text-[15px] leading-relaxed text-[#575049]">
-            Unabridged accounts from our leader and founding fellowship members — followed by a
-            separate collection of stories from lives impacted as the fellowship continues to grow.
-          </p>
-        </div>
+        {/* Compact header + filter tabs */}
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-7 border-b border-[#D9D1C2]">
+          <div className="max-w-xl">
+            <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
+              Living Witnesses · Tap Any Story to Read
+            </p>
+            <h2 className="mt-2 font-display text-2xl md:text-3xl tracking-[0.03em] text-[#1C1917] text-balance">
+              Testimonies &amp; Lives Impacted
+            </h2>
+          </div>
 
-        {/* Interactive testimony selector */}
-        <div
-          role="tablist"
-          aria-label="Select testimony"
-          className="mt-10 flex flex-wrap items-center gap-2 pb-6 border-b border-[#D9D1C2]"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={effectiveActiveId === 'all'}
-            onClick={() => setActiveId('all')}
-            className={`px-3.5 py-2 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              effectiveActiveId === 'all'
-                ? 'bg-[#1C1917] text-[#FAF8F3] font-medium'
-                : 'text-[#575049] hover:text-[#1C1917] border border-[#D9D1C2] hover:border-[#7F5E10]/50'
-            }`}
+          <div
+            role="tablist"
+            aria-label="Filter testimonies"
+            className="flex flex-wrap items-center gap-1.5"
           >
-            All ({allTestimonies.length})
-          </button>
-
-          {communityTestimonies.length > 0 && (
-            <>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'all'}
+              onClick={() => setFilter('all')}
+              className={`px-3.5 py-2 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                filter === 'all'
+                  ? 'bg-[#1C1917] text-[#FAF8F3] font-medium'
+                  : 'bg-[#FAF8F3] text-[#575049] border border-[#D9D1C2] hover:border-[#7F5E10]'
+              }`}
+            >
+              All ({TESTIMONIES.length + communityTestimonies.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'founding'}
+              onClick={() => setFilter('founding')}
+              className={`px-3.5 py-2 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                filter === 'founding'
+                  ? 'bg-[#1C1917] text-[#FAF8F3] font-medium'
+                  : 'bg-[#FAF8F3] text-[#575049] border border-[#D9D1C2] hover:border-[#7F5E10]'
+              }`}
+            >
+              Founding ({TESTIMONIES.length})
+            </button>
+            {communityTestimonies.length > 0 && (
               <button
                 type="button"
                 role="tab"
-                aria-selected={effectiveActiveId === 'group-founding'}
-                onClick={() => setActiveId('group-founding')}
+                aria-selected={filter === 'impact'}
+                onClick={() => setFilter('impact')}
                 className={`px-3.5 py-2 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  effectiveActiveId === 'group-founding'
-                    ? 'bg-[#1C1917] text-[#FAF8F3] font-medium'
-                    : 'text-[#575049] hover:text-[#1C1917] border border-[#D9D1C2] hover:border-[#7F5E10]/50'
-                }`}
-              >
-                Founding Six ({TESTIMONIES.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={effectiveActiveId === 'group-impact'}
-                onClick={() => setActiveId('group-impact')}
-                className={`px-3.5 py-2 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  effectiveActiveId === 'group-impact'
+                  filter === 'impact'
                     ? 'bg-[#7F5E10] text-[#FAF8F3] font-medium'
-                    : 'text-[#7F5E10] hover:text-[#1C1917] border border-[#D4AF37]/50 hover:border-[#7F5E10]'
+                    : 'bg-[#FAF8F3] text-[#7F5E10] border border-[#D4AF37]/50 hover:border-[#7F5E10]'
                 }`}
               >
                 Lives Impacted ({communityTestimonies.length})
               </button>
-              <span aria-hidden="true" className="hidden sm:inline-block h-5 w-px bg-[#D9D1C2] mx-1" />
-            </>
-          )}
-
-          {TESTIMONIES.map((t) => {
-            const active = effectiveActiveId === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveId(t.id)}
-                className={`px-3.5 py-2 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-[#1C1917] text-[#FAF8F3] font-medium'
-                    : 'text-[#575049] hover:text-[#1C1917] border border-[#D9D1C2] hover:border-[#7F5E10]/50'
-                }`}
-              >
-                {t.number}. {t.name}
-              </button>
-            );
-          })}
-
-          {loadingCommunity && (
-            <span className="inline-flex items-center gap-1.5 px-2 text-xs text-[#7A7063]">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              Loading more...
-            </span>
-          )}
+            )}
+            {loadingCommunity && (
+              <span className="inline-flex items-center gap-1.5 px-2 text-xs text-[#7A7063]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Loading...
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Anthology list */}
-        {selectedSingle ? (
-          selectedSingle.isCommunity ? (
-            renderImpactGroup([selectedSingle])
-          ) : (
-            <div className="divide-y divide-[#D9D1C2]">
-              {renderTestimonyArticle(selectedSingle)}
-            </div>
-          )
-        ) : (
-          <>
-            {showFoundingGroup && (
-              <div>
-                <div className="pt-8 pb-2 flex flex-wrap items-baseline justify-between gap-2">
-                  <p className="text-xs tracking-[0.14em] uppercase text-[#6B6257]">
-                    From the Beginning · Founding Witnesses
-                  </p>
-                  <span className="text-xs text-[#7A7063] tabular-nums">
-                    Testimonies 01 – {String(TESTIMONIES.length).padStart(2, '0')}
-                  </span>
+        {/* Interactive compact card grid */}
+        <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {visibleItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setOpenId(item.id)}
+              className="group text-left bg-[#FAF8F3] border border-[#D9D1C2] hover:border-[#7F5E10] p-5 sm:p-6 flex flex-col justify-between gap-4 transition-colors cursor-pointer"
+            >
+              <div className="space-y-3">
+                <div className="flex items-center gap-3">
+                  {item.photoUrl && (
+                    <img
+                      src={item.photoUrl}
+                      alt={item.name}
+                      className="w-11 h-11 object-cover border border-[#D4AF37]/45 shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <h3 className="font-display text-lg tracking-[0.03em] text-[#1C1917] group-hover:text-[#7F5E10] transition-colors truncate">
+                      {item.name}
+                    </h3>
+                    <p className="text-[11px] tracking-[0.05em] text-[#6B6257] truncate">
+                      {item.role}
+                      {item.isCommunity ? ' · Lives Impacted' : ` · Story ${item.number}`}
+                    </p>
+                  </div>
                 </div>
-                <div className="divide-y divide-[#D9D1C2]">
-                  {TESTIMONIES.map((item) => renderTestimonyArticle(item))}
-                </div>
+
+                <p className="text-sm italic leading-relaxed text-[#3F3A34] line-clamp-3">
+                  “{item.excerpt}”
+                </p>
               </div>
-            )}
 
-            {showImpactGroup && renderImpactGroup(communityTestimonies)}
-          </>
-        )}
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.04em] text-[#7F5E10] group-hover:text-[#1C1917] transition-colors">
+                <span>Read Full Story</span>
+                <ArrowRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+              </span>
+            </button>
+          ))}
+        </div>
 
-        {/* Dedicated invitation card below testimonies — takes visitors to the separate Record Testimony page */}
-        <div className="mt-12 bg-[#FAF8F3] border border-[#D4AF37]/45 p-7 sm:p-10 md:p-12">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">
-            <div className="max-w-xl">
-              <p className="text-xs tracking-[0.14em] uppercase text-[#7F5E10]">
-                Add Your Voice · Lives Impacted
-              </p>
-              <h3 className="mt-3 font-display text-2xl sm:text-3xl tracking-[0.03em] text-[#1C1917] leading-snug text-balance">
-                Record Your Own Testimony
-              </h3>
-              <p className="mt-3 text-[15px] leading-relaxed text-[#575049]">
-                Has the Lord touched your life through The Great Awakening Fellowship? Share your
-                story with the family and appear in our separate{' '}
-                <span className="text-[#1C1917]">Lives Impacted</span> collection.
-              </p>
-            </div>
-
-            <div className="flex flex-col items-start lg:items-end gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={onOpenSubmit}
-                className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 text-sm font-medium tracking-[0.05em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <PenLine className="w-4 h-4 text-[#D4AF37]" />
-                Record Your Testimony
-                <ArrowRight className="w-4 h-4 text-[#D4AF37]" />
-              </button>
-            </div>
+        {/* Compact Record Your Testimony bar */}
+        <div className="mt-8 bg-[#FAF8F3] border border-[#D4AF37]/45 px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h3 className="font-display text-lg tracking-[0.03em] text-[#1C1917]">
+              Has God touched your life in the fellowship?
+            </h3>
+            <p className="mt-0.5 text-sm text-[#575049]">
+              Share your story for our <span className="text-[#1C1917]">Lives Impacted</span>{' '}
+              collection.
+            </p>
           </div>
 
-          {isAdmin && (
-            <div className="mt-8 pt-5 border-t border-[#E4DDD0] flex items-center justify-end text-xs">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenSubmit}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <PenLine className="w-4 h-4 text-[#D4AF37]" />
+              <span>Record Testimony</span>
+            </button>
+            {isAdmin && (
               <button
                 type="button"
                 onClick={onOpenAdmin}
-                className="inline-flex items-center gap-1.5 text-[#575049] hover:text-[#1C1917] transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer whitespace-nowrap"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-[#7F5E10]" />
-                Admin Desk
+                <span>Admin Desk</span>
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Full Unabridged Testimony Reader Modal */}
+      {activeItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Testimony from ${activeItem.name}`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpenId(null);
+          }}
+          className="fixed inset-0 z-50 bg-[#050504]/85 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-2xl max-h-[90dvh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/50 shadow-2xl overflow-hidden">
+            <div className="bg-[#0B0A08] text-[#FAF5E9] px-6 py-4 flex items-center justify-between gap-4 border-b border-[#D4AF37]/25">
+              <div className="flex items-center gap-3 min-w-0">
+                {activeItem.photoUrl && (
+                  <img
+                    src={activeItem.photoUrl}
+                    alt={activeItem.name}
+                    className="w-11 h-11 object-cover border border-[#D4AF37]/50 shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <p className="text-[11px] tracking-[0.14em] text-[#D4AF37] tabular-nums">
+                    {activeItem.isCommunity
+                      ? `Lives Impacted · ${activeItem.number}`
+                      : `Founding Testimony · ${activeItem.number}`}
+                  </p>
+                  <h3 className="font-display text-lg sm:text-xl tracking-[0.04em] truncate">
+                    {activeItem.name}
+                  </h3>
+                  <p className="text-xs text-[#CFC7B6] truncate">
+                    {activeItem.role}
+                    {activeItem.recordedDate ? ` · ${activeItem.recordedDate}` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenId(null)}
+                aria-label="Close testimony"
+                className="p-1.5 text-[#CFC7B6] hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-6 sm:px-8 py-6 space-y-4">
+              {activeItem.excerpt && (
+                <blockquote className="pb-4 border-b border-[#D9D1C2] font-serif text-lg italic leading-relaxed text-[#4A443D]">
+                  “{activeItem.excerpt}”
+                </blockquote>
+              )}
+              <div className="space-y-4 text-[15.5px] leading-[1.82] text-[#2B2621]">
+                {activeItem.paragraphs.map((p, idx) => (
+                  <p key={idx} className={idx === 0 ? 'editorial-dropcap' : ''}>
+                    {p}
+                  </p>
+                ))}
+              </div>
+            </div>
+
+            {visibleItems.length > 1 && (
+              <div className="px-6 py-3.5 bg-[#F3EFE6] border-t border-[#D9D1C2] flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenId(
+                      visibleItems[(activeIndex - 1 + visibleItems.length) % visibleItems.length].id
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1C1917] hover:text-[#7F5E10] cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Previous Story</span>
+                </button>
+                <span className="text-xs text-[#6B6257] tabular-nums">
+                  {activeIndex + 1} / {visibleItems.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenId(visibleItems[(activeIndex + 1) % visibleItems.length].id)
+                  }
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1C1917] hover:text-[#7F5E10] cursor-pointer"
+                >
+                  <span>Next Story</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -5,6 +5,7 @@ import {
   BookMarked,
   BookOpen,
   Check,
+  ChevronDown,
   Download,
   HeartHandshake,
   Loader2,
@@ -25,6 +26,9 @@ import { type TestimonyPrefill } from './components/ShareTestimonyPage';
 import { SeasonalGreetingModal, SeasonalGreetingStrip } from './components/SeasonalGreeting';
 import { ShareButton } from './components/ShareButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { FellowshipOverviewTabs, type OverviewTabId } from './components/FellowshipOverviewTabs';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { getNextFellowshipStatus, getVisitorTimezoneShort, isVisitorInEastAfricaTime } from './utils/timezone';
 import { auth } from './lib/firebase';
 import {
@@ -36,11 +40,6 @@ import {
   FELLOWSHIP_META,
   FELLOWSHIP_SCHEDULE,
   LEADER_MESSAGE,
-  LEADERSHIP,
-  ORIGIN_SECTIONS,
-  OUR_IMPACT,
-  OUR_VISION,
-  WHO_WE_ARE,
 } from './data/fellowshipData';
 
 const ShareTestimonyPage = lazy(() =>
@@ -98,7 +97,6 @@ export default function App() {
   const [approvedTestimonies, setApprovedTestimonies] = useState<TestimonyRecord[]>([]);
   const [loadingCommunity, setLoadingCommunity] = useState(true);
   const [emblemFailed, setEmblemFailed] = useState(false);
-  const [crestFailed, setCrestFailed] = useState(false);
   const [pdfStatus, setPdfStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [videoStatus, setVideoStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
@@ -107,6 +105,9 @@ export default function App() {
   const activeSeason = useMemo(() => getActiveChristianSeason(), []);
   const [seasonModalOpen, setSeasonModalOpen] = useState(false);
   const [testimonyPrefill, setTestimonyPrefill] = useState<TestimonyPrefill | null>(null);
+  const [overviewTab, setOverviewTab] = useState<OverviewTabId>('about');
+  const [showFullMessage, setShowFullMessage] = useState(false);
+  const { isInstalled } = usePWAInstall();
   const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
@@ -451,20 +452,22 @@ export default function App() {
                   burdens and gathering in prayer to prepare a generation for spiritual awakening.
                 </p>
 
-                <div className="mt-8 flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4">
+                <div className="mt-7 flex flex-wrap items-center justify-center lg:justify-start gap-3 sm:gap-4">
+                  <PWAInstallButton variant="hero" />
                   <a
                     href="#about"
-                    className="inline-flex items-center justify-center px-7 py-3 text-sm font-medium tracking-[0.05em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors duration-200 whitespace-nowrap shrink-0"
+                    onClick={() => setOverviewTab('about')}
+                    className="inline-flex items-center justify-center min-h-[46px] px-5 py-3 text-sm tracking-[0.04em] border border-[#D4AF37]/45 text-[#F5E7BA] hover:border-[#EED486] hover:text-white transition-colors duration-200 whitespace-nowrap shrink-0"
                   >
-                    Read Our Story
+                    Explore Fellowship
                   </a>
                   <button
                     type="button"
                     onClick={() => setPdfOpen(true)}
-                    className="inline-flex items-center gap-2 px-5 py-3 text-sm tracking-[0.04em] text-[#E8DFCE] hover:text-white underline underline-offset-8 decoration-[#D4AF37]/50 hover:decoration-[#D4AF37] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-2 px-2 py-2 text-sm tracking-[0.04em] text-[#E8DFCE] hover:text-white underline underline-offset-8 decoration-[#D4AF37]/50 hover:decoration-[#D4AF37] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <BookOpen className="w-4 h-4" />
-                    Preview PDF Booklet
+                    Booklet PDF
                   </button>
                 </div>
 
@@ -682,15 +685,14 @@ export default function App() {
                 <div>
                   <div className="flex items-center gap-2 text-xs tracking-[0.12em] text-[#7F5E10]">
                     <BookMarked className="w-4 h-4 shrink-0" />
-                    <span>66 Books · 12 Free Translations</span>
+                    <span>66 Books · 32 Free Translations</span>
                   </div>
                   <h3 className="mt-3 font-display text-xl tracking-[0.03em] text-[#1C1917]">
-                    Bible Reader
+                    Bible Reader &amp; Study
                   </h3>
                   <p className="mt-2.5 text-sm leading-relaxed text-[#443E37]">
-                    Search any verse or topic across all 66 books, switch between twelve
-                    copyright-free versions, select multiple verses, and explore connected
-                    scriptures with notes and highlights.
+                    Search all 66 books, compare 32 free translations side by side, listen aloud,
+                    read Study Bible notes, track reading plans, highlights, and personal notes.
                   </p>
                   <button
                     type="button"
@@ -747,281 +749,52 @@ export default function App() {
                 </div>
               </div>
             </div>
-          </div>
-        </section>
 
-        {/* Fellowship Introduction Video — Right before About */}
-        <section
-          id="video"
-          aria-labelledby="video-section-title"
-          className="bg-[#0B0A08] text-[#F5EFE2] py-16 md:py-24 border-t border-[#D4AF37]/20 scroll-mt-16"
-        >
-          <div className="max-w-5xl mx-auto px-6 md:px-10">
-            <div className="text-center max-w-2xl mx-auto mb-10">
-              <p className="text-xs tracking-[0.16em] text-[#D4AF37]">
-                Welcome Film · {FELLOWSHIP_META.year}
-              </p>
-              <h2
-                id="video-section-title"
-                className="mt-3 font-display text-2xl md:text-3xl tracking-[0.04em] text-[#FAF5E9] text-balance"
-              >
-                Watch The Great Awakening Story
-              </h2>
-              <p className="mt-3 text-sm md:text-[15px] leading-relaxed text-[#CFC7B6]">
-                A guided introduction to our fellowship, vision, weekly gatherings, testimonies,
-                and closing invitation.
-              </p>
-            </div>
-
-            <div className="bg-[#010101] p-2 sm:p-3 border border-[#D4AF37]/30">
-              <video
-                src={FELLOWSHIP_META.introVideoUrl}
-                poster={FELLOWSHIP_META.introVideoPoster}
-                controls
-                controlsList={isAdmin ? undefined : 'nodownload'}
-                playsInline
-                preload="metadata"
-                className="w-full aspect-video bg-black block"
-              >
-                {isAdmin ? (
-                  <>
-                    Your browser does not support embedded video playback. You can download the
-                    video directly from{' '}
-                    <a
-                      href={FELLOWSHIP_META.introVideoUrl}
-                      download={FELLOWSHIP_META.introVideoFilename}
-                      className="underline text-[#EED486]"
-                    >
-                      here
-                    </a>
-                    .
-                  </>
-                ) : (
-                  'Your browser does not support embedded video playback.'
-                )}
-              </video>
-            </div>
-
-            {isAdmin && (
-              <>
-                <div className="mt-5 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-[#D4AF37]/15 pt-5">
-                  <p className="text-xs tracking-[0.06em] text-[#A99F8D] text-center sm:text-left">
-                    Admin Only · HD 720p · 4 min 10 sec · 11.5 MB MP4
-                  </p>
-
-                  <button
-                    type="button"
-                    onClick={handleDownloadVideo}
-                    disabled={videoStatus === 'loading'}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm tracking-[0.04em] text-[#E8DFCE] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:text-white disabled:opacity-75 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {videoStatus === 'loading' ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        {videoProgress !== null
-                          ? `Downloading Video (${videoProgress}%)...`
-                          : 'Downloading Video...'}
-                      </>
-                    ) : videoStatus === 'done' ? (
-                      <>
-                        <Check className="w-4 h-4" />
-                        Video Downloaded
-                      </>
-                    ) : (
-                      <>
-                        <Download className="w-4 h-4" />
-                        Download Welcome Video (MP4)
-                      </>
-                    )}
-                  </button>
+            {/* Compact Vidmate-style Web App Install Strip (auto-hides once installed) */}
+            {!isInstalled && (
+              <div className="mt-6 bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/40 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+                <div className="flex items-center gap-4 min-w-0">
+                  <img
+                    src="/pwa-192x192.png"
+                    alt="Awakening app icon"
+                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl border border-[#D4AF37]/50 bg-[#070705] shrink-0 object-cover"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[11px] tracking-[0.14em] uppercase text-[#D4AF37]">
+                      Official Web App · Free &amp; No Play Store Needed
+                    </p>
+                    <h3 className="mt-0.5 font-display text-lg sm:text-xl tracking-[0.03em] text-[#FAF5E9]">
+                      Get the <span className="text-[#EED486]">Awakening</span> App
+                    </h3>
+                    <p className="mt-0.5 text-xs sm:text-sm text-[#CFC7B6]">
+                      Install directly from the web for one-tap access, offline Bible reading, daily
+                      scripture, and prayer lists.
+                    </p>
+                  </div>
                 </div>
-
-                {videoStatus === 'error' && videoError && (
-                  <p role="alert" className="mt-3 text-xs text-[#F5D0B5] text-center sm:text-right">
-                    {videoError}{' '}
-                    <a
-                      href={FELLOWSHIP_META.introVideoUrl}
-                      download={FELLOWSHIP_META.introVideoFilename}
-                      className="underline text-[#FDE68A] hover:text-white"
-                    >
-                      Direct MP4 link
-                    </a>
-                  </p>
-                )}
-              </>
+                <div className="w-full sm:w-auto sm:min-w-[190px] shrink-0">
+                  <PWAInstallButton variant="card" label="Install App Now" />
+                </div>
+              </div>
             )}
           </div>
         </section>
 
-        {/* Chapter One — Who Are We & Our Vision */}
-        <section
-          id="about"
-          className="bg-[#FAF8F3] text-[#1C1917] py-20 md:py-28 scroll-mt-16"
-        >
-          <div className="max-w-6xl mx-auto px-6 md:px-10">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
-              <div className="lg:col-span-4 lg:sticky lg:top-24">
-                <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
-                  Chapter One · Identity & Vision
-                </p>
-                <h2 className="mt-4 font-display text-3xl md:text-4xl tracking-[0.03em] text-[#1C1917] leading-tight text-balance">
-                  Who We Are
-                </h2>
-                <p className="mt-4 text-xs tracking-[0.08em] text-[#6B6257]">
-                  {FELLOWSHIP_META.scriptureRef} · Online Family in Christ
-                </p>
-                <div className="mt-8 pt-6 border-t border-[#E4DDD0] hidden lg:block">
-                  <p className="text-sm italic leading-relaxed text-[#575049]">
-                    “{FELLOWSHIP_META.scriptureQuote}”
-                  </p>
-                  <p className="mt-2 text-xs tracking-[0.1em] text-[#7F5E10]">
-                    {FELLOWSHIP_META.scriptureRef}
-                  </p>
-                </div>
-              </div>
+        {/* Interactive Fellowship Hub — Replaces 4 long scrolling sections with clean browsable tabs */}
+        <FellowshipOverviewTabs
+          activeTab={overviewTab}
+          onTabChange={setOverviewTab}
+          isAdmin={isAdmin}
+          videoStatus={videoStatus}
+          videoProgress={videoProgress}
+          videoError={videoError}
+          onDownloadVideo={() => void handleDownloadVideo()}
+        />
 
-              <div className="lg:col-span-8 max-w-2xl">
-                <h3 className="font-display text-xl md:text-2xl tracking-[0.03em] text-[#1C1917]">
-                  {WHO_WE_ARE.heading}
-                </h3>
-                <p className="mt-5 text-[15.5px] md:text-base leading-[1.85] text-[#2B2621] editorial-dropcap">
-                  {WHO_WE_ARE.leadParagraph}
-                </p>
-                <div className="mt-5 space-y-5 text-[15.5px] md:text-base leading-[1.85] text-[#2B2621]">
-                  {WHO_WE_ARE.bodyParagraphs.map((p, idx) => (
-                    <p key={idx}>{p}</p>
-                  ))}
-                </div>
-
-                {/* Editorial pull quote with hairline dividers (no left border bar) */}
-                <blockquote className="my-12 py-8 border-y border-[#D9D1C2] font-serif text-xl md:text-2xl italic leading-relaxed text-[#1C1917] text-center">
-                  “{WHO_WE_ARE.pullQuote}”
-                </blockquote>
-
-                <div className="pt-2">
-                  <p className="text-xs tracking-[0.12em] text-[#7F5E10]">
-                    Our Mandate · {OUR_VISION.reference}
-                  </p>
-                  <h3 className="mt-2 font-display text-xl md:text-2xl tracking-[0.03em] text-[#1C1917]">
-                    {OUR_VISION.heading}
-                  </h3>
-                  <div className="mt-5 space-y-5 text-[15.5px] md:text-base leading-[1.85] text-[#2B2621]">
-                    {OUR_VISION.paragraphs.map((p, idx) => (
-                      <p key={idx}>{p}</p>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Chapter Two — Origin & Mandate (Page 3) */}
-        <section
-          id="story"
-          className="bg-[#F3EFE6] text-[#1C1917] py-20 md:py-28 border-t border-[#E4DDD0] scroll-mt-16"
-        >
-          <div className="max-w-6xl mx-auto px-6 md:px-10">
-            <div className="max-w-2xl">
-              <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
-                Chapter Two · Beginnings & Conviction
-              </p>
-              <h2 className="mt-4 font-display text-3xl md:text-4xl tracking-[0.03em] text-[#1C1917] leading-tight text-balance">
-                Our Story and Purpose
-              </h2>
-            </div>
-
-            <div className="mt-12 divide-y divide-[#D9D1C2] border-t border-[#D9D1C2]">
-              {ORIGIN_SECTIONS.map((section) => (
-                <div
-                  key={section.number}
-                  className="py-10 md:py-12 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-start"
-                >
-                  <div className="lg:col-span-5">
-                    <span className="text-xs tracking-[0.12em] text-[#7F5E10] tabular-nums">
-                      {section.number} · {section.meta}
-                    </span>
-                    <h3 className="mt-2 font-display text-xl md:text-2xl tracking-[0.03em] text-[#1C1917] text-balance">
-                      {section.heading}
-                    </h3>
-                  </div>
-                  <div className="lg:col-span-7 max-w-2xl">
-                    <p className="text-[15.5px] md:text-base leading-[1.85] text-[#2B2621]">
-                      {section.body}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Chapter Three — Weekly Fellowship Schedule (Page 4) */}
+        {/* Weekly Fellowship Schedule */}
         <ScheduleSection />
 
-        {/* Chapter Four — Impact & Leadership (Pages 4 & 5) */}
-        <section
-          id="leadership"
-          className="bg-[#FAF8F3] text-[#1C1917] py-20 md:py-28 scroll-mt-16"
-        >
-          <div className="max-w-6xl mx-auto px-6 md:px-10">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
-              {/* Impact narrative */}
-              <div className="lg:col-span-7 max-w-2xl">
-                <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
-                  Chapter Four · Fruit & Stewardship
-                </p>
-                <h2 className="mt-4 font-display text-3xl md:text-4xl tracking-[0.03em] text-[#1C1917] leading-tight text-balance">
-                  {OUR_IMPACT.heading}
-                </h2>
-                <div className="mt-6 space-y-5 text-[15.5px] md:text-base leading-[1.85] text-[#2B2621]">
-                  {OUR_IMPACT.paragraphs.map((p, idx) => (
-                    <p key={idx}>{p}</p>
-                  ))}
-                </div>
-
-                <div className="mt-14 pt-12 border-t border-[#E4DDD0]">
-                  <p className="text-xs tracking-[0.12em] text-[#7F5E10]">
-                    {LEADERSHIP.role}
-                  </p>
-                  <h3 className="mt-2 font-display text-2xl md:text-3xl tracking-[0.03em] text-[#1C1917]">
-                    {LEADERSHIP.heading}
-                  </h3>
-                  <p className="mt-5 text-[15.5px] md:text-base leading-[1.85] text-[#2B2621]">
-                    {LEADERSHIP.body}
-                  </p>
-                </div>
-              </div>
-
-              {/* Framed full uncropped emblem plate */}
-              <figure className="lg:col-span-5 lg:sticky lg:top-24">
-                <div className="bg-[#010101] p-4 md:p-6 border border-[#D4AF37]/30 flex items-center justify-center">
-                  {crestFailed ? (
-                    <div className="aspect-square w-full flex flex-col items-center justify-center text-center">
-                      <span className="font-display text-5xl text-[#D4AF37]">GA</span>
-                      <span className="mt-3 text-xs tracking-[0.14em] text-[#EED486]">
-                        {FELLOWSHIP_META.leader}
-                      </span>
-                    </div>
-                  ) : (
-                    <img
-                      src={FELLOWSHIP_META.crestImage}
-                      alt="The Great Awakening Fellowship full emblem"
-                      referrerPolicy="no-referrer"
-                      onError={() => setCrestFailed(true)}
-                      className="w-full h-auto object-contain"
-                    />
-                  )}
-                </div>
-                <figcaption className="mt-3 text-xs italic text-[#6B6257] text-center">
-                  Official emblem of {FELLOWSHIP_META.fullTitle} · {LEADERSHIP.name}
-                </figcaption>
-              </figure>
-            </div>
-          </div>
-        </section>
-
-        {/* Chapter Five — Testimonies Anthology (Pages 5 & 6) */}
+        {/* Testimonies Card Grid */}
         <TestimoniesSection
           approvedTestimonies={approvedTestimonies}
           loadingCommunity={loadingCommunity}
@@ -1030,43 +803,58 @@ export default function App() {
           onOpenAdmin={() => setAdminOpen(true)}
         />
 
-        {/* Chapter Six — A Message From Our Leader (Page 7) */}
+        {/* Compact Closing Charge — Expands to full message in one tap */}
         <section
           id="message"
-          className="bg-[#070705] text-[#F4EFE6] py-24 md:py-32 border-t border-[#D4AF37]/25 scroll-mt-16"
+          className="bg-[#070705] text-[#F4EFE6] py-16 md:py-20 border-t border-[#D4AF37]/25 scroll-mt-16"
         >
           <div className="max-w-3xl mx-auto px-6 md:px-10">
             <div className="text-center">
               <p className="text-xs tracking-[0.16em] text-[#D4AF37]">
-                Chapter Six · Closing Charge
+                Closing Charge · {LEADER_MESSAGE.scriptureRef}
               </p>
-              <h2 className="mt-4 font-display text-3xl md:text-4xl tracking-[0.05em] text-[#FAF5E9] text-balance">
+              <h2 className="mt-2 font-display text-2xl md:text-3xl tracking-[0.05em] text-[#FAF5E9] text-balance">
                 {LEADER_MESSAGE.heading}
               </h2>
             </div>
 
-            <blockquote className="my-12 py-8 border-y border-[#D4AF37]/25 text-center">
-              <p className="font-serif text-xl md:text-2xl italic leading-relaxed text-[#EED486]">
+            <blockquote className="my-8 py-6 border-y border-[#D4AF37]/25 text-center">
+              <p className="font-serif text-lg md:text-xl italic leading-relaxed text-[#EED486]">
                 {LEADER_MESSAGE.scriptureQuote}
               </p>
-              <footer className="mt-3 text-xs tracking-[0.16em] text-[#B9B09E]">
+              <footer className="mt-2 text-xs tracking-[0.14em] text-[#B9B09E]">
                 {LEADER_MESSAGE.scriptureRef}
               </footer>
             </blockquote>
 
-            <div className="space-y-6 text-base md:text-[17px] leading-[1.9] text-[#E6DFD2]">
-              {LEADER_MESSAGE.paragraphs.map((p, idx) => (
-                <p key={idx} className={idx === 0 ? 'editorial-dropcap-dark' : ''}>
-                  {p}
-                </p>
-              ))}
+            <div className="space-y-4 text-[15px] md:text-base leading-[1.82] text-[#E6DFD2]">
+              <p>{LEADER_MESSAGE.paragraphs[0]}</p>
+              {showFullMessage &&
+                LEADER_MESSAGE.paragraphs.slice(1).map((p, idx) => <p key={idx}>{p}</p>)}
             </div>
 
-            <div className="mt-14 pt-10 border-t border-white/10 text-center">
-              <p className="font-display text-xl md:text-2xl tracking-[0.14em] text-[#EED486]">
+            {LEADER_MESSAGE.paragraphs.length > 1 && (
+              <div className="mt-5 text-center">
+                <button
+                  type="button"
+                  onClick={() => setShowFullMessage((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-xs tracking-[0.06em] uppercase text-[#EED486] hover:text-white underline underline-offset-4 decoration-[#D4AF37]/50 cursor-pointer"
+                >
+                  <span>{showFullMessage ? 'Show Less' : 'Read Full Message'}</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                      showFullMessage ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
+
+            <div className="mt-10 pt-8 border-t border-white/10 text-center">
+              <p className="font-display text-lg md:text-xl tracking-[0.14em] text-[#EED486]">
                 {LEADER_MESSAGE.closing}
               </p>
-              <p className="mt-2 text-xs tracking-[0.14em] text-[#A99F8D]">
+              <p className="mt-1.5 text-xs tracking-[0.14em] text-[#A99F8D]">
                 {LEADER_MESSAGE.closingSub}
               </p>
 
@@ -1200,10 +988,18 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-6 tracking-[0.06em]">
-            <a href="#about" className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap">
+            <a
+              href="#about"
+              onClick={() => setOverviewTab('about')}
+              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+            >
               About
             </a>
-            <a href="#story" className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap">
+            <a
+              href="#story"
+              onClick={() => setOverviewTab('story')}
+              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
+            >
               Story
             </a>
             <a href="#schedule" className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap">
