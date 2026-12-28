@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookMarked,
   BookOpen,
+  Calendar,
   Check,
   ChevronDown,
   Download,
@@ -11,6 +12,7 @@ import {
   Loader2,
   MessageCircle,
   MessageSquare,
+  MessageSquareQuote,
   Phone,
   Sun,
 } from 'lucide-react';
@@ -19,6 +21,7 @@ import { downloadVerifiedPdf } from './utils/downloadPdf';
 import { downloadVerifiedVideo } from './utils/downloadVideo';
 import { getActiveChristianSeason } from './utils/seasonalTheme';
 import { Navbar } from './components/Navbar';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { ScheduleSection } from './components/ScheduleSection';
 import { TestimoniesSection } from './components/TestimoniesSection';
 import { PdfViewerModal } from './components/PdfViewerModal';
@@ -30,7 +33,7 @@ import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { FellowshipOverviewTabs, type OverviewTabId } from './components/FellowshipOverviewTabs';
 import { usePWAInstall } from './hooks/usePWAInstall';
-import { getNextFellowshipStatus, getVisitorTimezoneShort, isVisitorInEastAfricaTime } from './utils/timezone';
+import { getNextFellowshipStatus } from './utils/timezone';
 import { auth } from './lib/firebase';
 import {
   checkIsCurrentUserAdmin,
@@ -108,6 +111,7 @@ export default function App() {
   const [testimonyPrefill, setTestimonyPrefill] = useState<TestimonyPrefill | null>(null);
   const [overviewTab, setOverviewTab] = useState<OverviewTabId>('about');
   const [showFullMessage, setShowFullMessage] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const { isInstalled } = usePWAInstall();
   const [now, setNow] = useState<Date>(() => new Date());
 
@@ -120,8 +124,6 @@ export default function App() {
     () => getNextFellowshipStatus(FELLOWSHIP_SCHEDULE, now),
     [now]
   );
-  const visitorInEAT = useMemo(() => isVisitorInEastAfricaTime(now), [now]);
-  const visitorTz = useMemo(() => getVisitorTimezoneShort(now), [now]);
   const todaysScripture = useMemo(() => getTodaysDailyScripture(now), [now]);
 
   useEffect(() => {
@@ -408,371 +410,212 @@ export default function App() {
         onOpenBooklet={() => setPdfOpen(true)}
         isAdmin={isAdmin}
         onOpenAdmin={() => setAdminOpen(true)}
+        drawerOpen={drawerOpen}
+        onDrawerOpenChange={setDrawerOpen}
+        onSelectOverviewTab={setOverviewTab}
       />
 
       <main>
-        {/* Sanctuary Hero — Compact obsidian opening with emblem & instant app install */}
-        <section className="relative bg-[#070705] text-[#F5EFE2] pt-20 overflow-hidden">
-          {/* Restrained warm sanctuary glow behind the emblem */}
+        {/* Compact App Hero — Simple obsidian & gold welcome card */}
+        <section className="relative bg-[#070705] text-[#F5EFE2] pt-20 pb-7 md:pb-9 overflow-hidden">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 right-0 -translate-y-1/2 w-[500px] h-[500px] rounded-full opacity-20 blur-3xl"
+            className="pointer-events-none absolute top-1/2 right-0 -translate-y-1/2 w-[420px] h-[420px] rounded-full opacity-20 blur-3xl"
             style={{
               background:
                 'radial-gradient(circle, rgba(212,175,55,0.45) 0%, rgba(212,175,55,0.08) 45%, rgba(7,7,5,0) 75%)',
             }}
           />
 
-          <div className="relative max-w-6xl mx-auto px-6 md:px-10">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center py-6 md:py-9">
-              {/* Editorial headline column */}
-              <div className="lg:col-span-7 text-center lg:text-left">
+          <div className="relative max-w-6xl mx-auto px-5 md:px-10">
+            <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-6">
+              <div className="flex-1 text-center sm:text-left">
                 {activeSeason && (
                   <SeasonalGreetingStrip
                     season={activeSeason}
                     onOpenCard={() => setSeasonModalOpen(true)}
                   />
                 )}
-                <p className="text-xs tracking-[0.16em] text-[#D4AF37]">
-                  {FELLOWSHIP_META.fullTitle} · {FELLOWSHIP_META.year}
+                <p className="text-[11px] tracking-[0.16em] uppercase text-[#D4AF37]">
+                  {FELLOWSHIP_META.fullTitle}
                 </p>
 
-                <h1 className="mt-3 font-display text-[clamp(2.1rem,4vw,3.35rem)] font-medium leading-[1.1] tracking-[0.06em] text-[#FAF5E9] text-balance">
+                <h1 className="mt-2 font-display text-[clamp(1.95rem,3.6vw,2.9rem)] font-medium leading-[1.1] tracking-[0.05em] text-[#FAF5E9]">
                   Arise. Revive. Impact.
                 </h1>
 
-                <p className="mt-3.5 text-base md:text-lg italic leading-relaxed text-[#EED486] max-w-xl mx-auto lg:mx-0">
-                  “{FELLOWSHIP_META.scriptureQuote}”
-                  <span className="not-italic block mt-1 text-xs tracking-[0.14em] text-[#B9B09E]">
-                    {FELLOWSHIP_META.scriptureRef} · {FELLOWSHIP_META.leader}
+                <p className="mt-2.5 text-sm md:text-base italic text-[#EED486] max-w-lg mx-auto sm:mx-0">
+                  “{FELLOWSHIP_META.scriptureQuote}”{' '}
+                  <span className="not-italic text-xs text-[#BFB5A3]">
+                    — {FELLOWSHIP_META.scriptureRef}
                   </span>
                 </p>
 
-                <p className="mt-3 text-sm md:text-[15px] leading-relaxed text-[#D2C9B8] max-w-lg mx-auto lg:mx-0">
-                  A family of faith-driven young people gathering in prayer to prepare a generation
-                  for spiritual awakening.
-                </p>
-
-                <div className="mt-5 flex flex-wrap items-center justify-center lg:justify-start gap-2.5 sm:gap-3">
-                  <PWAInstallButton variant="hero" label="Download GA Fellowship App" />
+                {nextFellowship && (
                   <a
-                    href="#about"
-                    onClick={() => setOverviewTab('about')}
-                    className="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm tracking-[0.04em] border border-[#D4AF37]/45 text-[#F5E7BA] hover:border-[#EED486] hover:text-white transition-colors duration-200 whitespace-nowrap shrink-0"
+                    href="#schedule"
+                    className="mt-3 inline-flex items-center gap-2 text-xs text-[#E8DFCE] hover:text-[#EED486] transition-colors"
                   >
-                    Explore
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full ${
+                        nextFellowship.state === 'live'
+                          ? 'bg-[#EED486] animate-pulse'
+                          : 'bg-[#D4AF37]'
+                      }`}
+                    />
+                    <span className="tabular-nums">
+                      {nextFellowship.state === 'live' ? 'Live Now · ' : 'Next: '}
+                      {nextFellowship.compactText}
+                    </span>
                   </a>
+                )}
+
+                <div className="mt-4 flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+                  <PWAInstallButton variant="hero" label="Download GA Fellowship App" />
                   <button
                     type="button"
                     onClick={() => setPdfOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-2 py-2 text-sm tracking-[0.04em] text-[#E8DFCE] hover:text-white underline underline-offset-8 decoration-[#D4AF37]/50 hover:decoration-[#D4AF37] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 min-h-[46px] px-4 py-2.5 text-sm tracking-[0.04em] border border-[#D4AF37]/45 text-[#F5E7BA] hover:border-[#EED486] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <BookOpen className="w-4 h-4" />
-                    Booklet PDF
+                    <span>Booklet PDF</span>
                   </button>
-                </div>
-
-                {/* High-visibility quick actions: Daily Scripture, Bible & Prayer Request */}
-                <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 max-w-xl mx-auto lg:mx-0">
-                  <a
-                    href="#daily-scripture"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigateToHash('#daily-scripture');
-                    }}
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 py-2.5 text-[13px] font-medium tracking-[0.03em] text-[#FAF5E9] bg-[#D4AF37]/[0.12] border border-[#D4AF37]/55 hover:bg-[#D4AF37]/25 hover:border-[#EED486] transition-colors whitespace-nowrap"
-                  >
-                    <Sun className="w-4 h-4 text-[#EED486] shrink-0" />
-                    <span>Daily Scripture</span>
-                  </a>
-                  <a
-                    href="#bible"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigateToHash('#bible');
-                    }}
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 py-2.5 text-[13px] font-medium tracking-[0.03em] text-[#FAF5E9] bg-[#D4AF37]/[0.12] border border-[#D4AF37]/55 hover:bg-[#D4AF37]/25 hover:border-[#EED486] transition-colors whitespace-nowrap"
-                  >
-                    <BookMarked className="w-4 h-4 text-[#EED486] shrink-0" />
-                    <span>Read Bible</span>
-                  </a>
-                  <a
-                    href="#prayer-request"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigateToHash('#prayer-request');
-                    }}
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 py-2.5 text-[13px] font-medium tracking-[0.03em] text-[#FAF5E9] bg-[#D4AF37]/[0.12] border border-[#D4AF37]/55 hover:bg-[#D4AF37]/25 hover:border-[#EED486] transition-colors whitespace-nowrap"
-                  >
-                    <HeartHandshake className="w-4 h-4 text-[#EED486] shrink-0" />
-                    <span>Prayer Request</span>
-                  </a>
-                </div>
-
-                {/* Leader direct contact at beginning */}
-                <div className="mt-4 pt-3.5 border-t border-white/10 max-w-xl mx-auto lg:mx-0 flex flex-col sm:flex-row sm:items-center justify-center lg:justify-start gap-x-4 gap-y-1.5 text-xs text-[#CFC7B6]">
-                  <span className="whitespace-nowrap">
-                    <span className="text-[#EED486] font-medium">{FELLOWSHIP_META.leader}</span>
-                    <span aria-hidden="true" className="mx-2 text-white/30">·</span>
-                    <a
-                      href={FELLOWSHIP_META.leaderTelHref}
-                      className="text-[#FAF5E9] tabular-nums hover:text-[#EED486] transition-colors"
-                    >
-                      {FELLOWSHIP_META.leaderPhone}
-                    </a>
-                  </span>
-                  <div className="flex items-center justify-center lg:justify-start gap-3.5 text-[#D4AF37]">
-                    <a
-                      href={FELLOWSHIP_META.leaderWhatsappHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      WhatsApp
-                    </a>
-                    <a
-                      href={FELLOWSHIP_META.leaderSmsHref}
-                      className="inline-flex items-center gap-1 hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      Message
-                    </a>
-                    <a
-                      href={FELLOWSHIP_META.leaderTelHref}
-                      className="inline-flex items-center gap-1 hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
-                    >
-                      <Phone className="w-3.5 h-3.5" />
-                      Call
-                    </a>
-                    <span aria-hidden="true" className="text-white/20">·</span>
-                    <ShareButton variant="hero" />
-                  </div>
                 </div>
               </div>
 
-              {/* Exact authentic PDF cover emblem */}
-              <div className="lg:col-span-5 flex items-center justify-center">
+              <div className="shrink-0">
                 {emblemFailed ? (
-                  <div className="w-full max-w-[300px] aspect-square border border-[#D4AF37]/40 bg-[#0D0B07] flex flex-col items-center justify-center p-6 text-center">
-                    <span className="font-display text-4xl text-[#D4AF37] tracking-[0.12em]">
-                      GA
+                  <div className="w-32 h-32 sm:w-44 sm:h-44 rounded-full border-2 border-[#D4AF37] bg-[#0D0B07] flex flex-col items-center justify-center text-center">
+                    <span className="font-display text-3xl text-[#D4AF37] tracking-[0.1em]">GA</span>
+                    <span className="mt-1 text-[10px] tracking-[0.14em] text-[#EED486]">
+                      {FELLOWSHIP_META.appShortName}
                     </span>
-                    <span className="mt-3 font-display text-lg text-[#FAF5E9] tracking-[0.14em]">
-                      GA Fellowship
-                    </span>
-                    <span className="mt-1.5 text-xs tracking-[0.14em] text-[#EED486]">
-                      Arise · Revive · Impact
-                    </span>
-                    <span className="mt-3 text-xs text-[#B9B09E]">{FELLOWSHIP_META.leader}</span>
                   </div>
                 ) : (
                   <img
                     src={FELLOWSHIP_META.emblemImage}
-                    alt="The Great Awakening Fellowship official gold emblem — GA crest with dove, cross, open Bible, Arise Revive Impact, Joel 2:28, and Minister Joel Mugalya"
+                    alt="The Great Awakening Fellowship official gold emblem"
                     referrerPolicy="no-referrer"
                     onError={() => setEmblemFailed(true)}
-                    className="w-full max-w-[230px] sm:max-w-[290px] lg:max-w-[370px] h-auto object-contain select-none"
+                    className="w-36 sm:w-48 lg:w-56 h-auto object-contain select-none"
                   />
                 )}
-              </div>
-            </div>
-
-            {/* Operational utility ribbon */}
-            <div className="border-t border-[#D4AF37]/20 py-3.5 grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-2.5 text-xs">
-              <div>
-                <span className="block tracking-[0.1em] text-[#9E9484]">Founded</span>
-                <span className="mt-1 block text-[#F4EFE6] tabular-nums">
-                  {FELLOWSHIP_META.foundedDate}
-                </span>
-              </div>
-              <div>
-                <span className="block tracking-[0.1em] text-[#9E9484]">Gathering Days</span>
-                <span className="mt-1 block text-[#F4EFE6]">
-                  {FELLOWSHIP_META.meetingDaysShort}
-                </span>
-              </div>
-              <div>
-                <span className="block tracking-[0.1em] text-[#9E9484]">
-                  {nextFellowship?.state === 'live' ? 'Happening Now' : 'Next Fellowship'}
-                </span>
-                <a
-                  href="#schedule"
-                  className="mt-1 inline-flex items-center gap-1.5 text-[#F4EFE6] hover:text-[#EED486] tabular-nums transition-colors"
-                >
-                  {nextFellowship?.state === 'live' && (
-                    <span
-                      aria-hidden="true"
-                      className="w-1.5 h-1.5 rounded-full bg-[#EED486] animate-pulse shrink-0"
-                    />
-                  )}
-                  <span>
-                    {nextFellowship
-                      ? nextFellowship.compactText
-                      : visitorInEAT
-                        ? FELLOWSHIP_META.meetingTime
-                        : `${FELLOWSHIP_META.meetingTime} (${visitorTz})`}
-                  </span>
-                </a>
-              </div>
-              <div>
-                <span className="block tracking-[0.1em] text-[#9E9484]">Leadership</span>
-                <span className="mt-1 block text-[#F4EFE6]">
-                  {FELLOWSHIP_META.leader}
-                </span>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Dedicated Daily Fellowship Resources Band — Daily Scripture, KJV Bible & Prayer Request */}
+        {/* Simple Summarised App Home Hub */}
         <section
           id="resources"
           aria-labelledby="resources-section-title"
-          className="bg-[#FAF8F3] text-[#1C1917] py-10 md:py-12 border-t border-[#D4AF37]/30"
+          className="bg-[#FAF8F3] text-[#1C1917] py-7 md:py-10 border-t border-[#D4AF37]/25"
         >
-          <div className="max-w-6xl mx-auto px-6 md:px-10">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-2 mb-6">
-              <div>
-                <p className="text-xs tracking-[0.14em] text-[#7F5E10]">
-                  Word &amp; Prayer · Open Daily
+          <div className="max-w-6xl mx-auto px-5 md:px-10 space-y-4">
+            <h2 id="resources-section-title" className="sr-only">
+              Quick Fellowship Hub
+            </h2>
+
+            {/* Today's Verse Compact Card */}
+            <a
+              href="#daily-scripture"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateToHash('#daily-scripture');
+              }}
+              className="group flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-[#E4DDD0] hover:border-[#C59F2B] p-4 sm:p-5 shadow-xs transition-colors"
+            >
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.14em] uppercase text-[#9A7418]">
+                  <Sun className="w-4 h-4 shrink-0" />
+                  <span>Daily Scripture · {todaysScripture.verse.ref}</span>
+                </div>
+                <p className="text-sm sm:text-[15px] italic leading-snug text-[#2B2621] line-clamp-2">
+                  “{todaysScripture.verse.text}”
                 </p>
-                <h2
-                  id="resources-section-title"
-                  className="mt-1 font-display text-2xl md:text-3xl tracking-[0.03em] text-[#1C1917] text-balance"
-                >
-                  Scripture, Study &amp; Intercession
-                </h2>
               </div>
-              <p className="text-xs sm:text-sm text-[#575049] max-w-sm md:text-right">
-                Daily verse, 32 free Bible translations, and private prayer requests.
-              </p>
+              <span className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium tracking-[0.04em] bg-[#1C1917] text-[#FAF5E9] group-hover:bg-[#332E29] whitespace-nowrap shrink-0 self-start sm:self-center transition-colors">
+                <span>Read Verse</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </span>
+            </a>
+
+            {/* 4 Clean Quick-Access App Tiles (2x2 on mobile, 4-col on desktop) */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <a
+                href="#bible"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateToHash('#bible');
+                }}
+                className="group bg-white border border-[#E4DDD0] hover:border-[#C59F2B] p-4 transition-colors shadow-xs"
+              >
+                <BookMarked className="w-5 h-5 text-[#9A7418]" />
+                <h3 className="mt-2.5 font-display text-[15px] tracking-[0.02em] text-[#1C1917] group-hover:text-[#8A6510] transition-colors">
+                  Bible &amp; Study
+                </h3>
+                <p className="mt-0.5 text-xs text-[#6B6257]">32 free versions &amp; notes</p>
+              </a>
+
+              <a
+                href="#prayer-request"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateToHash('#prayer-request');
+                }}
+                className="group bg-white border border-[#E4DDD0] hover:border-[#C59F2B] p-4 transition-colors shadow-xs"
+              >
+                <HeartHandshake className="w-5 h-5 text-[#9A7418]" />
+                <h3 className="mt-2.5 font-display text-[15px] tracking-[0.02em] text-[#1C1917] group-hover:text-[#8A6510] transition-colors">
+                  Prayer Request
+                </h3>
+                <p className="mt-0.5 text-xs text-[#6B6257]">Private &amp; confidential</p>
+              </a>
+
+              <a
+                href="#schedule"
+                className="group bg-white border border-[#E4DDD0] hover:border-[#C59F2B] p-4 transition-colors shadow-xs"
+              >
+                <Calendar className="w-5 h-5 text-[#9A7418]" />
+                <h3 className="mt-2.5 font-display text-[15px] tracking-[0.02em] text-[#1C1917] group-hover:text-[#8A6510] transition-colors">
+                  Weekly Schedule
+                </h3>
+                <p className="mt-0.5 text-xs text-[#6B6257]">{FELLOWSHIP_META.meetingDaysShort}</p>
+              </a>
+
+              <a
+                href="#testimonies"
+                className="group bg-white border border-[#E4DDD0] hover:border-[#C59F2B] p-4 transition-colors shadow-xs"
+              >
+                <MessageSquareQuote className="w-5 h-5 text-[#9A7418]" />
+                <h3 className="mt-2.5 font-display text-[15px] tracking-[0.02em] text-[#1C1917] group-hover:text-[#8A6510] transition-colors">
+                  Testimonies
+                </h3>
+                <p className="mt-0.5 text-xs text-[#6B6257]">Lives touched by God</p>
+              </a>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 bg-[#F3EFE6] border border-[#D9D1C2] divide-y lg:divide-y-0 lg:divide-x divide-[#D9D1C2]">
-              {/* Daily Scripture */}
-              <div className="p-5 md:p-6 flex flex-col justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2 text-xs tracking-[0.12em] text-[#7F5E10]">
-                    <Sun className="w-4 h-4 shrink-0" />
-                    <span>Daily Scripture · {todaysScripture.verse.theme}</span>
-                  </div>
-                  <h3 className="mt-3 font-display text-xl tracking-[0.03em] text-[#1C1917]">
-                    {todaysScripture.verse.ref}
-                  </h3>
-                  <p className="mt-2.5 text-sm italic leading-relaxed text-[#443E37] line-clamp-3">
-                    “{todaysScripture.verse.text}”
-                  </p>
-                  <p className="mt-2 text-xs text-[#6B6257]">{todaysScripture.formattedDate}</p>
-                </div>
-                <div>
-                  <a
-                    href="#daily-scripture"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigateToHash('#daily-scripture');
-                    }}
-                    className="inline-flex w-full items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-medium tracking-[0.03em] bg-[#1C1917] text-[#FAF5E9] hover:bg-[#332E29] transition-colors whitespace-nowrap"
-                  >
-                    <span>Read Today’s Verse</span>
-                    <ArrowRight className="w-4 h-4 shrink-0" />
-                  </a>
-                </div>
-              </div>
-
-              {/* Bible Reader */}
-              <div className="p-5 md:p-6 flex flex-col justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2 text-xs tracking-[0.12em] text-[#7F5E10]">
-                    <BookMarked className="w-4 h-4 shrink-0" />
-                    <span>66 Books · 32 Free Translations</span>
-                  </div>
-                  <h3 className="mt-3 font-display text-xl tracking-[0.03em] text-[#1C1917]">
-                    Bible Reader &amp; Study
-                  </h3>
-                  <p className="mt-2.5 text-sm leading-relaxed text-[#443E37]">
-                    Search all 66 books, compare 32 free translations side by side, listen aloud,
-                    read Study Bible notes, track reading plans, highlights, and personal notes.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      navigateToHash(`#bible?ref=${encodeURIComponent('1 Chronicles 4:10')}`)
-                    }
-                    className="mt-2.5 text-xs font-medium text-[#7F5E10] underline underline-offset-4 decoration-[#7F5E10]/40 hover:decoration-[#7F5E10] cursor-pointer"
-                  >
-                    Jump to 2027 Theme: 1 Chronicles 4:10
-                  </button>
-                </div>
-                <div>
-                  <a
-                    href="#bible"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigateToHash('#bible');
-                    }}
-                    className="inline-flex w-full items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-medium tracking-[0.03em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors whitespace-nowrap"
-                  >
-                    <span>Open Bible</span>
-                    <ArrowRight className="w-4 h-4 shrink-0" />
-                  </a>
-                </div>
-              </div>
-
-              {/* Private Prayer Request */}
-              <div className="p-5 md:p-6 flex flex-col justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2 text-xs tracking-[0.12em] text-[#7F5E10]">
-                    <HeartHandshake className="w-4 h-4 shrink-0" />
-                    <span>Strictly Confidential</span>
-                  </div>
-                  <h3 className="mt-3 font-display text-xl tracking-[0.03em] text-[#1C1917]">
-                    Send a Prayer Request
-                  </h3>
-                  <p className="mt-2.5 text-sm leading-relaxed text-[#443E37]">
-                    Share any burden, thanksgiving, or need privately with Minister Joel Mugalya
-                    and the intercession team. Requests are never published on the website.
-                  </p>
-                </div>
-                <div>
-                  <a
-                    href="#prayer-request"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigateToHash('#prayer-request');
-                    }}
-                    className="inline-flex w-full items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-medium tracking-[0.03em] bg-[#1C1917] text-[#FAF5E9] hover:bg-[#332E29] transition-colors whitespace-nowrap"
-                  >
-                    <span>Send Prayer Request</span>
-                    <ArrowRight className="w-4 h-4 shrink-0" />
-                  </a>
-                </div>
-              </div>
-            </div>
-
-            {/* Compact Vidmate-style Web App Install Strip (auto-hides once installed) */}
+            {/* Compact Download Web App Strip (auto-hides once installed) */}
             {!isInstalled && (
-              <div className="mt-4 bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/40 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5 min-w-0">
+              <div className="bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <img
                     src="/pwa-192x192.png"
                     alt={`${FELLOWSHIP_META.appShortName} app icon`}
-                    className="w-12 h-12 rounded-xl border border-[#D4AF37]/50 bg-[#070705] shrink-0 object-cover"
+                    className="w-11 h-11 rounded-xl border border-[#D4AF37]/50 bg-[#070705] shrink-0 object-cover"
                   />
                   <div className="min-w-0">
-                    <p className="text-[11px] tracking-[0.12em] uppercase text-[#D4AF37]">
-                      Official Web App · Free &amp; No Play Store Needed
-                    </p>
-                    <h3 className="mt-0.5 font-display text-lg tracking-[0.03em] text-[#FAF5E9]">
+                    <h3 className="font-display text-base tracking-[0.03em] text-[#FAF5E9]">
                       Get the <span className="text-[#EED486]">{FELLOWSHIP_META.appShortName}</span> App
                     </h3>
-                    <p className="mt-0.5 text-xs text-[#CFC7B6]">
-                      One-tap install for offline Bible reading, daily scripture, and auto-updates.
+                    <p className="text-xs text-[#CFC7B6]">
+                      Free web app · Works offline · Auto-updates
                     </p>
                   </div>
                 </div>
-                <div className="w-full sm:w-auto sm:min-w-[190px] shrink-0">
-                  <PWAInstallButton variant="card" label={`Download ${FELLOWSHIP_META.appShortName} App`} />
+                <div className="w-full sm:w-auto sm:min-w-[180px] shrink-0">
+                  <PWAInstallButton variant="card" label={`Download ${FELLOWSHIP_META.appShortName}`} />
                 </div>
               </div>
             )}
@@ -946,8 +789,8 @@ export default function App() {
         </section>
       </main>
 
-      {/* Quiet institutional footer */}
-      <footer className="bg-[#050504] text-[#9E9484] border-t border-white/10 py-7">
+      {/* Quiet institutional footer (extra bottom padding on mobile to clear bottom nav bar) */}
+      <footer className="bg-[#050504] text-[#9E9484] border-t border-white/10 pt-7 pb-24 md:pb-7">
         <div className="max-w-6xl mx-auto px-6 md:px-10 flex flex-col md:flex-row items-center justify-between gap-6 text-xs">
           <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
             <a
@@ -1099,6 +942,13 @@ export default function App() {
       </Suspense>
       <OfflineIndicator />
       <PWAInstallBanner />
+      <MobileBottomNav
+        activeHash={activeHash}
+        drawerOpen={drawerOpen}
+        onNavigateHome={navigateHome}
+        onNavigateHash={navigateToHash}
+        onOpenMenu={() => setDrawerOpen(true)}
+      />
     </div>
   );
 }

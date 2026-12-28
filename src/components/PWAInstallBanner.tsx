@@ -4,7 +4,7 @@ import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
 
-const DISMISS_KEY = 'ga_install_banner_dismissed_v1';
+const DISMISS_KEY = 'ga_install_banner_dismissed_v2';
 
 export function PWAInstallBanner() {
   const { isInstalled } = usePWAInstall();
@@ -33,7 +33,7 @@ export function PWAInstallBanner() {
   return (
     <aside
       aria-label={`Download ${FELLOWSHIP_META.appShortName} App`}
-      className="fixed bottom-3 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 sm:w-[390px] z-40 bg-[#0C0B08]/98 backdrop-blur-md border border-[#D4AF37]/60 text-[#FAF5E9] shadow-2xl px-3.5 py-3 flex items-center gap-3"
+      className="fixed bottom-[74px] md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 sm:w-[390px] z-30 bg-[#0C0B08]/95 backdrop-blur-md border border-[#D4AF37]/60 text-[#FAF5E9] shadow-2xl px-3.5 py-2.5 flex items-center gap-3"
     >
       <img
         src="/pwa-192x192.png"

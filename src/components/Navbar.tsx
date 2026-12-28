@@ -1,11 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookMarked,
+  BookOpen,
+  Calendar,
   ChevronDown,
+  Film,
+  Heart,
   HeartHandshake,
+  History,
   Lock,
   Menu,
+  MessageCircle,
+  MessageSquareQuote,
+  ShieldCheck,
   Sun,
+  User,
+  Users,
   X,
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
@@ -15,6 +26,9 @@ interface NavbarProps {
   onOpenBooklet: () => void;
   isAdmin?: boolean;
   onOpenAdmin?: () => void;
+  drawerOpen?: boolean;
+  onDrawerOpenChange?: (open: boolean) => void;
+  onSelectOverviewTab?: (tab: 'about' | 'story' | 'leadership' | 'video') => void;
 }
 
 const SECTION_LINKS = [
@@ -27,18 +41,25 @@ const SECTION_LINKS = [
   { href: '#message', label: 'Message' },
 ];
 
-const MOBILE_EXTRA_LINKS = [
-  { href: '#daily-scripture', label: 'Daily Scripture', icon: Sun },
-  { href: '#bible', label: 'Read Bible', icon: BookMarked },
-  { href: '#prayer-request', label: 'Prayer Request', icon: HeartHandshake },
-];
-
-export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarProps) {
+export function Navbar({
+  onOpenBooklet,
+  isAdmin = false,
+  onOpenAdmin,
+  drawerOpen,
+  onDrawerOpenChange,
+  onSelectOverviewTab,
+}: NavbarProps) {
   const [scrollProgress, setScrollProgress] = useState(0);
   const [scrolled, setScrolled] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [internalDrawerOpen, setInternalDrawerOpen] = useState(false);
   const [fellowshipMenuOpen, setFellowshipMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const isDrawerOpen = drawerOpen ?? internalDrawerOpen;
+  const setDrawerOpen = (open: boolean) => {
+    setInternalDrawerOpen(open);
+    onDrawerOpenChange?.(open);
+  };
 
   useEffect(() => {
     const handleScroll = () => {
@@ -70,236 +91,382 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
     };
   }, [fellowshipMenuOpen]);
 
+  useEffect(() => {
+    if (!isDrawerOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isDrawerOpen]);
+
+  const handleOverviewNav = (tab: 'about' | 'story' | 'leadership' | 'video') => {
+    onSelectOverviewTab?.(tab);
+    setDrawerOpen(false);
+    setFellowshipMenuOpen(false);
+  };
+
   return (
-    <header
-      className={`fixed top-0 left-0 right-0 z-40 transition-colors duration-200 ${
-        scrolled || mobileOpen
-          ? 'bg-[#070705]/95 backdrop-blur-md border-b border-[#D4AF37]/20'
-          : 'bg-[#070705]/80 backdrop-blur-sm border-b border-white/10'
-      }`}
-    >
-      {/* Whisper-thin reading depth indicator */}
-      <div
-        aria-hidden="true"
-        className="absolute bottom-0 left-0 h-[1.5px] bg-[#D4AF37] transition-[width] duration-150 ease-out"
-        style={{ width: `${scrollProgress}%` }}
-      />
+    <>
+      <header
+        className={`fixed top-0 left-0 right-0 z-40 transition-colors duration-200 ${
+          scrolled || isDrawerOpen
+            ? 'bg-[#070705]/95 backdrop-blur-md border-b border-[#D4AF37]/20'
+            : 'bg-[#070705]/85 backdrop-blur-sm border-b border-white/10'
+        }`}
+      >
+        {/* Whisper-thin reading depth indicator */}
+        <div
+          aria-hidden="true"
+          className="absolute bottom-0 left-0 h-[1.5px] bg-[#D4AF37] transition-[width] duration-150 ease-out"
+          style={{ width: `${scrollProgress}%` }}
+        />
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-3 lg:gap-6">
-        {/* Zone 1: Brand logo mark & wordmark */}
-        <a
-          href="#top"
-          className="inline-flex items-center gap-2.5 font-display text-sm sm:text-base lg:text-lg tracking-[0.08em] lg:tracking-[0.12em] text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0"
-        >
-          <span className="w-8 h-8 lg:w-9 lg:h-9 rounded-full overflow-hidden border border-[#D4AF37]/50 bg-[#070705] shrink-0 block">
-            <img
-              src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
-              alt={`${FELLOWSHIP_META.fullTitle} logo`}
-              className="w-full h-full object-cover object-top scale-[1.36] origin-[50%_4%]"
-            />
-          </span>
-          <span className="sm:hidden">{FELLOWSHIP_META.appShortName}</span>
-          <span className="hidden sm:inline">{FELLOWSHIP_META.shortTitle}</span>
-        </a>
-
-        {/* Zone 2: Direct single-line navigation links + Fellowship section dropdown */}
-        <nav
-          aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-3 lg:gap-5 xl:gap-6 text-xs lg:text-[13px] tracking-[0.03em] lg:tracking-[0.05em] text-[#CFC7B6]"
-        >
-          <div ref={menuRef} className="relative shrink-0">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-3 lg:gap-6">
+          {/* Zone 1: Menu trigger on mobile + Brand logo mark & wordmark */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              aria-expanded={fellowshipMenuOpen}
-              aria-haspopup="true"
-              onClick={() => setFellowshipMenuOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1 hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 hover:underline decoration-[#D4AF37]/60"
+              aria-label={isDrawerOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={isDrawerOpen}
+              onClick={() => setDrawerOpen(!isDrawerOpen)}
+              className="md:hidden inline-flex items-center justify-center w-10 h-10 -ml-2 text-[#F5E7BA] hover:text-white transition-colors cursor-pointer"
             >
-              <span>Fellowship</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-[#D4AF37]/80 transition-transform duration-150 ${
-                  fellowshipMenuOpen ? 'rotate-180' : ''
-                }`}
-              />
+              <Menu className="w-5 h-5" />
             </button>
 
-            {fellowshipMenuOpen && (
-              <div
-                role="menu"
-                className="absolute left-0 top-full mt-3 w-48 bg-[#0C0B08] border border-[#D4AF37]/30 py-1.5 shadow-xl z-50"
+            <a
+              href="#top"
+              className="inline-flex items-center gap-2.5 font-display text-sm sm:text-base lg:text-lg tracking-[0.06em] lg:tracking-[0.12em] text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <span className="w-8 h-8 lg:w-9 lg:h-9 rounded-full overflow-hidden border border-[#D4AF37]/55 bg-[#070705] shrink-0 block">
+                <img
+                  src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
+                  alt={`${FELLOWSHIP_META.fullTitle} logo`}
+                  className="w-full h-full object-cover object-top scale-[1.36] origin-[50%_4%]"
+                />
+              </span>
+              <span className="sm:hidden">{FELLOWSHIP_META.appShortName}</span>
+              <span className="hidden sm:inline">{FELLOWSHIP_META.shortTitle}</span>
+            </a>
+          </div>
+
+          {/* Zone 2: Desktop primary navigation links */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-3 lg:gap-5 xl:gap-6 text-xs lg:text-[13px] tracking-[0.03em] lg:tracking-[0.05em] text-[#CFC7B6]"
+          >
+            <div ref={menuRef} className="relative shrink-0">
+              <button
+                type="button"
+                aria-expanded={fellowshipMenuOpen}
+                aria-haspopup="true"
+                onClick={() => setFellowshipMenuOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1 hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 hover:underline decoration-[#D4AF37]/60"
               >
-                {SECTION_LINKS.map((link) => (
-                  <a
-                    key={link.href}
-                    role="menuitem"
-                    href={link.href}
-                    onClick={() => setFellowshipMenuOpen(false)}
-                    className="block px-4 py-2.5 text-xs lg:text-[13px] text-[#E6DEC9] hover:bg-[#D4AF37]/15 hover:text-[#FAF5E9] transition-colors whitespace-nowrap"
-                  >
-                    {link.label}
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
+                <span>Fellowship</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[#D4AF37]/80 transition-transform duration-150 ${
+                    fellowshipMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
 
-          <a
-            href="#daily-scripture"
-            className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
-          >
-            <span className="xl:hidden">Scripture</span>
-            <span className="hidden xl:inline">Daily Scripture</span>
-          </a>
-
-          <a
-            href="#bible"
-            className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
-          >
-            <span className="lg:hidden">Bible</span>
-            <span className="hidden lg:inline">Read Bible</span>
-          </a>
-
-          <a
-            href="#prayer-request"
-            className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
-          >
-            <span className="xl:hidden">Prayer</span>
-            <span className="hidden xl:inline">Prayer Request</span>
-          </a>
-
-          {isAdmin && (
-            <a
-              href="#devotions"
-              className="inline-flex items-center gap-1 text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
-            >
-              <span>Devotions</span>
-              <Lock className="w-3 h-3 text-[#D4AF37]/80 shrink-0" />
-            </a>
-          )}
-
-          {onOpenAdmin && (
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className={`inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 hover:underline decoration-[#D4AF37]/70 ${
-                isAdmin ? 'text-[#F5E7BA] hover:text-white' : 'text-[#CFC7B6] hover:text-[#F5E7BA]'
-              }`}
-            >
-              <span>{isAdmin ? 'Admin Desk' : 'Sign In'}</span>
-              {isAdmin && <Lock className="w-3 h-3 text-[#D4AF37]/80 shrink-0" />}
-            </button>
-          )}
-        </nav>
-
-        {/* Zone 3: Always-visible Download/Install App (mobile + desktop) + 1 primary action */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="lg:hidden">
-            <PWAInstallButton variant="compact" label="Get App" />
-          </div>
-          <div className="hidden lg:flex">
-            <PWAInstallButton variant="compact" label="Download App" />
-          </div>
-          <button
-            type="button"
-            onClick={onOpenBooklet}
-            className="hidden md:inline-flex items-center justify-center px-3.5 lg:px-5 py-2 text-xs lg:text-[13px] font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Read Booklet
-          </button>
-
-          <button
-            type="button"
-            aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
-            aria-expanded={mobileOpen}
-            onClick={() => setMobileOpen((prev) => !prev)}
-            className="md:hidden inline-flex items-center justify-center w-11 h-11 text-[#F5E7BA] hover:text-white transition-colors cursor-pointer"
-          >
-            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
-        </div>
-      </div>
-
-      {/* Mobile navigation drawer */}
-      {mobileOpen && (
-        <div className="md:hidden bg-[#070705] border-t border-[#D4AF37]/15 px-6 py-5 space-y-1">
-          {SECTION_LINKS.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              onClick={() => setMobileOpen(false)}
-              className="flex items-center h-11 text-sm tracking-[0.06em] text-[#DDD5C4] hover:text-[#F5E7BA] border-b border-white/5"
-            >
-              {link.label}
-            </a>
-          ))}
-          <div className="pt-3 pb-2 space-y-2 border-b border-white/10">
-            <p className="text-[11px] tracking-[0.14em] text-[#B9B09E]">Word &amp; Prayer</p>
-            {MOBILE_EXTRA_LINKS.map((link) => {
-              const Icon = link.icon;
-              return (
-                <a
-                  key={link.href}
-                  href={link.href}
-                  onClick={() => setMobileOpen(false)}
-                  className="flex items-center gap-3 min-h-[44px] px-3.5 text-sm font-medium tracking-[0.04em] text-[#FAF5E9] bg-[#D4AF37]/[0.1] border border-[#D4AF37]/40 hover:bg-[#D4AF37]/20 transition-colors"
+              {fellowshipMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute left-0 top-full mt-3 w-48 bg-[#0C0B08] border border-[#D4AF37]/30 py-1.5 shadow-xl z-50"
                 >
-                  <Icon className="w-4 h-4 text-[#EED486] shrink-0" />
-                  <span>{link.label}</span>
-                </a>
-              );
-            })}
-          </div>
-          {isAdmin ? (
-            <>
+                  {SECTION_LINKS.map((link) => (
+                    <a
+                      key={link.href}
+                      role="menuitem"
+                      href={link.href}
+                      onClick={() => {
+                        if (link.href === '#about') handleOverviewNav('about');
+                        else if (link.href === '#story') handleOverviewNav('story');
+                        else if (link.href === '#leadership') handleOverviewNav('leadership');
+                        else if (link.href === '#video') handleOverviewNav('video');
+                        else setFellowshipMenuOpen(false);
+                      }}
+                      className="block px-4 py-2.5 text-xs lg:text-[13px] text-[#E6DEC9] hover:bg-[#D4AF37]/15 hover:text-[#FAF5E9] transition-colors whitespace-nowrap"
+                    >
+                      {link.label}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <a
+              href="#daily-scripture"
+              className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+            >
+              <span className="xl:hidden">Scripture</span>
+              <span className="hidden xl:inline">Daily Scripture</span>
+            </a>
+
+            <a
+              href="#bible"
+              className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+            >
+              <span className="lg:hidden">Bible</span>
+              <span className="hidden lg:inline">Read Bible</span>
+            </a>
+
+            <a
+              href="#prayer-request"
+              className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+            >
+              <span className="xl:hidden">Prayer</span>
+              <span className="hidden xl:inline">Prayer Request</span>
+            </a>
+
+            {isAdmin && (
               <a
                 href="#devotions"
-                onClick={() => setMobileOpen(false)}
-                className="flex items-center justify-between h-11 text-sm tracking-[0.06em] text-[#EED486] hover:text-white border-b border-white/5"
+                className="inline-flex items-center gap-1 text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
               >
                 <span>Devotions</span>
-                <Lock className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0" />
+                <Lock className="w-3 h-3 text-[#D4AF37]/80 shrink-0" />
               </a>
+            )}
+
+            {onOpenAdmin && (
               <button
                 type="button"
-                onClick={() => {
-                  setMobileOpen(false);
-                  onOpenAdmin?.();
-                }}
-                className="w-full flex items-center justify-between h-11 text-sm tracking-[0.06em] text-[#EED486] hover:text-white border-b border-white/5 cursor-pointer text-left"
+                onClick={onOpenAdmin}
+                className={`inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 hover:underline decoration-[#D4AF37]/70 ${
+                  isAdmin ? 'text-[#F5E7BA] hover:text-white' : 'text-[#CFC7B6] hover:text-[#F5E7BA]'
+                }`}
               >
-                <span>Admin Desk</span>
-                <Lock className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0" />
+                <span>{isAdmin ? 'Admin Desk' : 'Sign In'}</span>
+                {isAdmin && <Lock className="w-3 h-3 text-[#D4AF37]/80 shrink-0" />}
               </button>
-            </>
-          ) : (
-            onOpenAdmin && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileOpen(false);
-                  onOpenAdmin();
-                }}
-                className="w-full flex items-center h-11 text-sm tracking-[0.06em] text-[#CFC7B6] hover:text-[#F5E7BA] border-b border-white/5 cursor-pointer text-left"
-              >
-                Admin Sign In
-              </button>
-            )
-          )}
-          <div className="pt-4 space-y-2.5">
-            <PWAInstallButton variant="menu" />
+            )}
+          </nav>
+
+          {/* Zone 3: Always-visible Download App + primary Booklet button on desktop */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="lg:hidden">
+              <PWAInstallButton variant="compact" label="Get App" />
+            </div>
+            <div className="hidden lg:flex">
+              <PWAInstallButton variant="compact" label="Download App" />
+            </div>
             <button
               type="button"
-              onClick={() => {
-                setMobileOpen(false);
-                onOpenBooklet();
-              }}
-              className="w-full h-11 text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
+              onClick={onOpenBooklet}
+              className="hidden md:inline-flex items-center justify-center px-3.5 lg:px-5 py-2 text-xs lg:text-[13px] font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer"
             >
               Read Booklet
             </button>
           </div>
         </div>
-      )}
-    </header>
+      </header>
+
+      {/* Clean Ministry-App Slide-Out Side Drawer (Obsidian/Gold header + crisp white grouped list) */}
+      {isDrawerOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${FELLOWSHIP_META.appShortName} menu`}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setDrawerOpen(false);
+            }}
+            className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-[1px] flex"
+          >
+            <aside className="w-[82vw] max-w-[320px] h-full bg-white text-[#1C1917] shadow-2xl flex flex-col overflow-hidden">
+              {/* Branded Obsidian & Gold Header */}
+              <div
+                className="px-6 pt-7 pb-6 text-[#FAF5E9] relative shrink-0"
+                style={{
+                  background:
+                    'linear-gradient(145deg, #1B150A 0%, #0D0B07 60%, #070705 100%)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(false)}
+                  aria-label="Close menu"
+                  className="absolute top-3.5 right-3.5 p-1.5 text-[#CFC7B6] hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+
+                <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-[#D4AF37] bg-[#070705] shadow-md">
+                  <img
+                    src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
+                    alt={`${FELLOWSHIP_META.fullTitle} emblem`}
+                    className="w-full h-full object-cover object-top scale-[1.36] origin-[50%_4%]"
+                  />
+                </div>
+                <p className="mt-4 font-display text-xl tracking-[0.04em] text-white leading-tight">
+                  The Great Awakening
+                </p>
+                <p className="mt-1 text-[11px] tracking-[0.22em] uppercase text-[#EED486]">
+                  Fellowship
+                </p>
+              </div>
+
+              {/* Clean Grouped Scrollable Navigation */}
+              <div className="flex-1 overflow-y-auto bg-white divide-y divide-[#EFEAE0]">
+                {/* SPIRITUAL */}
+                <div className="px-6 py-4 space-y-1">
+                  <p className="pb-1.5 text-[11px] font-semibold tracking-[0.16em] uppercase text-[#9A7418]">
+                    Spiritual
+                  </p>
+                  <a
+                    href="#daily-scripture"
+                    onClick={() => setDrawerOpen(false)}
+                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                  >
+                    <Sun className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>Daily Scripture</span>
+                  </a>
+                  <a
+                    href="#bible"
+                    onClick={() => setDrawerOpen(false)}
+                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                  >
+                    <BookMarked className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>Bible &amp; Study</span>
+                  </a>
+                  <a
+                    href="#prayer-request"
+                    onClick={() => setDrawerOpen(false)}
+                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                  >
+                    <HeartHandshake className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>Prayer Request</span>
+                  </a>
+                  <a
+                    href="#video"
+                    onClick={() => handleOverviewNav('video')}
+                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                  >
+                    <Film className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>Welcome Film</span>
+                  </a>
+                  {isAdmin && (
+                    <a
+                      href="#devotions"
+                      onClick={() => setDrawerOpen(false)}
+                      className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                    >
+                      <Lock className="w-5 h-5 text-[#9A7418] shrink-0" />
+                      <span>Devotions</span>
+                    </a>
+                  )}
+                </div>
+
+                {/* COMMUNITY */}
+                <div className="px-6 py-4 space-y-1">
+                  <p className="pb-1.5 text-[11px] font-semibold tracking-[0.16em] uppercase text-[#9A7418]">
+                    Community
+                  </p>
+                  <a
+                    href="#about"
+                    onClick={() => handleOverviewNav('about')}
+                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                  >
+                    <Users className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>Who We Are</span>
+                  </a>
+                  <a
+                    href="#story"
+                    onClick={() => handleOverviewNav('story')}
+                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                  >
+                    <History className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>Our Story</span>
+                  </a>
+                  <a
+                    href="#leadership"
+                    onClick={() => handleOverviewNav('leadership')}
+                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                  >
+                    <Heart className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>Impact &amp; Leader</span>
+                  </a>
+                  <a
+                    href="#schedule"
+                    onClick={() => setDrawerOpen(false)}
+                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                  >
+                    <Calendar className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>Weekly Schedule</span>
+                  </a>
+                  <a
+                    href="#testimonies"
+                    onClick={() => setDrawerOpen(false)}
+                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                  >
+                    <MessageSquareQuote className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>Testimonies</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      onOpenBooklet();
+                    }}
+                    className="w-full flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors cursor-pointer text-left"
+                  >
+                    <BookOpen className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>Booklet PDF</span>
+                  </button>
+                </div>
+
+                {/* SUPPORT & APP */}
+                <div className="px-6 py-4 space-y-2">
+                  <p className="pb-1 text-[11px] font-semibold tracking-[0.16em] uppercase text-[#9A7418]">
+                    App &amp; Support
+                  </p>
+                  <PWAInstallButton
+                    variant="menu"
+                    label={`Download ${FELLOWSHIP_META.appShortName}`}
+                  />
+                  <a
+                    href={FELLOWSHIP_META.leaderWhatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setDrawerOpen(false)}
+                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                  >
+                    <MessageCircle className="w-5 h-5 text-[#9A7418] shrink-0" />
+                    <span>WhatsApp Leader</span>
+                  </a>
+                  {onOpenAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        onOpenAdmin();
+                      }}
+                      className="w-full flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors cursor-pointer text-left"
+                    >
+                      {isAdmin ? (
+                        <ShieldCheck className="w-5 h-5 text-[#9A7418] shrink-0" />
+                      ) : (
+                        <User className="w-5 h-5 text-[#9A7418] shrink-0" />
+                      )}
+                      <span>{isAdmin ? 'Admin Desk' : 'Sign In'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </aside>
+          </div>,
+          document.body
+        )}
+    </>
   );
 }
