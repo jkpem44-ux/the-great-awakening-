@@ -48,6 +48,7 @@ import { fetchDevotionsAdmin, type DevotionRecord } from '../lib/devotionsServic
 import { AdminPrayerRequestsTab } from './AdminPrayerRequestsTab';
 import { AdminDevotionsTab } from './AdminDevotionsTab';
 import { AdminDevotionArchivesTab } from './AdminDevotionArchivesTab';
+import { AdminOverviewTab } from './AdminOverviewTab';
 
 interface AdminModalProps {
   open: boolean;
@@ -55,7 +56,7 @@ interface AdminModalProps {
   onApprovedChanged: () => void;
 }
 
-type AdminTab = 'testimonies' | 'prayers' | 'devotions' | 'archives' | 'admins';
+type AdminTab = 'overview' | 'testimonies' | 'prayers' | 'devotions' | 'archives' | 'admins';
 type StatusFilter = 'pending' | 'approved' | 'rejected' | 'all';
 
 function formatTimestamp(ts: { toDate: () => Date } | null | undefined): string {
@@ -546,6 +547,23 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                   <button
                     type="button"
                     role="tab"
+                    aria-selected={tab === 'overview'}
+                    onClick={() => {
+                      setTab('overview');
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      tab === 'overview'
+                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
+                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
+                    }`}
+                  >
+                    Overview
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
                     aria-selected={tab === 'testimonies'}
                     onClick={() => {
                       setTab('testimonies');
@@ -682,6 +700,21 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                     </div>
                   )}
                 </div>
+              )}
+
+              {/* Tab 0: At-a-Glance Overview & One-Tap WhatsApp Bulletin */}
+              {tab === 'overview' && (
+                <AdminOverviewTab
+                  testimonies={testimonies}
+                  prayerRequests={prayerRequests}
+                  devotions={devotions}
+                  adminCount={admins.length + 1}
+                  onOpenTab={(nextTab) => {
+                    setTab(nextTab);
+                    setError(null);
+                    setNotice(null);
+                  }}
+                />
               )}
 
               {/* Tab 1: Testimonies Moderation */}

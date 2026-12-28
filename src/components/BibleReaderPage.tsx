@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   BookMarked,
   BookOpen,
   BookText,
@@ -15,6 +16,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Flame,
   Highlighter,
   Home,
   ImageDown,
@@ -28,8 +30,10 @@ import {
   Search,
   Share2,
   Sparkles,
+  Square,
   Sun,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
@@ -107,16 +111,24 @@ import {
 } from './bible/BibleStudySections';
 import { BibleExplorePanel, type ExplorePanelTab } from './bible/BibleExplorePanel';
 import { BibleStandaloneStudySection } from './bible/BibleStandaloneStudySection';
+import { BibleGrowSection } from './bible/BibleGrowSection';
+import { BibleCompareModal } from './bible/BibleCompareModal';
 
 interface BibleReaderPageProps {
   initialRef?: string | null;
   authUser?: User | null;
   onBack: () => void;
+  onShareAsTestimony?: (prefill: { body: string }) => void;
 }
 
-type ReaderSection = 'read' | 'study' | 'books' | 'search' | 'highlights' | 'notes';
+type ReaderSection = 'read' | 'study' | 'grow' | 'books' | 'search' | 'highlights' | 'notes';
 
-export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleReaderPageProps) {
+export function BibleReaderPage({
+  initialRef,
+  authUser = null,
+  onBack,
+  onShareAsTestimony,
+}: BibleReaderPageProps) {
   const [store, setStore] = useState<BibleStudyStore>(() => loadBibleStudyStore());
   const [uiPrefs, setUiPrefs] = useState(() => loadBibleLocalUiPrefs());
   const [guestMode, setGuestMode] = useState<boolean>(() => hasChosenGuestMode());
@@ -184,6 +196,10 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
   const [shareSaveBusy, setShareSaveBusy] = useState(false);
   const [shareImageFeedback, setShareImageFeedback] = useState<string | null>(null);
   const [iosPreview, setIosPreview] = useState<{ url: string; filename: string } | null>(null);
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const speechSupported =
+    typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 
   const verseRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const homeUrl = useMemo(() => getPublicSiteBaseUrl(), []);
@@ -234,6 +250,16 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
       if (iosPreview?.url) URL.revokeObjectURL(iosPreview.url);
     };
   }, [iosPreview]);
+
+  // Cancel any ongoing Audio Bible narration when chapter, version, or page changes
+  useEffect(() => {
+    if (!speechSupported) return;
+    window.speechSynthesis.cancel();
+    setIsSpeaking(false);
+    return () => {
+      window.speechSynthesis.cancel();
+    };
+  }, [speechSupported, location.book, location.chapter, version.id, section]);
 
   // Deep-link updates from parent hash changes
   useEffect(() => {
@@ -919,6 +945,30 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
     showToast(!showHighlights ? 'Highlights visible in chapter' : 'Highlights hidden for clean reading');
   };
 
+  const toggleListenChapter = () => {
+    if (!speechSupported) {
+      showToast('Audio reading is not supported in this browser.');
+      return;
+    }
+    if (isSpeaking) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+      return;
+    }
+    if (!chapterData || chapterData.verses.length === 0) return;
+
+    const spokenText = `${location.book}, chapter ${location.chapter}. ${chapterData.verses
+      .map((v) => v.text)
+      .join(' ')}`;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(spokenText);
+    utterance.rate = 0.94;
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => setIsSpeaking(false);
+    setIsSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  };
+
   const totalHighlights = Object.keys(store.highlights).length;
   const totalNotes = Object.keys(store.notes).length;
   const canGoPrev = location.chapter > 1 || location.book !== KJV_BOOKS[0].name;
@@ -941,6 +991,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
   }> = [
     { id: 'read', label: 'Bible', icon: BookOpen },
     { id: 'study', label: 'Study', icon: BookText },
+    { id: 'grow', label: 'Grow', icon: Flame },
     { id: 'books', label: 'Books', icon: BookMarked },
     { id: 'search', label: 'Search', icon: Search },
     { id: 'highlights', label: 'Highlights', icon: Highlighter, badge: totalHighlights },
@@ -1497,6 +1548,19 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 />
               )}
 
+              {section === 'grow' && (
+                <BibleGrowSection
+                  studyStore={store}
+                  isNight={isNight}
+                  onOpenScripture={(b, c, v) => navigateTo(b, c, v)}
+                  onShareAsTestimony={
+                    onShareAsTestimony
+                      ? (prefill) => onShareAsTestimony({ body: prefill.body })
+                      : undefined
+                  }
+                />
+              )}
+
               {section === 'read' && (
                 <>
                   {/* Clean Chapter Header */}
@@ -1514,6 +1578,32 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                     )}
                     <div className={`mt-3 flex flex-wrap items-center justify-center gap-3 text-[11px] ${muted}`}>
                       <span>Tap one or more verses to highlight, note, or share</span>
+                      {speechSupported && chapterData && chapterData.verses.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={toggleListenChapter}
+                          aria-pressed={isSpeaking}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 border text-[11px] font-medium transition-colors cursor-pointer touch-manipulation ${
+                            isSpeaking
+                              ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907]'
+                              : isNight
+                                ? 'border-[#2E2921] text-[#EED486] hover:border-[#D4AF37]'
+                                : 'bg-white border-[#D9D1C2] text-[#7F5E10] hover:border-[#7F5E10]'
+                          }`}
+                        >
+                          {isSpeaking ? (
+                            <>
+                              <Square className="w-3 h-3 fill-current" />
+                              <span>Stop</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="w-3.5 h-3.5" />
+                              <span>Listen</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                       <div className={`hidden sm:inline-flex items-center border ${isNight ? 'border-[#2E2921]' : 'border-[#D9D1C2]'}`}>
                         <button
                           type="button"
@@ -2215,7 +2305,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
           aria-label="Bible navigation"
           className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#070705]/98 border-t border-[#D4AF37]/30 backdrop-blur-md pb-[max(0.35rem,env(safe-area-inset-bottom))]"
         >
-          <div className="grid grid-cols-5 h-14 max-w-lg mx-auto">
+          <div className="grid grid-cols-6 h-14 max-w-lg mx-auto">
             <button
               type="button"
               onClick={() => openSection('read')}
@@ -2269,6 +2359,19 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
               type="button"
               onClick={() => {
                 setExploreOpen(false);
+                openSection('grow');
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors cursor-pointer touch-manipulation ${
+                section === 'grow' ? 'text-[#EED486] font-medium' : 'text-[#9E9484]'
+              }`}
+            >
+              <Flame className={`w-4 h-4 ${section === 'grow' ? 'text-[#D4AF37]' : ''}`} />
+              <span>Grow</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExploreOpen(false);
                 openSection('notes');
               }}
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors cursor-pointer touch-manipulation ${
@@ -2302,6 +2405,14 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 <span className="font-display text-xs tracking-[0.06em] text-[#EED486] truncate">
                   {selectedRefLabel}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setCompareModalOpen(true)}
+                  className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.06em] px-2 py-0.5 border border-[#D4AF37]/45 text-[#EED486] hover:bg-[#D4AF37]/15 cursor-pointer shrink-0 touch-manipulation"
+                >
+                  <ArrowLeftRight className="w-3 h-3" />
+                  <span>Compare</span>
+                </button>
                 {hasGapInSelection && (
                   <button
                     type="button"
@@ -2427,6 +2538,25 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
             </div>
           </div>
         </div>
+      )}
+
+      {/* Side-by-Side Version Compare Modal */}
+      {selectedVerseObjects.length > 0 && (
+        <BibleCompareModal
+          open={compareModalOpen}
+          book={location.book}
+          chapter={location.chapter}
+          startVerse={selectedVerseObjects[0].verse}
+          endVerse={
+            selectedVerseObjects.length > 1
+              ? selectedVerseObjects[selectedVerseObjects.length - 1].verse
+              : undefined
+          }
+          primaryVersion={version}
+          primaryText={selectedCombinedText}
+          isNight={isNight}
+          onClose={() => setCompareModalOpen(false)}
+        />
       )}
 
       {/* Bible Version Picker Modal (32 Free Translations) */}

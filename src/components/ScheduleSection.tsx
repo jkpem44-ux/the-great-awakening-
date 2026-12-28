@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, CalendarCheck, CalendarPlus, ExternalLink } from 'lucide-react';
+import { Bell, CalendarCheck, CalendarPlus, ExternalLink, QrCode } from 'lucide-react';
+import { FellowshipInviteModal } from './FellowshipInviteModal';
 import {
   FELLOWSHIP_META,
   FELLOWSHIP_SCHEDULE,
@@ -32,6 +33,7 @@ const FILTER_OPTIONS: { id: ScheduleFilter; label: string }[] = [
 export function ScheduleSection() {
   const [filter, setFilter] = useState<ScheduleFilter>('all');
   const [now, setNow] = useState<Date>(() => new Date());
+  const [inviteOpen, setInviteOpen] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
@@ -148,7 +150,7 @@ export function ScheduleSection() {
                 Add All 5 Nights to Calendar
               </a>
 
-              <div>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
                 <a
                   href={secondaryAllUrl}
                   target={secondaryOpensSameTab ? undefined : '_blank'}
@@ -158,6 +160,15 @@ export function ScheduleSection() {
                   <ExternalLink className="w-3 h-3 shrink-0" />
                   {secondaryAllLabel}
                 </a>
+
+                <button
+                  type="button"
+                  onClick={() => setInviteOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs text-[#EED486] hover:text-white underline underline-offset-4 decoration-[#D4AF37]/50 hover:decoration-[#D4AF37] transition-colors cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5 shrink-0" />
+                  Invite a Friend / QR Code
+                </button>
               </div>
 
               <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[#A99F8D]">
@@ -277,6 +288,8 @@ export function ScheduleSection() {
           </div>
         </div>
       </div>
+
+      <FellowshipInviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
     </section>
   );
 }

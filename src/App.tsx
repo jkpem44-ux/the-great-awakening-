@@ -344,6 +344,10 @@ export default function App() {
           initialRef={bibleInitialRef}
           authUser={authUser}
           onBack={navigateHome}
+          onShareAsTestimony={(prefill) => {
+            setTestimonyPrefill(prefill);
+            navigateToHash('#share-testimony');
+          }}
         />
         <AdminModal
           open={adminOpen}

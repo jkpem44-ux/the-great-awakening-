@@ -16,6 +16,8 @@ import {
   MessageCircle,
   Send,
   Share2,
+  Square,
+  Volume2,
   X,
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
@@ -87,6 +89,11 @@ export function DailyScripturePage({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxBusy, setLightboxBusy] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance !== 'undefined';
 
   const selectedVersion = useMemo(
     () => getBibleVersion(selectedVersionId),
@@ -152,6 +159,15 @@ export function DailyScripturePage({
   }, [isAdmin, adminOffset]);
 
   const effectiveOffset = isAdmin ? Math.min(0, adminOffset) : 0;
+
+  useEffect(() => {
+    if (!speechSupported) return;
+    window.speechSynthesis.cancel();
+    setIsSpeaking(false);
+    return () => {
+      window.speechSynthesis.cancel();
+    };
+  }, [speechSupported, effectiveOffset, selectedVersionId]);
 
   const { verse, formattedDate, weekday } = useMemo(
     () => getDailyScriptureForOffset(now, effectiveOffset),
@@ -500,6 +516,45 @@ export function DailyScripturePage({
                 <span className="text-[#8B8174]">· Change Version</span>
                 <ChevronDown className="w-3.5 h-3.5 text-[#8B8174]" />
               </button>
+              {speechSupported && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isSpeaking) {
+                      window.speechSynthesis.cancel();
+                      setIsSpeaking(false);
+                      return;
+                    }
+                    window.speechSynthesis.cancel();
+                    const utterance = new SpeechSynthesisUtterance(
+                      `Daily Scripture, ${verse.ref}. ${displayText}`
+                    );
+                    utterance.rate = 0.94;
+                    utterance.onend = () => setIsSpeaking(false);
+                    utterance.onerror = () => setIsSpeaking(false);
+                    setIsSpeaking(true);
+                    window.speechSynthesis.speak(utterance);
+                  }}
+                  aria-pressed={isSpeaking}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs tracking-[0.06em] border transition-colors cursor-pointer ${
+                    isSpeaking
+                      ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
+                      : 'border-[#D4AF37]/60 bg-white text-[#7F5E10] hover:border-[#7F5E10]'
+                  }`}
+                >
+                  {isSpeaking ? (
+                    <>
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>Listen</span>
+                    </>
+                  )}
+                </button>
+              )}
               {loadingVersionText && (
                 <span className="inline-flex items-center gap-1.5 text-[11px] text-[#7F5E10]">
                   <Loader2 className="w-3 h-3 animate-spin" />
