@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   BookMarked,
   BookOpen,
+  BookText,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -19,13 +20,13 @@ import {
   ImageDown,
   Loader2,
   Menu,
-  MessageCircle,
   Moon,
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightOpen,
   Search,
+  Share2,
   Sparkles,
   Sun,
   Trash2,
@@ -35,6 +36,7 @@ import { FELLOWSHIP_META } from '../data/fellowshipData';
 import {
   BIBLE_VERSIONS,
   DEFAULT_BIBLE_VERSION_ID,
+  DEFAULT_STUDY_COMMENTARY_ID,
   getBibleVersion,
 } from '../data/bibleVersions';
 import {
@@ -96,7 +98,7 @@ import {
   BibleNotesSection,
   BibleSearchSection,
 } from './bible/BibleStudySections';
-import { BibleExplorePanel } from './bible/BibleExplorePanel';
+import { BibleExplorePanel, type ExplorePanelTab } from './bible/BibleExplorePanel';
 
 interface BibleReaderPageProps {
   initialRef?: string | null;
@@ -122,7 +124,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
   const [exploreOpen, setExploreOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
   );
-  const [exploreTab, setExploreTab] = useState<'explore' | 'notes'>('explore');
+  const [exploreTab, setExploreTab] = useState<ExplorePanelTab>('explore');
   const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
 
@@ -173,6 +175,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
     [uiPrefs.preferredVersion]
   );
   const showHighlights = uiPrefs.showHighlights;
+  const commentaryId = uiPrefs.preferredCommentary || DEFAULT_STUDY_COMMENTARY_ID;
   const isNight = store.theme === 'night';
   const bookMeta = useMemo(() => getBookMeta(location.book) ?? KJV_BOOKS[12], [location.book]);
 
@@ -662,6 +665,29 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
     }
   };
 
+  const handleShareSelection = async () => {
+    if (selectedVerseObjects.length === 0) return;
+    const { ref, url, text } = buildSharePayload();
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `${ref} (${version.shortName}) — ${FELLOWSHIP_META.shortTitle}`,
+          text,
+          url,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`Copied ${ref} — paste into any app to share`);
+    } catch {
+      showToast('Use Image or Copy to share on any app.');
+    }
+  };
+
   const handleOpenShareImage = () => {
     if (selectedVerseObjects.length === 0) return;
     setShareImageFeedback(null);
@@ -694,6 +720,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
         shareUrl: verseUrl,
         headerMeta: `${location.book.toUpperCase()}  ·  ${version.shortName}`,
         editionLabel: `${version.shortName} BIBLE  ·  ARISE  ·  REVIVE  ·  IMPACT`,
+        versionLabel: version.shortName,
         backgroundImageUrl: selectedShareDesign.image,
         isEmblemSanctuary: selectedShareDesign.isEmblemSanctuary,
       });
@@ -731,6 +758,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
         shareUrl: verseUrl,
         headerMeta: `${location.book.toUpperCase()}  ·  ${version.shortName}`,
         editionLabel: `${version.shortName} BIBLE  ·  ARISE  ·  REVIVE  ·  IMPACT`,
+        versionLabel: version.shortName,
         backgroundImageUrl: selectedShareDesign.image,
         isEmblemSanctuary: selectedShareDesign.isEmblemSanctuary,
       });
@@ -824,7 +852,8 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
         {!collapsed && (
           <button
             type="button"
-            onClick={onBack}
+            onClick={() => openSection('read')}
+            title="Go to Bible"
             className="inline-flex items-center gap-2.5 min-w-0 cursor-pointer"
           >
             <span className="w-8 h-8 rounded-full overflow-hidden border border-[#D4AF37]/55 bg-[#070705] shrink-0 block">
@@ -834,7 +863,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 className="w-full h-full object-cover object-top scale-[1.36] origin-[50%_4%]"
               />
             </span>
-            <span className="font-display text-sm tracking-[0.06em] truncate">Bible Reader</span>
+            <span className="font-display text-sm tracking-[0.06em] truncate">Bible</span>
           </button>
         )}
         <button
@@ -973,28 +1002,45 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
         {/* Top Sanctuary Bar */}
         <header className={`sticky top-0 z-30 border-b ${topBarBg}`}>
           <div className="h-16 px-3 sm:px-5 flex items-center justify-between gap-2">
-            {/* Left: mobile menu + back arrow */}
-            <div className="flex items-center gap-1.5 shrink-0">
+            {/* Left: mobile menu + smart back arrow (returns to Bible when inside sections!) */}
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
                 aria-label="Open Bible menu"
-                className="lg:hidden inline-flex items-center justify-center w-10 h-10 text-[#EED486] hover:text-white cursor-pointer touch-manipulation"
+                className="lg:hidden inline-flex items-center justify-center w-9 h-9 text-[#EED486] hover:text-white cursor-pointer touch-manipulation"
               >
                 <Menu className="w-5 h-5" />
               </button>
               <button
                 type="button"
-                onClick={onBack}
-                aria-label="Back to fellowship home"
+                onClick={() => {
+                  if (section !== 'read') openSection('read');
+                  else onBack();
+                }}
+                title={section !== 'read' ? 'Back to Bible' : 'Back to Home'}
+                aria-label={section !== 'read' ? 'Back to Bible chapter' : 'Back to fellowship home'}
                 className="lg:hidden inline-flex items-center justify-center w-9 h-9 text-[#CFC7B6] hover:text-[#EED486] cursor-pointer touch-manipulation"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Center: Search/Passage pill + Books icon (matches screenshot rhythm!) */}
+            {/* Center: Prominent Bible App Icon + Search/Passage pill + Books icon */}
             <div className="flex items-center gap-1.5 min-w-0 flex-1 max-w-md mx-1">
+              <button
+                type="button"
+                onClick={() => openSection('read')}
+                title="Open Bible"
+                aria-label="Open current Bible chapter"
+                className={`inline-flex items-center justify-center w-10 h-10 rounded-full border shrink-0 transition-colors cursor-pointer touch-manipulation ${
+                  section === 'read'
+                    ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] shadow-sm'
+                    : 'bg-[#1C1A15] border-[#D4AF37]/60 text-[#EED486] hover:bg-[#D4AF37]/15'
+                }`}
+              >
+                <BookOpen className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => openSection('search')}
@@ -1010,13 +1056,13 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 onClick={() => openSection('books')}
                 title="Browse all 66 books"
                 aria-label="Browse all Bible books"
-                className={`inline-flex items-center justify-center w-10 h-10 rounded-full border shrink-0 transition-colors cursor-pointer touch-manipulation ${
+                className={`hidden sm:inline-flex items-center justify-center w-10 h-10 rounded-full border shrink-0 transition-colors cursor-pointer touch-manipulation ${
                   section === 'books'
                     ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907]'
                     : 'bg-[#1C1A15] border-[#3A3429] text-[#EED486] hover:border-[#D4AF37]/60'
                 }`}
               >
-                <BookOpen className="w-4 h-4" />
+                <BookMarked className="w-4 h-4" />
               </button>
             </div>
 
@@ -1048,17 +1094,42 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 <span className="hidden xl:inline">Highlights</span>
               </button>
 
+              {/* Study Bible Notes quick button */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (exploreOpen && exploreTab === 'study') setExploreOpen(false);
+                  else {
+                    setExploreTab('study');
+                    setExploreOpen(true);
+                  }
+                }}
+                aria-pressed={exploreOpen && exploreTab === 'study'}
+                title="Open Study Bible commentary"
+                className={`hidden sm:inline-flex items-center gap-1.5 h-9 px-2.5 rounded-full border text-xs transition-colors cursor-pointer touch-manipulation shrink-0 ${
+                  exploreOpen && exploreTab === 'study'
+                    ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
+                    : 'bg-[#1C1A15] border-[#3A3429] text-[#E8DFCE] hover:border-[#D4AF37]/60'
+                }`}
+              >
+                <BookText className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Study</span>
+              </button>
+
               {/* Explore / Related Passages side panel toggle */}
               <button
                 type="button"
                 onClick={() => {
-                  setExploreTab('explore');
-                  setExploreOpen((p) => !p);
+                  if (exploreOpen && exploreTab === 'explore') setExploreOpen(false);
+                  else {
+                    setExploreTab('explore');
+                    setExploreOpen(true);
+                  }
                 }}
-                aria-pressed={exploreOpen}
+                aria-pressed={exploreOpen && exploreTab === 'explore'}
                 title="Explore related passages & notes"
                 className={`hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors cursor-pointer touch-manipulation shrink-0 ${
-                  exploreOpen
+                  exploreOpen && exploreTab === 'explore'
                     ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907]'
                     : 'bg-[#1C1A15] border-[#3A3429] text-[#E8DFCE] hover:border-[#D4AF37]/60'
                 }`}
@@ -1120,6 +1191,18 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 type="button"
                 onClick={() => {
                   setMobileToolsOpen(false);
+                  setExploreTab('study');
+                  setExploreOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#3A3429] text-[#E8DFCE] cursor-pointer touch-manipulation"
+              >
+                <BookText className="w-3.5 h-3.5 text-[#D4AF37]" />
+                Study Bible
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileToolsOpen(false);
                   setExploreTab('explore');
                   setExploreOpen(true);
                 }}
@@ -1173,7 +1256,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
         <div className="flex-1 flex min-h-0 relative">
           <main
             className={`flex-1 min-w-0 relative px-4 sm:px-6 lg:px-8 py-6 sm:py-10 ${
-              selectedVerses.length > 0 ? 'pb-48 sm:pb-40' : 'pb-16'
+              selectedVerses.length > 0 ? 'pb-48 sm:pb-40' : 'pb-24 lg:pb-16'
             }`}
           >
             <div className={section === 'read' ? 'max-w-4xl mx-auto md:flex md:items-start md:gap-4 lg:gap-8' : 'max-w-2xl mx-auto'}>
@@ -1275,9 +1358,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                   {/* Clean Chapter Header */}
                   <div className="text-center pb-6 border-b border-[#D4AF37]/25">
                     <div className="flex items-center justify-center gap-2 text-[11px] tracking-[0.14em] uppercase text-[#B08A24]">
-                      <span>{version.shortName}</span>
-                      <span>·</span>
-                      <span>{version.license}</span>
+                      <span>{version.name}</span>
                     </div>
                     <h1 className="mt-2 font-display text-3xl sm:text-4xl tracking-[0.04em]">
                       {location.book} {location.chapter}
@@ -1554,8 +1635,12 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 loadingCrossRefs={loadingCrossRefs}
                 store={store}
                 activeTab={exploreTab}
+                commentaryId={commentaryId}
                 isNight={isNight}
                 onTabChange={setExploreTab}
+                onCommentaryChange={(id) =>
+                  updateUiPrefs((prev) => ({ ...prev, preferredCommentary: id }))
+                }
                 onQuickSearch={handleQuickSearch}
                 onNavigate={(b, c, v) => navigateTo(b, c, v)}
                 onOpenSection={(s) => openSection(s)}
@@ -1585,8 +1670,12 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                   loadingCrossRefs={loadingCrossRefs}
                   store={store}
                   activeTab={exploreTab}
+                  commentaryId={commentaryId}
                   isNight={isNight}
                   onTabChange={setExploreTab}
+                  onCommentaryChange={(id) =>
+                    updateUiPrefs((prev) => ({ ...prev, preferredCommentary: id }))
+                  }
                   onQuickSearch={handleQuickSearch}
                   onNavigate={(b, c, v) => {
                     setExploreOpen(false);
@@ -1604,18 +1693,91 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
         </div>
 
         {/* Quiet footer */}
-        <footer className="bg-[#070705] text-[#9E9484] border-t border-white/10 py-7 px-6 text-center text-xs">
+        <footer className="bg-[#070705] text-[#9E9484] border-t border-white/10 pt-7 pb-24 lg:pb-7 px-6 text-center text-xs">
           <p className="font-display tracking-[0.12em] text-[#E8DFCE]">
             {FELLOWSHIP_META.fullTitle} @{FELLOWSHIP_META.year}
           </p>
           <p className="mt-1">
-            {version.name} ({version.license}) ·{' '}
+            {version.name} ·{' '}
             {authUser
               ? 'Synced privately to your Google account'
               : 'Highlights & notes saved privately on this device'}
           </p>
         </footer>
       </div>
+
+      {/* Dedicated Mobile / Tablet Bottom Bible-App Navigation Bar */}
+      {!(section === 'read' && selectedVerses.length > 0) && (
+        <nav
+          aria-label="Bible navigation"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#070705]/98 border-t border-[#D4AF37]/30 backdrop-blur-md pb-[max(0.35rem,env(safe-area-inset-bottom))]"
+        >
+          <div className="grid grid-cols-5 h-14 max-w-lg mx-auto">
+            <button
+              type="button"
+              onClick={() => openSection('read')}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors cursor-pointer touch-manipulation ${
+                section === 'read' && !exploreOpen ? 'text-[#EED486] font-medium' : 'text-[#9E9484]'
+              }`}
+            >
+              <BookOpen className={`w-4 h-4 ${section === 'read' && !exploreOpen ? 'text-[#D4AF37]' : ''}`} />
+              <span>Bible</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExploreOpen(false);
+                openSection('books');
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors cursor-pointer touch-manipulation ${
+                section === 'books' ? 'text-[#EED486] font-medium' : 'text-[#9E9484]'
+              }`}
+            >
+              <BookMarked className={`w-4 h-4 ${section === 'books' ? 'text-[#D4AF37]' : ''}`} />
+              <span>Books</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExploreOpen(false);
+                openSection('search');
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors cursor-pointer touch-manipulation ${
+                section === 'search' ? 'text-[#EED486] font-medium' : 'text-[#9E9484]'
+              }`}
+            >
+              <Search className={`w-4 h-4 ${section === 'search' ? 'text-[#D4AF37]' : ''}`} />
+              <span>Search</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExploreTab('study');
+                setExploreOpen(true);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors cursor-pointer touch-manipulation ${
+                exploreOpen && exploreTab === 'study' ? 'text-[#EED486] font-medium' : 'text-[#9E9484]'
+              }`}
+            >
+              <BookText className={`w-4 h-4 ${exploreOpen && exploreTab === 'study' ? 'text-[#D4AF37]' : ''}`} />
+              <span>Study</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExploreOpen(false);
+                openSection('notes');
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors cursor-pointer touch-manipulation ${
+                section === 'notes' ? 'text-[#EED486] font-medium' : 'text-[#9E9484]'
+              }`}
+            >
+              <NotebookPen className={`w-4 h-4 ${section === 'notes' ? 'text-[#D4AF37]' : ''}`} />
+              <span>Notes</span>
+            </button>
+          </div>
+        </nav>
+      )}
 
       {/* COMPACT FLOATING MULTI-VERSE ACTION BAR (replaces giant inline tray!) */}
       {section === 'read' && selectedVerses.length > 0 && (
@@ -1679,8 +1841,8 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
               </button>
             </div>
 
-            {/* Row 3: 5 crisp compact action buttons */}
-            <div className="grid grid-cols-5 gap-1.5 pt-1 border-t border-white/10 text-[10px] sm:text-[11px]">
+            {/* Row 3: 6 crisp compact action buttons */}
+            <div className="grid grid-cols-6 gap-1 pt-1 border-t border-white/10 text-[10px] sm:text-[11px]">
               <button
                 type="button"
                 onClick={openNoteEditor}
@@ -1709,15 +1871,25 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 <ImageDown className="w-3.5 h-3.5 text-[#EED486]" />
                 <span>Image</span>
               </button>
-              <a
-                href={`https://wa.me/?text=${encodeURIComponent(buildSharePayload().text)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex flex-col sm:flex-row items-center justify-center gap-1 py-1.5 hover:bg-white/10 rounded-xs transition-colors touch-manipulation"
+              <button
+                type="button"
+                onClick={() => void handleShareSelection()}
+                className="flex flex-col sm:flex-row items-center justify-center gap-1 py-1.5 hover:bg-white/10 rounded-xs transition-colors cursor-pointer touch-manipulation"
               >
-                <MessageCircle className="w-3.5 h-3.5 text-[#EED486]" />
+                <Share2 className="w-3.5 h-3.5 text-[#EED486]" />
                 <span>Share</span>
-              </a>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExploreTab('study');
+                  setExploreOpen(true);
+                }}
+                className="flex flex-col sm:flex-row items-center justify-center gap-1 py-1.5 hover:bg-white/10 rounded-xs transition-colors cursor-pointer touch-manipulation"
+              >
+                <BookText className="w-3.5 h-3.5 text-[#EED486]" />
+                <span>Study</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1727,7 +1899,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 className="flex flex-col sm:flex-row items-center justify-center gap-1 py-1.5 hover:bg-white/10 rounded-xs transition-colors cursor-pointer touch-manipulation"
               >
                 <PanelRightOpen className="w-3.5 h-3.5 text-[#EED486]" />
-                <span>Related</span>
+                <span>Links</span>
               </button>
             </div>
           </div>
@@ -1752,7 +1924,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                   Bible Translations
                 </h2>
                 <p className="text-[11px] text-[#A99F8D]">
-                  Public Domain &amp; openly licensed — free to read and share
+                  Choose a translation — applies to Bible &amp; Daily Scripture
                 </p>
               </div>
               <button
@@ -1786,7 +1958,12 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                         {v.name}
                       </p>
                       <p className="mt-0.5 text-xs text-[#6B6257]">
-                        {v.styleNote} · {v.license}
+                        {v.styleNote}
+                        {v.testamentScope === 'OT'
+                          ? ' · Old Testament'
+                          : v.testamentScope === 'NT'
+                            ? ' · New Testament'
+                            : ''}
                       </p>
                     </div>
                     {active && <Check className="w-4 h-4 text-[#7F5E10] shrink-0" />}

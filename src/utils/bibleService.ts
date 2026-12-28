@@ -309,6 +309,22 @@ export async function fetchBibleChapter(
   const safeChapter = Math.max(1, Math.min(book.chapters, chapter));
   const cacheKey = makeChapterCacheKey(version.id, book.usfm, safeChapter);
 
+  // Gracefully fall back to KJV when viewing a testament outside a partial edition's scope
+  if (version.testamentScope === 'OT' && book.testament === 'NT') {
+    const kjvData = await fetchBibleChapter('KJV', book.name, safeChapter);
+    return {
+      ...kjvData,
+      source: `KJV (${version.shortName} is Old Testament only)`,
+    };
+  }
+  if (version.testamentScope === 'NT' && book.testament === 'OT') {
+    const kjvData = await fetchBibleChapter('KJV', book.name, safeChapter);
+    return {
+      ...kjvData,
+      source: `KJV (${version.shortName} is New Testament only)`,
+    };
+  }
+
   const cached = readCachedChapter(cacheKey);
   if (cached) return cached;
 
@@ -362,6 +378,38 @@ export async function fetchVerseSnippet(
     return matched.map((v) => v.text).join(' ');
   } catch {
     return '';
+  }
+}
+
+/**
+ * Loads exact text for a full scripture reference (single verse or range like "Joel 2:28–29")
+ * in the requested translation, used to sync Daily Scripture with the user's chosen version.
+ */
+export async function fetchPassageForReference(
+  versionId: string,
+  bookName: string,
+  chapter: number,
+  verse: number,
+  endVerse?: number
+): Promise<{ text: string; resolvedVersion: string; isFallbackToKjv: boolean } | null> {
+  const version = getBibleVersion(versionId);
+  const book = getBookMeta(bookName);
+  if (!book) return null;
+
+  try {
+    const data = await fetchBibleChapter(version.id, book.name, chapter);
+    const last = endVerse && endVerse >= verse ? endVerse : verse;
+    const matched = data.verses.filter((v) => v.verse >= verse && v.verse <= last);
+    if (matched.length === 0) return null;
+    const text = matched.map((v) => v.text).join(' ');
+    const isFallback = data.versionId !== version.id;
+    return {
+      text,
+      resolvedVersion: isFallback ? 'KJV' : version.shortName,
+      isFallbackToKjv: isFallback,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -550,5 +598,68 @@ export async function fetchChapterCrossReferences(
     return map;
   } catch {
     return empty;
+  }
+}
+
+// ---------- Study Bible Commentaries (Tyndale Open Study Notes, Matthew Henry, JFB, Geneva, Adam Clarke) ----------
+export interface StudyNoteEntry {
+  verse: number;
+  text: string;
+}
+
+const commentaryMemoryCache = new Map<string, StudyNoteEntry[]>();
+
+function extractCommentaryText(content: unknown[]): string {
+  const parts: string[] = [];
+  for (const item of content) {
+    if (typeof item === 'string') {
+      parts.push(item);
+    } else if (item && typeof item === 'object') {
+      const obj = item as Record<string, unknown>;
+      if (typeof obj.text === 'string') parts.push(obj.text);
+      else if (typeof obj.content === 'string') parts.push(obj.content);
+    }
+  }
+  return parts
+    .join('\n\n')
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export async function fetchChapterCommentary(
+  commentaryId: string,
+  bookName: string,
+  chapter: number
+): Promise<StudyNoteEntry[]> {
+  const book = getBookMeta(bookName);
+  if (!book) return [];
+
+  const cacheKey = `${commentaryId}|${book.usfm}|${chapter}`;
+  const cached = commentaryMemoryCache.get(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const url = `https://bible.helloao.org/api/c/${encodeURIComponent(commentaryId)}/${book.usfm}/${chapter}.json`;
+    const data = await fetchJsonWithTimeout<{
+      chapter?: { content?: Array<{ type?: string; number?: number; content?: unknown[] }> };
+    }>(url, 8500);
+
+    const rawContent = data?.chapter?.content;
+    if (!Array.isArray(rawContent)) return [];
+
+    const entries: StudyNoteEntry[] = [];
+    for (const item of rawContent) {
+      if (item && typeof item.number === 'number' && Array.isArray(item.content)) {
+        const text = extractCommentaryText(item.content);
+        if (text) entries.push({ verse: item.number, text });
+      }
+    }
+
+    commentaryMemoryCache.set(cacheKey, entries);
+    return entries;
+  } catch {
+    return [];
   }
 }

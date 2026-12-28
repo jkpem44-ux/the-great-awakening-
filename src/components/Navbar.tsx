@@ -26,7 +26,7 @@ const SECTION_LINKS = [
 
 const MOBILE_EXTRA_LINKS = [
   { href: '#daily-scripture', label: 'Daily Scripture', icon: Sun },
-  { href: '#bible', label: 'KJV Bible', icon: BookMarked },
+  { href: '#bible', label: 'Read Bible', icon: BookMarked },
   { href: '#prayer-request', label: 'Prayer Request', icon: HeartHandshake },
 ];
 
@@ -152,7 +152,7 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
             className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
           >
             <span className="lg:hidden">Bible</span>
-            <span className="hidden lg:inline">KJV Bible</span>
+            <span className="hidden lg:inline">Read Bible</span>
           </a>
 
           <a

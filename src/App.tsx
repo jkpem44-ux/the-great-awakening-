@@ -455,7 +455,7 @@ export default function App() {
                     className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 py-2.5 text-[13px] font-medium tracking-[0.03em] text-[#FAF5E9] bg-[#D4AF37]/[0.12] border border-[#D4AF37]/55 hover:bg-[#D4AF37]/25 hover:border-[#EED486] transition-colors whitespace-nowrap"
                   >
                     <BookMarked className="w-4 h-4 text-[#EED486] shrink-0" />
-                    <span>KJV Bible</span>
+                    <span>Read Bible</span>
                   </a>
                   <a
                     href="#prayer-request"
@@ -606,7 +606,7 @@ export default function App() {
                 </h2>
               </div>
               <p className="text-sm text-[#575049] max-w-md md:text-right">
-                Read today’s verse, open the full KJV Bible, or send a private prayer request
+                Read today’s verse, read the Bible in multiple versions, or send a private prayer request
                 directly to the fellowship leadership.
               </p>
             </div>
@@ -1198,7 +1198,7 @@ export default function App() {
               }}
               className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
             >
-              KJV Bible
+              Read Bible
             </a>
             <a
               href="#prayer-request"

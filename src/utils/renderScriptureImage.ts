@@ -11,6 +11,7 @@ export interface RenderScriptureImageOptions {
   editionLabel?: string;
   backgroundImageUrl?: string;
   isEmblemSanctuary?: boolean;
+  versionLabel?: string;
 }
 
 const CARD_WIDTH = 1080;
@@ -339,10 +340,11 @@ export async function shareOrDownloadScriptureImage(
 
   const cleanUrl = options.siteUrl.replace(/\/+$/, '');
   const targetLink = options.shareUrl || `${cleanUrl}/#daily-scripture`;
+  const verLabel = options.versionLabel || 'KJV';
   const shareTitle = options.editionLabel
-    ? `${options.verse.ref} (KJV) — ${FELLOWSHIP_META.shortTitle}`
-    : `Daily Scripture — ${options.verse.ref}`;
-  const shareText = `“${options.verse.text}”\n— ${options.verse.ref} (KJV)\n\nRead this verse on our website:\n${targetLink}\n${FELLOWSHIP_META.fullTitle}`;
+    ? `${options.verse.ref} (${verLabel}) — ${FELLOWSHIP_META.shortTitle}`
+    : `Daily Scripture — ${options.verse.ref} (${verLabel})`;
+  const shareText = `“${options.verse.text}”\n— ${options.verse.ref} (${verLabel})\n\nRead this verse on our website:\n${targetLink}\n${FELLOWSHIP_META.fullTitle}`;
 
   if (
     typeof navigator !== 'undefined' &&

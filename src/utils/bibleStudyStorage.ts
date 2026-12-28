@@ -63,12 +63,14 @@ const LOCAL_PREFS_KEY = 'ga_bible_ui_prefs_v2';
 
 export interface BibleLocalUiPrefs {
   preferredVersion: string;
+  preferredCommentary?: string;
   showHighlights: boolean;
   recents: BibleRecentEntry[];
 }
 
 export const DEFAULT_LOCAL_UI_PREFS: BibleLocalUiPrefs = {
   preferredVersion: 'KJV',
+  preferredCommentary: 'tyndale',
   showHighlights: false, // Highlights stay hidden until user taps the Highlights toggle button
   recents: [],
 };
@@ -83,6 +85,10 @@ export function loadBibleLocalUiPrefs(): BibleLocalUiPrefs {
         typeof parsed.preferredVersion === 'string' && parsed.preferredVersion.trim()
           ? parsed.preferredVersion.trim().toUpperCase()
           : 'KJV',
+      preferredCommentary:
+        typeof parsed.preferredCommentary === 'string' && parsed.preferredCommentary.trim()
+          ? parsed.preferredCommentary.trim().toLowerCase()
+          : 'tyndale',
       showHighlights: parsed.showHighlights === true,
       recents: Array.isArray(parsed.recents)
         ? parsed.recents

@@ -12,7 +12,7 @@ export interface BibleVersionLink {
 }
 
 export const BIBLE_VERSIONS: BibleVersionLink[] = [
-  { code: 'KJV', name: 'King James Version', note: 'Public Domain' },
+  { code: 'KJV', name: 'King James Version', note: 'Classic English' },
   { code: 'AMP', name: 'Amplified Bible', note: 'Bible Gateway' },
   { code: 'NLT', name: 'New Living Translation', note: 'Bible Gateway' },
   { code: 'NKJV', name: 'New King James Version', note: 'Bible Gateway' },
