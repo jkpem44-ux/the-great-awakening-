@@ -211,6 +211,7 @@ export const BIBLE_VERSIONS: BibleVersionConfig[] = [
     name: 'NET Bible',
     styleNote: 'Scholarly modern study text',
     helloaoId: 'eng_net',
+    bollsCode: 'NET',
   },
   {
     id: 'OJB',

@@ -35,10 +35,14 @@ export interface BibleSearchHit {
 
 export interface BibleSearchResult {
   query: string;
+  effectiveQuery: string;
   translation: string;
   directRef: { book: string; chapter: number; verse?: number; endVerse?: number } | null;
   topics: BibleTopicEntry[];
   verses: BibleSearchHit[];
+  totalMatches: number;
+  page: number;
+  hasMore: boolean;
   usedFallbackTranslation?: string;
   searchError?: string;
 }
@@ -137,11 +141,22 @@ function writeCachedChapter(key: string, data: BibleChapterData): void {
 function stripScriptureMarkup(raw: string): string {
   return raw
     .replace(/<S>\d+<\/S>/gi, '')
+    .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<\/?[a-z][^>]*>/gi, '')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&quot;/gi, '"')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
     .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, num) => {
+      const code = Number(num);
+      return Number.isFinite(code) && code > 0 && code < 1114111 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code < 1114111 ? String.fromCodePoint(code) : '';
+    })
     .replace(/\u00a0/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/\s+([,.;:!?])/g, '$1')
@@ -413,8 +428,10 @@ export async function fetchPassageForReference(
   }
 }
 
-// ---------- Whole-Bible Live Search (Words, Phrases & Natural Phrasing) ----------
+// ---------- Whole-Bible Live Search (Words, Phrases, Natural Phrasing & Pagination) ----------
 interface BollsSearchResponse {
+  total?: number;
+  exact_matches?: number;
   results?: Array<{
     book?: number;
     chapter?: number;
@@ -424,20 +441,115 @@ interface BollsSearchResponse {
 }
 
 const STOP_WORDS = new Set([
-  'the', 'and', 'for', 'that', 'with', 'this', 'from', 'have', 'are', 'was', 'were',
-  'what', 'when', 'where', 'which', 'how', 'why', 'who', 'whom', 'about', 'into',
-  'your', 'you', 'our', 'can', 'will', 'does', 'did', 'not', 'but', 'all', 'any',
-  'verse', 'verses', 'scripture', 'scriptures', 'bible', 'say', 'says', 'talk', 'talks',
-  'mean', 'means', 'find', 'show', 'give', 'tell', 'please', 'help', 'feel', 'feeling',
+  'the', 'and', 'for', 'that', 'with', 'this', 'from', 'have', 'has', 'had', 'are', 'was', 'were',
+  'what', 'when', 'where', 'which', 'how', 'why', 'who', 'whom', 'about', 'into', 'onto', 'upon',
+  'your', 'yours', 'you', 'our', 'ours', 'their', 'his', 'her', 'its', 'can', 'will', 'would',
+  'should', 'could', 'shall', 'does', 'did', 'not', 'but', 'all', 'any', 'some', 'more', 'very',
+  'verse', 'verses', 'scripture', 'scriptures', 'bible', 'say', 'says', 'said', 'talk', 'talks',
+  'mean', 'means', 'find', 'show', 'give', 'tell', 'please', 'help', 'feel', 'feeling', 'want',
+  'need', 'like', 'know', 'gods', 'being', 'been', 'also', 'just', 'than', 'then', 'there',
 ]);
 
-function simplifyQueryToKeywords(raw: string): string {
+const SEARCH_PAGE_SIZE = 100;
+
+export function extractHighlightTerms(raw: string): string[] {
   const words = raw
     .toLowerCase()
-    .replace(/[^a-z0-9\s']/g, ' ')
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
-  return words.slice(0, 4).join(' ');
+  return Array.from(new Set(words)).slice(0, 6);
+}
+
+function simplifyQueryToKeywords(raw: string): string {
+  return extractHighlightTerms(raw).slice(0, 4).join(' ');
+}
+
+function resolveSearchTranslationCode(versionId: string): string {
+  const version = getBibleVersion(versionId);
+  // Partial-testament editions (like OT-only LXXE) search KJV so users never miss half the Bible
+  if (version.bollsCode && !version.testamentScope) {
+    return version.bollsCode;
+  }
+  return 'KJV';
+}
+
+async function fetchBollsSearchPage(
+  code: string,
+  queryText: string,
+  page = 1,
+  limit = SEARCH_PAGE_SIZE
+): Promise<{ hits: BibleSearchHit[]; total: number }> {
+  const url = `https://bolls.life/v2/find/${encodeURIComponent(code)}?search=${encodeURIComponent(
+    queryText
+  )}&limit=${limit}&page=${page}&match_case=false&match_whole=false`;
+  const data = await fetchJsonWithTimeout<BollsSearchResponse>(url, 9500);
+  const hits: BibleSearchHit[] = [];
+  const seen = new Set<string>();
+  for (const item of data?.results ?? []) {
+    if (typeof item.book !== 'number' || item.book < 1 || item.book > 66) continue;
+    const meta = getBookByNum(item.book);
+    if (!meta || typeof item.chapter !== 'number' || typeof item.verse !== 'number') continue;
+    const dedupeKey = `${meta.name}|${item.chapter}|${item.verse}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    const text = stripScriptureMarkup(item.text ?? '');
+    if (!text) continue;
+    hits.push({
+      book: meta.name,
+      chapter: item.chapter,
+      verse: item.verse,
+      ref: `${meta.name} ${item.chapter}:${item.verse}`,
+      text,
+      translation: code,
+      source: 'search',
+    });
+  }
+  const reportedTotal = typeof data?.total === 'number' ? data.total : hits.length;
+  return { hits, total: Math.max(reportedTotal, hits.length) };
+}
+
+function rankSearchHits(
+  hits: BibleSearchHit[],
+  rawQuery: string,
+  contentTerms: string[],
+  topicRefs: Set<string>
+): BibleSearchHit[] {
+  const phraseLower = rawQuery.trim().toLowerCase();
+  return [...hits].sort((a, b) => {
+    const aLower = a.text.toLowerCase();
+    const bLower = b.text.toLowerCase();
+    let scoreA = 0;
+    let scoreB = 0;
+
+    if (phraseLower.length >= 3) {
+      if (aLower.includes(phraseLower)) scoreA += 120;
+      if (bLower.includes(phraseLower)) scoreB += 120;
+    }
+
+    for (const term of contentTerms) {
+      if (aLower.includes(term)) scoreA += 20;
+      if (bLower.includes(term)) scoreB += 20;
+    }
+
+    if (topicRefs.has(a.ref)) scoreA += 25;
+    if (topicRefs.has(b.ref)) scoreB += 25;
+
+    return scoreB - scoreA;
+  });
+}
+
+function mergeUniqueHits(existing: BibleSearchHit[], incoming: BibleSearchHit[]): BibleSearchHit[] {
+  const seen = new Set(existing.map((h) => `${h.book}|${h.chapter}|${h.verse}`));
+  const merged = [...existing];
+  for (const h of incoming) {
+    const k = `${h.book}|${h.chapter}|${h.verse}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    merged.push(h);
+  }
+  return merged;
 }
 
 export async function searchWholeBible(
@@ -448,79 +560,119 @@ export async function searchWholeBible(
   const trimmed = rawQuery.trim();
   const version = getBibleVersion(versionId);
   const topics = matchBibleTopics(trimmed);
+  const contentTerms = extractHighlightTerms(trimmed);
 
-  const searchVersionCode = version.bollsCode ?? 'KJV';
+  const searchVersionCode = resolveSearchTranslationCode(versionId);
   const fallbackCode = searchVersionCode === 'BSB' ? 'KJV' : 'BSB';
 
   const result: BibleSearchResult = {
     query: trimmed,
+    effectiveQuery: trimmed,
     translation: searchVersionCode,
     directRef: parsedRef,
     topics,
     verses: [],
+    totalMatches: 0,
+    page: 1,
+    hasMore: false,
   };
 
   if (trimmed.length < 2) {
     return result;
   }
 
-  const runBollsQuery = async (code: string, queryText: string): Promise<BibleSearchHit[]> => {
-    const url = `https://bolls.life/v2/find/${encodeURIComponent(code)}?search=${encodeURIComponent(
-      queryText
-    )}&limit=30&match_case=false&match_whole=false`;
-    const data = await fetchJsonWithTimeout<BollsSearchResponse>(url, 9000);
-    const hits: BibleSearchHit[] = [];
-    const seen = new Set<string>();
-    for (const item of data?.results ?? []) {
-      if (typeof item.book !== 'number' || item.book < 1 || item.book > 66) continue;
-      const meta = getBookByNum(item.book);
-      if (!meta || typeof item.chapter !== 'number' || typeof item.verse !== 'number') continue;
-      const dedupeKey = `${meta.name}|${item.chapter}|${item.verse}`;
-      if (seen.has(dedupeKey)) continue;
-      seen.add(dedupeKey);
-      const text = stripScriptureMarkup(item.text ?? '');
-      if (!text) continue;
-      hits.push({
-        book: meta.name,
-        chapter: item.chapter,
-        verse: item.verse,
-        ref: `${meta.name} ${item.chapter}:${item.verse}`,
-        text,
-        translation: code,
-        source: 'search',
-      });
-      if (hits.length >= 25) break;
+  const topicRefs = new Set<string>();
+  for (const t of topics) {
+    for (const p of t.passages) {
+      topicRefs.add(`${p.book} ${p.chapter}:${p.verse}`);
     }
-    return hits;
-  };
+  }
 
   try {
-    let hits = await runBollsQuery(searchVersionCode, trimmed);
     let usedCode = searchVersionCode;
+    let effectiveQuery = trimmed;
+    let collected: BibleSearchHit[] = [];
+    let bestTotal = 0;
 
-    // If user used natural phrasing (e.g. "what does the Bible say about worrying"), extract key words
-    if (hits.length === 0) {
-      const simplified = simplifyQueryToKeywords(trimmed);
-      if (simplified && simplified !== trimmed.toLowerCase()) {
-        hits = await runBollsQuery(searchVersionCode, simplified);
+    // Strategy 1: Exact cleaned query (skip punctuation quirks if pure reference query had no text)
+    const primary = await fetchBollsSearchPage(searchVersionCode, trimmed, 1, SEARCH_PAGE_SIZE);
+    collected = primary.hits;
+    bestTotal = primary.total;
+
+    // Strategy 2: Strip filler words (fixes Bolls returning 0 for e.g. "for god so loved" or "what does bible say about worrying")
+    const simplified = simplifyQueryToKeywords(trimmed);
+    if (simplified && simplified.toLowerCase() !== trimmed.toLowerCase() && collected.length < 15) {
+      try {
+        const simRes = await fetchBollsSearchPage(searchVersionCode, simplified, 1, SEARCH_PAGE_SIZE);
+        if (simRes.hits.length > 0) {
+          collected = mergeUniqueHits(collected, simRes.hits);
+          if (simRes.total > bestTotal) {
+            bestTotal = simRes.total;
+            effectiveQuery = simplified;
+          }
+        }
+      } catch {
+        // continue with remaining strategies
       }
     }
 
-    // If still empty and we matched a topic, query the topic's anchor keyword across the whole Bible
-    if (hits.length === 0 && topics.length > 0) {
-      hits = await runBollsQuery(searchVersionCode, topics[0].searchTerm);
+    // Strategy 3: Parallel single-keyword search for multi-word phrases that returned very few verses (e.g. "peace storm")
+    if (collected.length < 10 && contentTerms.length >= 2) {
+      const topTerms = [...contentTerms].sort((a, b) => b.length - a.length).slice(0, 3);
+      const settled = await Promise.allSettled(
+        topTerms.map((term) => fetchBollsSearchPage(searchVersionCode, term, 1, 45))
+      );
+      for (let i = 0; i < settled.length; i += 1) {
+        const s = settled[i];
+        if (s.status === 'fulfilled' && s.value.hits.length > 0) {
+          collected = mergeUniqueHits(collected, s.value.hits);
+          if (bestTotal < collected.length) {
+            bestTotal = collected.length;
+            if (primary.hits.length === 0) effectiveQuery = topTerms[i];
+          }
+        }
+      }
     }
 
-    // If the selected version returned nothing (rare), try BSB/KJV
-    if (hits.length === 0) {
-      const keywordOrQuery = simplifyQueryToKeywords(trimmed) || trimmed;
-      hits = await runBollsQuery(fallbackCode, keywordOrQuery);
-      if (hits.length > 0) {
+    // Strategy 4: Merge top matched topic's anchor keyword so related scriptures always appear generously
+    if (collected.length < 20 && topics.length > 0) {
+      try {
+        const topicRes = await fetchBollsSearchPage(
+          searchVersionCode,
+          topics[0].searchTerm,
+          1,
+          SEARCH_PAGE_SIZE
+        );
+        if (topicRes.hits.length > 0) {
+          collected = mergeUniqueHits(collected, topicRes.hits);
+          if (topicRes.total > bestTotal) {
+            bestTotal = topicRes.total;
+            if (primary.hits.length === 0) effectiveQuery = topics[0].searchTerm;
+          }
+        }
+      } catch {
+        // keep what we already found
+      }
+    }
+
+    // Strategy 5: If selected version still came back empty, retry in BSB/KJV
+    if (collected.length === 0) {
+      const retryQuery = simplified || topics[0]?.searchTerm || trimmed;
+      const fbRes = await fetchBollsSearchPage(fallbackCode, retryQuery, 1, SEARCH_PAGE_SIZE);
+      if (fbRes.hits.length > 0) {
+        collected = fbRes.hits;
+        bestTotal = fbRes.total;
+        effectiveQuery = retryQuery;
         usedCode = fallbackCode;
       }
     }
 
-    result.verses = hits;
+    const ranked = rankSearchHits(collected, trimmed, contentTerms, topicRefs);
+    result.verses = ranked;
+    result.effectiveQuery = effectiveQuery;
+    result.totalMatches = Math.max(bestTotal, ranked.length);
+    result.hasMore = bestTotal > SEARCH_PAGE_SIZE && effectiveQuery.length >= 2;
+    result.translation = usedCode;
     if (usedCode !== version.id) {
       result.usedFallbackTranslation = usedCode;
     }
@@ -533,6 +685,19 @@ export async function searchWholeBible(
   }
 
   return result;
+}
+
+export async function loadMoreBibleSearchHits(
+  effectiveQuery: string,
+  translationCode: string,
+  nextPage: number
+): Promise<{ hits: BibleSearchHit[]; total: number; hasMore: boolean }> {
+  const res = await fetchBollsSearchPage(translationCode, effectiveQuery, nextPage, SEARCH_PAGE_SIZE);
+  return {
+    hits: res.hits,
+    total: res.total,
+    hasMore: nextPage * SEARCH_PAGE_SIZE < res.total && res.hits.length > 0,
+  };
 }
 
 // ---------- Cross-References / Related Passages (Treasury of Scripture Knowledge / OpenBible) ----------

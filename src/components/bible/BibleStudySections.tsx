@@ -10,11 +10,15 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { BIBLE_TOPICS } from '../../data/bibleTopics';
-import { KJV_BOOKS, parseScriptureReference } from '../../data/kjvBooks';
+import { getBookMeta, KJV_BOOKS, parseScriptureReference } from '../../data/kjvBooks';
 import {
+  extractHighlightTerms,
+  loadMoreBibleSearchHits,
   searchWholeBible,
+  type BibleSearchHit,
   type BibleSearchResult,
 } from '../../utils/bibleService';
 import type { BibleStudyStore, HighlightColor } from '../../utils/bibleStudyStorage';
@@ -220,6 +224,7 @@ export function BibleBooksSection({
 // ---------------- WHOLE-BIBLE SEARCH SECTION ----------------
 interface SearchSectionProps {
   initialQuery?: string;
+  searchNonce?: number;
   versionId: string;
   isNight: boolean;
   onSelectLocation: (book: string, chapter: number, verse?: number) => void;
@@ -227,17 +232,44 @@ interface SearchSectionProps {
 
 const SUGGESTED_SEARCHES = [
   'John 3:16',
+  'for god so loved',
   'I am worried and anxious',
   'forgiveness',
   'healing',
   'pour out my spirit',
   'I feel tired and weak',
   'protection',
+  'peace storm',
   'guidance and wisdom',
 ];
 
+function renderHighlightedText(text: string, terms: string[], isNight: boolean) {
+  if (terms.length === 0) return text;
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).filter(Boolean);
+  if (escaped.length === 0) return text;
+  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const parts = text.split(regex);
+  return parts.map((part, idx) => {
+    const isMatch = idx % 2 === 1;
+    if (!isMatch) return part;
+    return (
+      <mark
+        key={idx}
+        className={
+          isNight
+            ? 'bg-[#D4AF37]/30 text-[#FAF5E9] px-0.5 rounded-[2px]'
+            : 'bg-[#F5E4A8] text-[#1C1917] px-0.5 rounded-[2px]'
+        }
+      >
+        {part}
+      </mark>
+    );
+  });
+}
+
 export function BibleSearchSection({
   initialQuery = '',
+  searchNonce = 0,
   versionId,
   isNight,
   onSelectLocation,
@@ -245,8 +277,11 @@ export function BibleSearchSection({
   const [input, setInput] = useState(initialQuery);
   const [activeQuery, setActiveQuery] = useState(initialQuery);
   const [searching, setSearching] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [testamentFilter, setTestamentFilter] = useState<'ALL' | 'OT' | 'NT'>('ALL');
   const [result, setResult] = useState<BibleSearchResult | null>(null);
   const runIdRef = useRef(0);
+  const prevVersionRef = useRef(versionId);
 
   const surface = isNight ? 'bg-[#14120D] border-[#2E2921] text-[#F1EAE0]' : 'bg-white border-[#DFD7C8] text-[#1C1917]';
   const muted = isNight ? 'text-[#A99F8D]' : 'text-[#6B6257]';
@@ -254,6 +289,7 @@ export function BibleSearchSection({
   const runSearch = async (queryText: string) => {
     const trimmed = queryText.trim();
     setActiveQuery(trimmed);
+    setTestamentFilter('ALL');
     if (trimmed.length < 2) {
       setResult(null);
       return;
@@ -267,18 +303,83 @@ export function BibleSearchSection({
     setSearching(false);
   };
 
+  // Run whenever a quick search comes from Explore panel or initialQuery changes
   useEffect(() => {
     if (initialQuery.trim().length >= 2) {
       setInput(initialQuery);
       void runSearch(initialQuery);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialQuery, versionId]);
+  }, [initialQuery, searchNonce]);
+
+  // Automatically refresh existing results whenever user switches Bible translation
+  useEffect(() => {
+    if (prevVersionRef.current !== versionId) {
+      prevVersionRef.current = versionId;
+      if (activeQuery.trim().length >= 2) {
+        void runSearch(activeQuery);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [versionId]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     void runSearch(input);
   };
+
+  const handleClear = () => {
+    setInput('');
+    setActiveQuery('');
+    setResult(null);
+    setTestamentFilter('ALL');
+  };
+
+  const handleLoadMore = async () => {
+    if (!result || !result.hasMore || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = result.page + 1;
+      const more = await loadMoreBibleSearchHits(
+        result.effectiveQuery,
+        result.translation,
+        nextPage
+      );
+      setResult((prev) => {
+        if (!prev || prev.query !== result.query) return prev;
+        const seen = new Set(prev.verses.map((v) => `${v.book}|${v.chapter}|${v.verse}`));
+        const appended: BibleSearchHit[] = [];
+        for (const h of more.hits) {
+          const k = `${h.book}|${h.chapter}|${h.verse}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          appended.push(h);
+        }
+        return {
+          ...prev,
+          verses: [...prev.verses, ...appended],
+          totalMatches: Math.max(prev.totalMatches, more.total),
+          page: nextPage,
+          hasMore: more.hasMore,
+        };
+      });
+    } catch {
+      // keep existing results intact
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const highlightTerms = useMemo(
+    () => (result ? extractHighlightTerms(result.effectiveQuery || result.query) : []),
+    [result]
+  );
+
+  const visibleVerses = useMemo(() => {
+    if (!result) return [];
+    if (testamentFilter === 'ALL') return result.verses;
+    return result.verses.filter((hit) => getBookMeta(hit.book)?.testament === testamentFilter);
+  }, [result, testamentFilter]);
 
   return (
     <div className="space-y-6">
@@ -290,8 +391,9 @@ export function BibleSearchSection({
           Search Scripture &amp; Topics
         </h1>
         <p className={`mt-2 text-xs leading-relaxed ${muted}`}>
-          Search any verse reference (like <em>John 3:16</em>), exact phrase, or everyday question
-          in your own words (like <em>“I am worried”</em> or <em>“healing”</em>).
+          Search any verse reference (like <em>John 3:16</em>), phrase, or everyday feeling in your
+          own words (like <em>“I am worried”</em> or <em>“healing”</em>) to see all connected
+          scriptures across all 66 books.
         </p>
       </div>
 
@@ -305,8 +407,18 @@ export function BibleSearchSection({
             placeholder="Search any verse, phrase, or topic..."
             aria-label="Search the entire Bible"
             autoComplete="off"
-            className={`w-full pl-10 pr-4 py-2.5 text-base sm:text-sm border focus:outline-none focus:border-[#D4AF37] ${surface}`}
+            className={`w-full pl-10 pr-9 py-2.5 text-base sm:text-sm border focus:outline-none focus:border-[#D4AF37] ${surface}`}
           />
+          {input && (
+            <button
+              type="button"
+              onClick={handleClear}
+              aria-label="Clear search"
+              className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1 hover:text-[#D4AF37] cursor-pointer ${muted}`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
         <button
           type="submit"
@@ -317,9 +429,9 @@ export function BibleSearchSection({
         </button>
       </form>
 
-      {/* Starter suggestions */}
+      {/* Starter suggestions + ALL 28 curated topics */}
       {!result && !searching && (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div className="space-y-2">
             <p className={`text-[11px] uppercase tracking-[0.12em] ${muted}`}>Try Searching</p>
             <div className="flex flex-wrap gap-2">
@@ -341,16 +453,17 @@ export function BibleSearchSection({
 
           <div className="pt-2 space-y-3">
             <p className={`text-[11px] uppercase tracking-[0.12em] ${muted}`}>
-              Browse Popular Topics
+              Browse All Topics ({BIBLE_TOPICS.length})
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {BIBLE_TOPICS.slice(0, 10).map((topic) => (
+              {BIBLE_TOPICS.map((topic) => (
                 <button
                   key={topic.id}
                   type="button"
                   onClick={() => {
-                    setInput(topic.keywords[0]);
-                    void runSearch(topic.title);
+                    const q = topic.keywords[0] || topic.searchTerm;
+                    setInput(q);
+                    void runSearch(q);
                   }}
                   className={`text-left p-3.5 border transition-colors cursor-pointer flex items-center justify-between gap-3 touch-manipulation ${surface} hover:border-[#D4AF37]`}
                 >
@@ -411,7 +524,8 @@ export function BibleSearchSection({
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-[#D4AF37]" />
                 <h2 className="text-xs uppercase tracking-[0.12em] text-[#B08A24]">
-                  Scriptures That Speak to This
+                  Scriptures That Speak to This ({result.topics.length}{' '}
+                  {result.topics.length === 1 ? 'Topic' : 'Topics'})
                 </h2>
               </div>
               {result.topics.map((topic) => (
@@ -443,16 +557,43 @@ export function BibleSearchSection({
             </section>
           )}
 
-          {/* Exact & Keyword Whole-Bible Verse Results */}
+          {/* Exact & Connected Whole-Bible Verse Results */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xs uppercase tracking-[0.12em] text-[#B08A24]">
-                Verse Matches ({result.verses.length})
-              </h2>
-              {result.usedFallbackTranslation && (
-                <span className={`text-[11px] ${muted}`}>
-                  Searched in {result.usedFallbackTranslation}
-                </span>
+              <div className="space-y-0.5">
+                <h2 className="text-xs uppercase tracking-[0.12em] text-[#B08A24]">
+                  Verse Matches ({visibleVerses.length}
+                  {testamentFilter === 'ALL' && result.totalMatches > result.verses.length
+                    ? ` of ${result.totalMatches}`
+                    : ''}
+                  )
+                </h2>
+                {result.usedFallbackTranslation && (
+                  <p className={`text-[11px] ${muted}`}>
+                    Searched full Bible in {result.usedFallbackTranslation}
+                  </p>
+                )}
+              </div>
+
+              {result.verses.length > 0 && (
+                <div className={`inline-flex border text-[11px] ${isNight ? 'border-[#2E2921]' : 'border-[#D9D1C2]'}`}>
+                  {(['ALL', 'OT', 'NT'] as const).map((scope) => (
+                    <button
+                      key={scope}
+                      type="button"
+                      onClick={() => setTestamentFilter(scope)}
+                      className={`px-2.5 py-1 transition-colors cursor-pointer ${
+                        testamentFilter === scope
+                          ? isNight
+                            ? 'bg-[#D4AF37] text-[#0A0907] font-medium'
+                            : 'bg-[#1C1917] text-[#FAF8F3]'
+                          : `${muted} hover:text-[#D4AF37]`
+                      }`}
+                    >
+                      {scope === 'ALL' ? 'All' : scope === 'OT' ? 'Old T.' : 'New T.'}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
 
@@ -462,14 +603,15 @@ export function BibleSearchSection({
               </div>
             )}
 
-            {result.verses.length === 0 && !result.searchError ? (
+            {visibleVerses.length === 0 && !result.searchError ? (
               <div className={`p-6 border text-center text-xs ${surface} ${muted}`}>
-                No exact verse wording matched “{result.query}”. Try shorter keywords or one of the
-                topics above.
+                {testamentFilter !== 'ALL'
+                  ? `No ${testamentFilter === 'OT' ? 'Old' : 'New'} Testament matches in this batch. Switch back to "All" or load more verses.`
+                  : `No exact verse wording matched “${result.query}”. Try shorter keywords or one of the topics above.`}
               </div>
             ) : (
               <div className={`border divide-y divide-[#D4AF37]/15 ${surface}`}>
-                {result.verses.map((hit) => (
+                {visibleVerses.map((hit) => (
                   <button
                     key={`${hit.book}|${hit.chapter}|${hit.verse}`}
                     type="button"
@@ -486,9 +628,33 @@ export function BibleSearchSection({
                         {hit.translation}
                       </span>
                     </div>
-                    <p className="mt-1.5 font-serif text-sm leading-relaxed">{hit.text}</p>
+                    <p className="mt-1.5 font-serif text-sm leading-relaxed">
+                      {renderHighlightedText(hit.text, highlightTerms, isNight)}
+                    </p>
                   </button>
                 ))}
+              </div>
+            )}
+
+            {result.hasMore && (
+              <div className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => void handleLoadMore()}
+                  disabled={loadingMore}
+                  className={`inline-flex items-center gap-2 px-6 py-2.5 text-xs uppercase tracking-[0.08em] border border-[#D4AF37]/65 transition-colors cursor-pointer disabled:opacity-60 ${surface} hover:border-[#D4AF37]`}
+                >
+                  {loadingMore ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                      Loading More...
+                    </>
+                  ) : (
+                    <>
+                      Load More Verses ({result.verses.length} of {result.totalMatches})
+                    </>
+                  )}
+                </button>
               </div>
             )}
           </section>

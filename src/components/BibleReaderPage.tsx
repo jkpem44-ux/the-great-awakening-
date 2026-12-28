@@ -38,6 +38,8 @@ import {
   DEFAULT_BIBLE_VERSION_ID,
   DEFAULT_STUDY_COMMENTARY_ID,
   getBibleVersion,
+  getStudyCommentary,
+  STUDY_COMMENTARIES,
 } from '../data/bibleVersions';
 import {
   formatVerseSelectionRef,
@@ -57,10 +59,12 @@ import {
 } from '../utils/renderScriptureImage';
 import {
   fetchBibleChapter,
+  fetchChapterCommentary,
   fetchChapterCrossReferences,
   fetchVerseSnippet,
   type BibleChapterData,
   type CrossReferenceItem,
+  type StudyNoteEntry,
 } from '../utils/bibleService';
 import {
   exportBibleStudyJson,
@@ -99,6 +103,7 @@ import {
   BibleSearchSection,
 } from './bible/BibleStudySections';
 import { BibleExplorePanel, type ExplorePanelTab } from './bible/BibleExplorePanel';
+import { BibleStandaloneStudySection } from './bible/BibleStandaloneStudySection';
 
 interface BibleReaderPageProps {
   initialRef?: string | null;
@@ -106,7 +111,7 @@ interface BibleReaderPageProps {
   onBack: () => void;
 }
 
-type ReaderSection = 'read' | 'books' | 'search' | 'highlights' | 'notes';
+type ReaderSection = 'read' | 'study' | 'books' | 'search' | 'highlights' | 'notes';
 
 export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleReaderPageProps) {
   const [store, setStore] = useState<BibleStudyStore>(() => loadBibleStudyStore());
@@ -119,6 +124,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
 
   const [section, setSection] = useState<ReaderSection>('read');
   const [searchSeed, setSearchSeed] = useState('');
+  const [searchNonce, setSearchNonce] = useState(0);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [exploreOpen, setExploreOpen] = useState<boolean>(() =>
@@ -126,6 +132,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
   );
   const [exploreTab, setExploreTab] = useState<ExplorePanelTab>('explore');
   const [versionModalOpen, setVersionModalOpen] = useState(false);
+  const [versionFilter, setVersionFilter] = useState('');
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
 
   const [location, setLocation] = useState<{ book: string; chapter: number }>(() => {
@@ -150,6 +157,9 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
 
   const [crossRefs, setCrossRefs] = useState<Map<number, CrossReferenceItem[]>>(() => new Map());
   const [loadingCrossRefs, setLoadingCrossRefs] = useState(false);
+  const [chapterCommentary, setChapterCommentary] = useState<StudyNoteEntry[]>([]);
+  const [loadingCommentary, setLoadingCommentary] = useState(false);
+  const [inlineStudyOpen, setInlineStudyOpen] = useState(true);
   const [footerSnippets, setFooterSnippets] = useState<Record<string, string>>({});
 
   const [noteModalOpen, setNoteModalOpen] = useState(false);
@@ -354,6 +364,25 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
     };
   }, [location.book, location.chapter]);
 
+  // Load Study Bible commentary when user opens Study page or taps a verse inline
+  const shouldLoadCommentary =
+    section === 'study' || (section === 'read' && selectedVerses.length > 0 && inlineStudyOpen);
+  useEffect(() => {
+    if (!shouldLoadCommentary) return;
+    let active = true;
+    setLoadingCommentary(true);
+    fetchChapterCommentary(commentaryId, location.book, location.chapter)
+      .then((entries) => {
+        if (active) setChapterCommentary(entries);
+      })
+      .finally(() => {
+        if (active) setLoadingCommentary(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shouldLoadCommentary, commentaryId, location.book, location.chapter]);
+
   // Compute bottom-of-chapter "Further Study / Related Passages"
   const chapterRelatedGroups = useMemo(() => {
     const groups: Array<{ sourceVerse: number; refs: CrossReferenceItem[] }> = [];
@@ -427,6 +456,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
 
   const handleQuickSearch = (queryText: string) => {
     setSearchSeed(queryText);
+    setSearchNonce((n) => n + 1);
     setSection('search');
     setMobileNavOpen(false);
     if (typeof window !== 'undefined' && window.innerWidth < 1280) {
@@ -840,6 +870,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
     badge?: number;
   }> = [
     { id: 'read', label: 'Bible', icon: BookOpen },
+    { id: 'study', label: 'Study', icon: BookText },
     { id: 'books', label: 'Books', icon: BookMarked },
     { id: 'search', label: 'Search', icon: Search },
     { id: 'highlights', label: 'Highlights', icon: Highlighter, badge: totalHighlights },
@@ -1321,9 +1352,42 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 />
               )}
 
+              {section === 'study' && (
+                <BibleStandaloneStudySection
+                  bookMeta={bookMeta}
+                  chapter={location.chapter}
+                  version={version}
+                  chapterData={chapterData}
+                  loadingChapter={loadingChapter}
+                  commentaryId={commentaryId}
+                  commentaryEntries={chapterCommentary}
+                  loadingCommentary={loadingCommentary}
+                  store={store}
+                  fontSize={store.fontSize}
+                  isNight={isNight}
+                  canGoPrev={canGoPrev}
+                  canGoNext={canGoNext}
+                  onPrevChapter={() => {
+                    goPrevChapter();
+                    setSection('study');
+                  }}
+                  onNextChapter={() => {
+                    goNextChapter();
+                    setSection('study');
+                  }}
+                  onFontStep={handleFontStep}
+                  onCommentaryChange={(id) =>
+                    updateUiPrefs((prev) => ({ ...prev, preferredCommentary: id }))
+                  }
+                  onOpenBooks={() => openSection('books')}
+                  onOpenInBible={(v) => navigateTo(location.book, location.chapter, v)}
+                />
+              )}
+
               {section === 'search' && (
                 <BibleSearchSection
                   initialQuery={searchSeed}
+                  searchNonce={searchNonce}
                   versionId={version.id}
                   isNight={isNight}
                   onSelectLocation={(b, c, v) => navigateTo(b, c, v)}
@@ -1363,6 +1427,11 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                     <h1 className="mt-2 font-display text-3xl sm:text-4xl tracking-[0.04em]">
                       {location.book} {location.chapter}
                     </h1>
+                    {chapterData && chapterData.versionId !== version.id && (
+                      <p className="mt-2 text-[11px] text-[#B08A24]">
+                        Showing {chapterData.source}
+                      </p>
+                    )}
                     <div className={`mt-3 flex flex-wrap items-center justify-center gap-3 text-[11px] ${muted}`}>
                       <span>Tap one or more verses to highlight, note, or share</span>
                       <div className={`hidden sm:inline-flex items-center border ${isNight ? 'border-[#2E2921]' : 'border-[#D9D1C2]'}`}>
@@ -1434,6 +1503,9 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                           const hlMeta = showHighlights ? getHighlightMeta(hl?.color) : null;
                           const note = store.notes[key];
                           const isSelected = selectedVerses.includes(v.verse);
+                          const isLastSelected =
+                            isSelected &&
+                            selectedVerses[selectedVerses.length - 1] === v.verse;
                           const isTarget = targetVerse === v.verse;
 
                           const bgClass = hlMeta
@@ -1446,50 +1518,204 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                                 : 'bg-[#F0E8D5]'
                               : '';
 
+                          const inlineNotes = isLastSelected
+                            ? selectedVerses
+                                .map((num) => store.notes[makeVerseKey(location.book, location.chapter, num)])
+                                .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+                            : [];
+                          const inlineStudyEntries = isLastSelected
+                            ? chapterCommentary.filter((entry) => selectedVerses.includes(entry.verse))
+                            : [];
+                          const activeStudyMeta = getStudyCommentary(commentaryId);
+
                           return (
-                            <button
-                              key={v.verse}
-                              ref={(el) => {
-                                verseRefs.current[v.verse] = el;
-                              }}
-                              type="button"
-                              aria-pressed={isSelected}
-                              onClick={() => toggleVerseSelection(v.verse)}
-                              className={`w-full text-left px-2.5 sm:px-3 py-1.5 rounded-xs font-serif transition-colors cursor-pointer touch-manipulation ${
-                                FONT_SIZE_CLASSES[store.fontSize]
-                              } ${bgClass} ${
-                                isSelected
-                                  ? 'underline decoration-[#D4AF37] decoration-dotted underline-offset-[5px]'
-                                  : ''
-                              } ${
-                                isTarget && !isSelected && !hlMeta
-                                  ? 'ring-1 ring-[#D4AF37]/55'
-                                  : ''
-                              } ${
-                                !hlMeta && !isSelected
-                                  ? isNight
-                                    ? 'hover:bg-[#14120D]'
-                                    : 'hover:bg-[#F3EFE6]/70'
-                                  : ''
-                              }`}
-                            >
-                              <sup
-                                className={`mr-1.5 text-[11px] font-sans font-semibold tabular-nums select-none ${
-                                  isNight ? 'text-[#D4AF37]' : 'text-[#7F5E10]'
+                            <div key={v.verse}>
+                              <button
+                                ref={(el) => {
+                                  verseRefs.current[v.verse] = el;
+                                }}
+                                type="button"
+                                aria-pressed={isSelected}
+                                onClick={() => toggleVerseSelection(v.verse)}
+                                className={`w-full text-left px-2.5 sm:px-3 py-1.5 rounded-xs font-serif transition-colors cursor-pointer touch-manipulation ${
+                                  FONT_SIZE_CLASSES[store.fontSize]
+                                } ${bgClass} ${
+                                  isSelected
+                                    ? 'underline decoration-[#D4AF37] decoration-dotted underline-offset-[5px]'
+                                    : ''
+                                } ${
+                                  isTarget && !isSelected && !hlMeta
+                                    ? 'ring-1 ring-[#D4AF37]/55'
+                                    : ''
+                                } ${
+                                  !hlMeta && !isSelected
+                                    ? isNight
+                                      ? 'hover:bg-[#14120D]'
+                                      : 'hover:bg-[#F3EFE6]/70'
+                                    : ''
                                 }`}
                               >
-                                {v.verse}
-                              </sup>
-                              <span>{v.text}</span>
-                              {showHighlights && note && (
-                                <NotebookPen
-                                  aria-label="Has personal note"
-                                  className={`inline-block ml-1.5 w-3.5 h-3.5 -mt-0.5 ${
-                                    isNight ? 'text-[#EED486]' : 'text-[#7F5E10]'
+                                <sup
+                                  className={`mr-1.5 text-[11px] font-sans font-semibold tabular-nums select-none ${
+                                    isNight ? 'text-[#D4AF37]' : 'text-[#7F5E10]'
                                   }`}
-                                />
+                                >
+                                  {v.verse}
+                                </sup>
+                                <span>{v.text}</span>
+                                {showHighlights && note && (
+                                  <NotebookPen
+                                    aria-label="Has personal note"
+                                    className={`inline-block ml-1.5 w-3.5 h-3.5 -mt-0.5 ${
+                                      isNight ? 'text-[#EED486]' : 'text-[#7F5E10]'
+                                    }`}
+                                  />
+                                )}
+                              </button>
+
+                              {/* Inline Study Bible Commentary & Personal Notes right below tapped verse(s) */}
+                              {isLastSelected && (
+                                <div className="my-2 ml-2 sm:ml-4">
+                                  {!inlineStudyOpen ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setInlineStudyOpen(true)}
+                                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] border transition-colors cursor-pointer ${
+                                        isNight
+                                          ? 'bg-[#17140E] border-[#D4AF37]/40 text-[#EED486]'
+                                          : 'bg-[#FAF8F3] border-[#D4AF37]/55 text-[#7F5E10]'
+                                      }`}
+                                    >
+                                      <BookText className="w-3.5 h-3.5" />
+                                      Show Study &amp; Notes below {selectedRefLabel}
+                                    </button>
+                                  ) : (
+                                    <div
+                                      className={`p-3.5 sm:p-4 border border-l-2 space-y-3 text-xs sm:text-[13px] ${
+                                        isNight
+                                          ? 'bg-[#14120C] border-[#2E2921] border-l-[#D4AF37] text-[#F1EAE0]'
+                                          : 'bg-[#FAF8F3] border-[#E4DDD0] border-l-[#D4AF37] text-[#1C1917]'
+                                      }`}
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 font-display text-[11px] tracking-[0.1em] uppercase text-[#B08A24]">
+                                          <BookText className="w-3.5 h-3.5" />
+                                          {selectedRefLabel} · Notes &amp; Commentary
+                                        </span>
+                                        <div className="flex items-center gap-2">
+                                          <select
+                                            aria-label="Study Bible edition"
+                                            value={commentaryId}
+                                            onChange={(e) =>
+                                              updateUiPrefs((prev) => ({
+                                                ...prev,
+                                                preferredCommentary: e.target.value,
+                                              }))
+                                            }
+                                            className={`px-2 py-1 text-[11px] border focus:outline-none focus:border-[#D4AF37] cursor-pointer ${
+                                              isNight
+                                                ? 'bg-[#1C1912] border-[#332E26] text-[#EED486]'
+                                                : 'bg-white border-[#D9D1C2] text-[#1C1917]'
+                                            }`}
+                                          >
+                                            {STUDY_COMMENTARIES.map((c) => (
+                                              <option key={c.id} value={c.id}>
+                                                {c.shortName}
+                                              </option>
+                                            ))}
+                                          </select>
+                                          <button
+                                            type="button"
+                                            onClick={() => setInlineStudyOpen(false)}
+                                            aria-label="Hide inline commentary"
+                                            className={`text-[11px] hover:text-[#D4AF37] cursor-pointer ${muted}`}
+                                          >
+                                            Hide
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      {/* Personal Note(s) saved by the reader */}
+                                      {inlineNotes.length > 0 && (
+                                        <div className="space-y-2">
+                                          {inlineNotes.map((pn) => (
+                                            <div
+                                              key={pn.key}
+                                              className={`p-2.5 border space-y-1 ${
+                                                isNight
+                                                  ? 'bg-[#201A10] border-[#D4AF37]/40'
+                                                  : 'bg-[#FFF9E8] border-[#D4AF37]/55'
+                                              }`}
+                                            >
+                                              <div className="flex items-center justify-between gap-2">
+                                                <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.1em] font-semibold text-[#B08A24]">
+                                                  <NotebookPen className="w-3 h-3" />
+                                                  My Note ({pn.ref})
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  onClick={openNoteEditor}
+                                                  className="text-[10px] text-[#B08A24] hover:underline cursor-pointer"
+                                                >
+                                                  Edit
+                                                </button>
+                                              </div>
+                                              <p className="text-xs leading-relaxed whitespace-pre-line">
+                                                {pn.note}
+                                              </p>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+
+                                      {/* Study Bible Commentary directly beneath tapped verse */}
+                                      {loadingCommentary ? (
+                                        <div className={`py-2 flex items-center gap-2 text-xs ${muted}`}>
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                                          <span>Loading {activeStudyMeta.shortName} commentary...</span>
+                                        </div>
+                                      ) : inlineStudyEntries.length > 0 ? (
+                                        <div className="space-y-2.5">
+                                          {inlineStudyEntries.map((entry) => (
+                                            <div key={`${commentaryId}-${entry.verse}`} className="space-y-1">
+                                              <p className={`text-[10px] uppercase tracking-[0.1em] ${muted}`}>
+                                                {activeStudyMeta.name} · v.{entry.verse}
+                                              </p>
+                                              <p className="text-xs sm:text-[13px] leading-[1.7] whitespace-pre-line">
+                                                {entry.text}
+                                              </p>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      ) : (
+                                        <p className={`text-xs ${muted}`}>
+                                          No {activeStudyMeta.shortName} commentary specifically for{' '}
+                                          {selectedRefLabel}. Switch edition above or open the full
+                                          Study page.
+                                        </p>
+                                      )}
+
+                                      <div className="pt-1 flex items-center justify-between gap-2 border-t border-[#D4AF37]/20">
+                                        <button
+                                          type="button"
+                                          onClick={openNoteEditor}
+                                          className="text-[11px] text-[#B08A24] hover:underline cursor-pointer"
+                                        >
+                                          {inlineNotes.length > 0 ? 'Edit Personal Note' : '+ Add Personal Note'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => openSection('study')}
+                                          className="text-[11px] font-medium text-[#B08A24] hover:underline cursor-pointer"
+                                        >
+                                          Open Full Study →
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
                               )}
-                            </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -1752,14 +1978,14 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
             <button
               type="button"
               onClick={() => {
-                setExploreTab('study');
-                setExploreOpen(true);
+                setExploreOpen(false);
+                openSection('study');
               }}
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors cursor-pointer touch-manipulation ${
-                exploreOpen && exploreTab === 'study' ? 'text-[#EED486] font-medium' : 'text-[#9E9484]'
+                section === 'study' ? 'text-[#EED486] font-medium' : 'text-[#9E9484]'
               }`}
             >
-              <BookText className={`w-4 h-4 ${exploreOpen && exploreTab === 'study' ? 'text-[#D4AF37]' : ''}`} />
+              <BookText className={`w-4 h-4 ${section === 'study' ? 'text-[#D4AF37]' : ''}`} />
               <span>Study</span>
             </button>
             <button
@@ -1906,7 +2132,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
         </div>
       )}
 
-      {/* Bible Version Picker Modal (12 Copyright-Free / Free-Use Versions) */}
+      {/* Bible Version Picker Modal (32 Free Translations) */}
       {versionModalOpen && (
         <div
           role="dialog"
@@ -1914,14 +2140,17 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
           aria-label="Choose Bible translation"
           className="fixed inset-0 z-50 bg-[#050504]/85 backdrop-blur-xs flex items-center justify-center p-4"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setVersionModalOpen(false);
+            if (e.target === e.currentTarget) {
+              setVersionModalOpen(false);
+              setVersionFilter('');
+            }
           }}
         >
           <div className="w-full max-w-lg max-h-[85dvh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/50">
             <div className="bg-[#070705] text-[#FAF5E9] px-5 py-4 flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-sm tracking-[0.12em] uppercase text-[#EED486]">
-                  Bible Translations
+                  Bible Translations ({BIBLE_VERSIONS.length})
                 </h2>
                 <p className="text-[11px] text-[#A99F8D]">
                   Choose a translation — applies to Bible &amp; Daily Scripture
@@ -1929,15 +2158,32 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
               </div>
               <button
                 type="button"
-                onClick={() => setVersionModalOpen(false)}
+                onClick={() => {
+                  setVersionModalOpen(false);
+                  setVersionFilter('');
+                }}
                 aria-label="Close translations"
                 className="text-[#CFC7B6] hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+            <div className="px-4 py-2.5 bg-white border-b border-[#E4DDD0]">
+              <input
+                type="text"
+                value={versionFilter}
+                onChange={(e) => setVersionFilter(e.target.value)}
+                placeholder="Filter translations (e.g. KJV, NET, Webster, Darby)..."
+                aria-label="Filter Bible translations"
+                className="w-full px-3 py-2 text-base sm:text-xs bg-[#FAF8F3] border border-[#D9D1C2] focus:outline-none focus:border-[#7F5E10]"
+              />
+            </div>
             <div className="flex-1 overflow-y-auto divide-y divide-[#E4DDD0]">
-              {BIBLE_VERSIONS.map((v) => {
+              {BIBLE_VERSIONS.filter((v) => {
+                const q = versionFilter.trim().toLowerCase();
+                if (!q) return true;
+                return `${v.shortName} ${v.name} ${v.styleNote}`.toLowerCase().includes(q);
+              }).map((v) => {
                 const active = v.id === version.id;
                 return (
                   <button
@@ -1946,6 +2192,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                     onClick={() => {
                       updateUiPrefs((prev) => ({ ...prev, preferredVersion: v.id }));
                       setVersionModalOpen(false);
+                      setVersionFilter('');
                       showToast(`Switched to ${v.name}`);
                     }}
                     className={`w-full text-left px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer touch-manipulation ${

@@ -74,6 +74,7 @@ export function DailyScripturePage({
     return getBibleVersion(saved).id;
   });
   const [versionModalOpen, setVersionModalOpen] = useState(false);
+  const [versionFilter, setVersionFilter] = useState('');
   const [translatedVerse, setTranslatedVerse] = useState<{
     key: string;
     text: string;
@@ -906,14 +907,17 @@ export function DailyScripturePage({
           aria-label="Choose Bible translation"
           className="fixed inset-0 z-50 bg-[#050504]/85 backdrop-blur-xs flex items-center justify-center p-4"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setVersionModalOpen(false);
+            if (e.target === e.currentTarget) {
+              setVersionModalOpen(false);
+              setVersionFilter('');
+            }
           }}
         >
           <div className="w-full max-w-lg max-h-[85dvh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/50">
             <div className="bg-[#070705] text-[#FAF5E9] px-5 py-4 flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-sm tracking-[0.12em] uppercase text-[#EED486]">
-                  Bible Translations
+                  Bible Translations ({READER_VERSIONS.length})
                 </h2>
                 <p className="text-[11px] text-[#A99F8D]">
                   Applies to both Daily Scripture and the Bible Reader
@@ -921,21 +925,41 @@ export function DailyScripturePage({
               </div>
               <button
                 type="button"
-                onClick={() => setVersionModalOpen(false)}
+                onClick={() => {
+                  setVersionModalOpen(false);
+                  setVersionFilter('');
+                }}
                 aria-label="Close translations"
                 className="text-[#CFC7B6] hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+            <div className="px-4 py-2.5 bg-white border-b border-[#E4DDD0]">
+              <input
+                type="text"
+                value={versionFilter}
+                onChange={(e) => setVersionFilter(e.target.value)}
+                placeholder="Filter translations (e.g. KJV, NET, Webster, Darby)..."
+                aria-label="Filter Bible translations"
+                className="w-full px-3 py-2 text-base sm:text-xs bg-[#FAF8F3] border border-[#D9D1C2] focus:outline-none focus:border-[#7F5E10]"
+              />
+            </div>
             <div className="flex-1 overflow-y-auto divide-y divide-[#E4DDD0]">
-              {READER_VERSIONS.map((v) => {
+              {READER_VERSIONS.filter((v) => {
+                const q = versionFilter.trim().toLowerCase();
+                if (!q) return true;
+                return `${v.shortName} ${v.name} ${v.styleNote}`.toLowerCase().includes(q);
+              }).map((v) => {
                 const active = v.id === selectedVersion.id;
                 return (
                   <button
                     key={v.id}
                     type="button"
-                    onClick={() => handleSelectVersion(v.id)}
+                    onClick={() => {
+                      handleSelectVersion(v.id);
+                      setVersionFilter('');
+                    }}
                     className={`w-full text-left px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer touch-manipulation ${
                       active ? 'bg-[#F3EFE6]' : 'bg-white hover:bg-[#FAF8F3]'
                     }`}
