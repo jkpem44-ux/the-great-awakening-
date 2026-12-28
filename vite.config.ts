@@ -3,12 +3,107 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        includeAssets: [
+          'favicon.png',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+        ],
+        manifest: {
+          id: '/',
+          name: 'The Great Awakening Fellowship',
+          short_name: 'Awakening',
+          description:
+            'Arise, Revive, Impact — Daily Scripture, multi-version Bible with Study notes, prayer requests & fellowship (Joel 2:28).',
+          theme_color: '#070705',
+          background_color: '#070705',
+          display: 'standalone',
+          start_url: '/',
+          scope: '/',
+          icons: [
+            {
+              src: '/pwa-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-maskable-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+          ],
+        },
+        workbox: {
+          // Only precache the lightweight app shell (never the 51MB public/assets folder)
+          globPatterns: ['**/*.{js,css,html,woff2}'],
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/privacy\.html$/, /^\/terms\.html$/],
+          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+          runtimeCaching: [
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'google-fonts-cache',
+                expiration: {maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365},
+                cacheableResponse: {statuses: [0, 200]},
+              },
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gstatic-fonts-cache',
+                expiration: {maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365},
+                cacheableResponse: {statuses: [0, 200]},
+              },
+            },
+            {
+              // Offline Bible chapters, Study Bible commentaries & cross-references
+              urlPattern:
+                /^https:\/\/(bible\.helloao\.org|api\.midvash\.com|bolls\.life|cdn\.jsdelivr\.net\/gh\/aruljohn\/Bible-kjv)\/.*/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'bible-scripture-cache',
+                expiration: {maxEntries: 250, maxAgeSeconds: 60 * 60 * 24 * 60},
+                cacheableResponse: {statuses: [0, 200]},
+              },
+            },
+            {
+              // Keep recent logo/emblem/share images cached without bloating phone storage
+              urlPattern: /\.(?:png|jpg|jpeg|webp)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'fellowship-images-cache',
+                expiration: {maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 30},
+                cacheableResponse: {statuses: [0, 200]},
+              },
+            },
+          ],
+        },
+        devOptions: {
+          enabled: true,
+          type: 'module',
+        },
+      }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

@@ -8,6 +8,7 @@ import {
   NotebookPen,
   Search,
   Sparkles,
+  Tag,
   Trash2,
   Upload,
   X,
@@ -16,8 +17,10 @@ import { BIBLE_TOPICS } from '../../data/bibleTopics';
 import { getBookMeta, KJV_BOOKS, parseScriptureReference } from '../../data/kjvBooks';
 import {
   extractHighlightTerms,
+  getBookSection,
   loadMoreBibleSearchHits,
   searchWholeBible,
+  type BibleBookSection,
   type BibleSearchHit,
   type BibleSearchResult,
 } from '../../utils/bibleService';
@@ -279,6 +282,7 @@ export function BibleSearchSection({
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [testamentFilter, setTestamentFilter] = useState<'ALL' | 'OT' | 'NT'>('ALL');
+  const [sectionFilter, setSectionFilter] = useState<'ALL' | BibleBookSection>('ALL');
   const [result, setResult] = useState<BibleSearchResult | null>(null);
   const runIdRef = useRef(0);
   const prevVersionRef = useRef(versionId);
@@ -290,6 +294,7 @@ export function BibleSearchSection({
     const trimmed = queryText.trim();
     setActiveQuery(trimmed);
     setTestamentFilter('ALL');
+    setSectionFilter('ALL');
     if (trimmed.length < 2) {
       setResult(null);
       return;
@@ -375,11 +380,39 @@ export function BibleSearchSection({
     [result]
   );
 
+  const availableSections = useMemo(() => {
+    if (!result) return [] as Array<{ section: BibleBookSection; count: number }>;
+    const counts = new Map<BibleBookSection, number>();
+    for (const hit of result.verses) {
+      const meta = getBookMeta(hit.book);
+      if (!meta) continue;
+      if (testamentFilter !== 'ALL' && meta.testament !== testamentFilter) continue;
+      const sec = getBookSection(meta.num);
+      counts.set(sec, (counts.get(sec) ?? 0) + 1);
+    }
+    const order: BibleBookSection[] = [
+      'Law',
+      'History',
+      'Wisdom & Poetry',
+      'Prophets',
+      'Gospels & Acts',
+      'Epistles',
+      'Revelation',
+    ];
+    return order
+      .filter((sec) => (counts.get(sec) ?? 0) > 0)
+      .map((sec) => ({ section: sec, count: counts.get(sec) ?? 0 }));
+  }, [result, testamentFilter]);
+
   const visibleVerses = useMemo(() => {
     if (!result) return [];
-    if (testamentFilter === 'ALL') return result.verses;
-    return result.verses.filter((hit) => getBookMeta(hit.book)?.testament === testamentFilter);
-  }, [result, testamentFilter]);
+    return result.verses.filter((hit) => {
+      const meta = getBookMeta(hit.book);
+      if (testamentFilter !== 'ALL' && meta?.testament !== testamentFilter) return false;
+      if (sectionFilter !== 'ALL' && (!meta || getBookSection(meta.num) !== sectionFilter)) return false;
+      return true;
+    });
+  }, [result, testamentFilter, sectionFilter]);
 
   return (
     <div className="space-y-6">
@@ -581,7 +614,10 @@ export function BibleSearchSection({
                     <button
                       key={scope}
                       type="button"
-                      onClick={() => setTestamentFilter(scope)}
+                      onClick={() => {
+                        setTestamentFilter(scope);
+                        setSectionFilter('ALL');
+                      }}
                       className={`px-2.5 py-1 transition-colors cursor-pointer ${
                         testamentFilter === scope
                           ? isNight
@@ -597,6 +633,36 @@ export function BibleSearchSection({
               )}
             </div>
 
+            {availableSections.length > 1 && (
+              <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap gap-1.5 pb-1">
+                <button
+                  type="button"
+                  onClick={() => setSectionFilter('ALL')}
+                  className={`shrink-0 px-2.5 py-1 text-[11px] border cursor-pointer touch-manipulation ${
+                    sectionFilter === 'ALL'
+                      ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
+                      : `${surface} hover:border-[#D4AF37]`
+                  }`}
+                >
+                  All Sections
+                </button>
+                {availableSections.map(({ section, count }) => (
+                  <button
+                    key={section}
+                    type="button"
+                    onClick={() => setSectionFilter(section)}
+                    className={`shrink-0 px-2.5 py-1 text-[11px] border cursor-pointer touch-manipulation whitespace-nowrap ${
+                      sectionFilter === section
+                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
+                        : `${surface} hover:border-[#D4AF37]`
+                    }`}
+                  >
+                    {section} <span className="opacity-75 tabular-nums">({count})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             {result.searchError && (
               <div className={`p-4 border text-xs ${surface} border-[#9A3412]/45`}>
                 {result.searchError}
@@ -605,8 +671,8 @@ export function BibleSearchSection({
 
             {visibleVerses.length === 0 && !result.searchError ? (
               <div className={`p-6 border text-center text-xs ${surface} ${muted}`}>
-                {testamentFilter !== 'ALL'
-                  ? `No ${testamentFilter === 'OT' ? 'Old' : 'New'} Testament matches in this batch. Switch back to "All" or load more verses.`
+                {testamentFilter !== 'ALL' || sectionFilter !== 'ALL'
+                  ? 'No matches under this filter in the current batch. Switch back to "All" or load more verses.'
                   : `No exact verse wording matched “${result.query}”. Try shorter keywords or one of the topics above.`}
               </div>
             ) : (
@@ -664,10 +730,25 @@ export function BibleSearchSection({
   );
 }
 
+const HIGHLIGHT_LABEL_PRESETS = [
+  'Promises',
+  'Prayer',
+  'Faith',
+  'Strength',
+  'Wisdom',
+  'Salvation',
+  'Prophecy',
+  'Love',
+  'Peace',
+  'Comfort',
+];
+
 // ---------------- HIGHLIGHTS SECTION ----------------
 interface HighlightsSectionProps {
   store: BibleStudyStore;
   isNight: boolean;
+  highlightLabels?: Partial<Record<HighlightColor, string>>;
+  onSaveHighlightLabel?: (color: HighlightColor, label: string) => void;
   onSelectLocation: (book: string, chapter: number, verse?: number) => void;
   onClearHighlight: (key: string, ref: string) => void;
   showHighlightsInReader: boolean;
@@ -677,6 +758,8 @@ interface HighlightsSectionProps {
 export function BibleHighlightsSection({
   store,
   isNight,
+  highlightLabels = {},
+  onSaveHighlightLabel,
   onSelectLocation,
   onClearHighlight,
   showHighlightsInReader,
@@ -684,9 +767,18 @@ export function BibleHighlightsSection({
 }: HighlightsSectionProps) {
   const [colorFilter, setColorFilter] = useState<'all' | HighlightColor>('all');
   const [query, setQuery] = useState('');
+  const [labelEditorOpen, setLabelEditorOpen] = useState(false);
+  const [editingColor, setEditingColor] = useState<HighlightColor>('yellow');
+  const [labelDraft, setLabelDraft] = useState('');
 
   const surface = isNight ? 'bg-[#14120D] border-[#2E2921] text-[#F1EAE0]' : 'bg-white border-[#DFD7C8] text-[#1C1917]';
   const muted = isNight ? 'text-[#A99F8D]' : 'text-[#6B6257]';
+
+  const openColorLabelEditor = (color: HighlightColor) => {
+    setEditingColor(color);
+    setLabelDraft(highlightLabels[color] ?? '');
+    setLabelEditorOpen(true);
+  };
 
   const entries = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -694,10 +786,11 @@ export function BibleHighlightsSection({
       .filter((item) => {
         if (colorFilter !== 'all' && item.color !== colorFilter) return false;
         if (!q) return true;
-        return `${item.ref} ${item.textPreview}`.toLowerCase().includes(q);
+        const customLabel = (highlightLabels[item.color] ?? '').toLowerCase();
+        return `${item.ref} ${item.textPreview} ${customLabel}`.toLowerCase().includes(q);
       })
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
-  }, [store.highlights, colorFilter, query]);
+  }, [store.highlights, colorFilter, query, highlightLabels]);
 
   return (
     <div className="space-y-6">
@@ -711,25 +804,134 @@ export function BibleHighlightsSection({
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleShowHighlights}
-          className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs border transition-colors cursor-pointer touch-manipulation ${
-            showHighlightsInReader
-              ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
-              : `${surface} hover:border-[#D4AF37]`
-          }`}
-        >
-          <Highlighter className="w-3.5 h-3.5" />
-          <span>{showHighlightsInReader ? 'Shown in Reader' : 'Hidden in Reader'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onSaveHighlightLabel && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!labelEditorOpen) {
+                  openColorLabelEditor(colorFilter === 'all' ? 'yellow' : colorFilter);
+                } else {
+                  setLabelEditorOpen(false);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs border transition-colors cursor-pointer touch-manipulation ${
+                labelEditorOpen
+                  ? 'bg-[#D4AF37]/15 border-[#D4AF37] text-[#B08A24] font-medium'
+                  : `${surface} hover:border-[#D4AF37]`
+              }`}
+            >
+              <Tag className="w-3.5 h-3.5" />
+              <span>Label Colors</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleShowHighlights}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs border transition-colors cursor-pointer touch-manipulation ${
+              showHighlightsInReader
+                ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
+                : `${surface} hover:border-[#D4AF37]`
+            }`}
+          >
+            <Highlighter className="w-3.5 h-3.5" />
+            <span>{showHighlightsInReader ? 'Shown in Reader' : 'Hidden in Reader'}</span>
+          </button>
+        </div>
       </div>
+
+      {/* Optional custom meaning labels for highlight colors (saved privately on device) */}
+      {labelEditorOpen && onSaveHighlightLabel && (
+        <div className={`p-4 border space-y-3 ${surface}`}>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-[#B08A24] font-medium">
+              Give a Color Its Meaning
+            </p>
+            <button
+              type="button"
+              onClick={() => setLabelEditorOpen(false)}
+              aria-label="Close color labels"
+              className={`p-1 ${muted} hover:text-[#D4AF37] cursor-pointer`}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {HIGHLIGHT_OPTIONS.map((opt) => {
+              const hasLabel = Boolean(highlightLabels[opt.id]);
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => openColorLabelEditor(opt.id)}
+                  title={hasLabel ? `${opt.label}: ${highlightLabels[opt.id]}` : opt.label}
+                  className={`w-6 h-6 rounded-full transition-transform cursor-pointer touch-manipulation ${
+                    opt.swatch
+                  } ${
+                    editingColor === opt.id
+                      ? 'ring-2 ring-[#D4AF37] ring-offset-2 scale-110'
+                      : hasLabel
+                      ? 'ring-1 ring-[#D4AF37]/70'
+                      : 'opacity-80 hover:opacity-100'
+                  }`}
+                />
+              );
+            })}
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              maxLength={28}
+              value={labelDraft}
+              onChange={(e) => setLabelDraft(e.target.value)}
+              placeholder={`Label for ${HIGHLIGHT_OPTIONS.find((o) => o.id === editingColor)?.label ?? editingColor} (e.g. Promises)`}
+              className={`flex-1 px-3 py-2 text-base sm:text-xs border focus:outline-none focus:border-[#D4AF37] ${surface}`}
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onSaveHighlightLabel(editingColor, labelDraft.trim());
+                  setLabelEditorOpen(false);
+                }}
+                className="px-4 py-2 text-xs font-medium bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] cursor-pointer"
+              >
+                Save Label
+              </button>
+              {highlightLabels[editingColor] && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveHighlightLabel(editingColor, '');
+                    setLabelDraft('');
+                  }}
+                  className={`px-3 py-2 text-xs border ${surface} ${muted} hover:text-[#9A3412] cursor-pointer`}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {HIGHLIGHT_LABEL_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setLabelDraft(preset)}
+                className={`px-2 py-1 text-[10px] border cursor-pointer hover:border-[#D4AF37] ${surface} ${muted}`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <input
         type="text"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Filter highlighted verses..."
+        placeholder="Filter highlighted verses or label..."
         aria-label="Filter highlighted verses"
         className={`w-full px-3.5 py-2.5 text-base sm:text-xs border focus:outline-none focus:border-[#D4AF37] ${surface}`}
       />
@@ -748,23 +950,27 @@ export function BibleHighlightsSection({
         >
           All
         </button>
-        {HIGHLIGHT_OPTIONS.map((opt) => (
-          <button
-            key={opt.id}
-            type="button"
-            onClick={() => setColorFilter(opt.id)}
-            className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs border cursor-pointer touch-manipulation whitespace-nowrap ${
-              colorFilter === opt.id
-                ? isNight
-                  ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#FAF5E9]'
-                  : 'bg-[#1C1917] text-[#FAF8F3] border-[#1C1917]'
-                : `${surface} hover:border-[#D4AF37]`
-            }`}
-          >
-            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${opt.swatch}`} />
-            {opt.label}
-          </button>
-        ))}
+        {HIGHLIGHT_OPTIONS.map((opt) => {
+          const customLabel = highlightLabels[opt.id];
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setColorFilter(opt.id)}
+              title={customLabel ? `${opt.label}: ${customLabel}` : opt.label}
+              className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs border cursor-pointer touch-manipulation whitespace-nowrap ${
+                colorFilter === opt.id
+                  ? isNight
+                    ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#FAF5E9]'
+                    : 'bg-[#1C1917] text-[#FAF8F3] border-[#1C1917]'
+                  : `${surface} hover:border-[#D4AF37]`
+              }`}
+            >
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${opt.swatch}`} />
+              <span>{customLabel ? `${opt.label} · ${customLabel}` : opt.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {entries.length === 0 ? (
@@ -776,6 +982,7 @@ export function BibleHighlightsSection({
         <div className="space-y-3">
           {entries.map((item) => {
             const hlMeta = getHighlightMeta(item.color);
+            const customLabel = highlightLabels[item.color];
             return (
               <article key={item.key} className={`p-4 border space-y-2 ${surface}`}>
                 <div className="flex items-center justify-between gap-2">
@@ -785,7 +992,12 @@ export function BibleHighlightsSection({
                     className="inline-flex items-center gap-2 font-display text-xs tracking-[0.08em] text-[#B08A24] hover:underline cursor-pointer"
                   >
                     {hlMeta && <span className={`w-2.5 h-2.5 rounded-full ${hlMeta.swatch}`} />}
-                    {item.ref}
+                    <span>{item.ref}</span>
+                    {customLabel && (
+                      <span className={`font-sans text-[10px] tracking-normal ${muted}`}>
+                        · {customLabel}
+                      </span>
+                    )}
                   </button>
                   <button
                     type="button"

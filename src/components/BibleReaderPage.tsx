@@ -126,6 +126,7 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
   const lastSavedStateKeyRef = useRef<string>('');
 
   const [section, setSection] = useState<ReaderSection>('read');
+  const [returnToStudyOnBookPick, setReturnToStudyOnBookPick] = useState(false);
   const [searchSeed, setSearchSeed] = useState('');
   const [searchNonce, setSearchNonce] = useState(0);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
@@ -504,11 +505,23 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
     }
   };
 
-  const openSection = (next: ReaderSection) => {
+  const openSection = (next: ReaderSection, opts?: { returnToStudy?: boolean }) => {
+    setReturnToStudyOnBookPick(next === 'books' && Boolean(opts?.returnToStudy));
     setSection(next);
     setMobileNavOpen(false);
     setMobileToolsOpen(false);
     window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const handleSaveHighlightLabel = (color: HighlightColor, label: string) => {
+    updateUiPrefs((prev) => {
+      const nextLabels = { ...(prev.highlightLabels ?? {}) };
+      const cleaned = label.trim().slice(0, 28);
+      if (cleaned) nextLabels[color] = cleaned;
+      else delete nextLabels[color];
+      return { ...prev, highlightLabels: nextLabels };
+    });
+    showToast(label.trim() ? `Saved label for ${color}` : `Cleared label for ${color}`);
   };
 
   const handleQuickSearch = (queryText: string) => {
@@ -1405,7 +1418,12 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                   currentBook={location.book}
                   currentChapter={location.chapter}
                   isNight={isNight}
-                  onSelectLocation={(b, c, v) => navigateTo(b, c, v)}
+                  onSelectLocation={(b, c, v) => {
+                    const stayInStudy = returnToStudyOnBookPick;
+                    setReturnToStudyOnBookPick(false);
+                    navigateTo(b, c, v);
+                    if (stayInStudy) setSection('study');
+                  }}
                 />
               )}
 
@@ -1419,6 +1437,8 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                   commentaryId={commentaryId}
                   commentaryEntries={chapterCommentary}
                   loadingCommentary={loadingCommentary}
+                  crossRefs={crossRefs}
+                  highlightLabels={uiPrefs.highlightLabels}
                   store={store}
                   fontSize={store.fontSize}
                   isNight={isNight}
@@ -1436,8 +1456,9 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                   onCommentaryChange={(id) =>
                     updateUiPrefs((prev) => ({ ...prev, preferredCommentary: id }))
                   }
-                  onOpenBooks={() => openSection('books')}
+                  onOpenBooks={() => openSection('books', { returnToStudy: true })}
                   onOpenInBible={(v) => navigateTo(location.book, location.chapter, v)}
+                  onNavigateVerse={(b, c, v) => navigateTo(b, c, v)}
                 />
               )}
 
@@ -1455,6 +1476,8 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                 <BibleHighlightsSection
                   store={store}
                   isNight={isNight}
+                  highlightLabels={uiPrefs.highlightLabels}
+                  onSaveHighlightLabel={handleSaveHighlightLabel}
                   showHighlightsInReader={showHighlights}
                   onToggleShowHighlights={toggleShowHighlights}
                   onSelectLocation={(b, c, v) => navigateTo(b, c, v)}
@@ -2310,12 +2333,14 @@ export function BibleReaderPage({ initialRef, authUser = null, onBack }: BibleRe
                         store.highlights[makeVerseKey(location.book, location.chapter, v.verse)]
                           ?.color === opt.id
                     );
+                  const customLabel = uiPrefs.highlightLabels?.[opt.id];
+                  const tooltip = customLabel ? `${opt.label} · ${customLabel}` : opt.label;
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      title={opt.label}
-                      aria-label={`Highlight ${opt.label}`}
+                      title={tooltip}
+                      aria-label={`Highlight ${tooltip}`}
                       aria-pressed={isActive}
                       onClick={() => handleApplyHighlight(opt.id)}
                       className={`w-6 h-6 rounded-full shrink-0 transition-transform hover:scale-110 cursor-pointer touch-manipulation ${

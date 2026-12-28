@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface NavbarProps {
   onOpenBooklet: () => void;
@@ -187,8 +188,11 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
           )}
         </nav>
 
-        {/* Zone 3: 1 primary action */}
+        {/* Zone 3: Install App (when eligible) + 1 primary action */}
         <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden lg:flex">
+            <PWAInstallButton variant="compact" />
+          </div>
           <button
             type="button"
             onClick={onOpenBooklet}
@@ -275,7 +279,8 @@ export function Navbar({ onOpenBooklet, isAdmin = false, onOpenAdmin }: NavbarPr
               </button>
             )
           )}
-          <div className="pt-4">
+          <div className="pt-4 space-y-2.5">
+            <PWAInstallButton variant="menu" />
             <button
               type="button"
               onClick={() => {

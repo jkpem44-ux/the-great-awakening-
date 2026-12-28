@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowRight,
@@ -21,14 +21,10 @@ import { Navbar } from './components/Navbar';
 import { ScheduleSection } from './components/ScheduleSection';
 import { TestimoniesSection } from './components/TestimoniesSection';
 import { PdfViewerModal } from './components/PdfViewerModal';
-import { ShareTestimonyPage, type TestimonyPrefill } from './components/ShareTestimonyPage';
-import { DailyScripturePage } from './components/DailyScripturePage';
-import { PrayerRequestPage } from './components/PrayerRequestPage';
-import { DevotionsPage } from './components/DevotionsPage';
-import { BibleReaderPage } from './components/BibleReaderPage';
-import { AdminModal } from './components/AdminModal';
+import { type TestimonyPrefill } from './components/ShareTestimonyPage';
 import { SeasonalGreetingModal, SeasonalGreetingStrip } from './components/SeasonalGreeting';
 import { ShareButton } from './components/ShareButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { getNextFellowshipStatus, getVisitorTimezoneShort, isVisitorInEastAfricaTime } from './utils/timezone';
 import { auth } from './lib/firebase';
 import {
@@ -46,6 +42,36 @@ import {
   OUR_VISION,
   WHO_WE_ARE,
 } from './data/fellowshipData';
+
+const ShareTestimonyPage = lazy(() =>
+  import('./components/ShareTestimonyPage').then((m) => ({ default: m.ShareTestimonyPage }))
+);
+const DailyScripturePage = lazy(() =>
+  import('./components/DailyScripturePage').then((m) => ({ default: m.DailyScripturePage }))
+);
+const PrayerRequestPage = lazy(() =>
+  import('./components/PrayerRequestPage').then((m) => ({ default: m.PrayerRequestPage }))
+);
+const DevotionsPage = lazy(() =>
+  import('./components/DevotionsPage').then((m) => ({ default: m.DevotionsPage }))
+);
+const BibleReaderPage = lazy(() =>
+  import('./components/BibleReaderPage').then((m) => ({ default: m.BibleReaderPage }))
+);
+const AdminModal = lazy(() =>
+  import('./components/AdminModal').then((m) => ({ default: m.AdminModal }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="min-h-screen bg-[#070705] text-[#EED486] flex items-center justify-center">
+      <div className="flex items-center gap-2.5 text-sm tracking-[0.06em]">
+        <Loader2 className="w-4 h-4 animate-spin" />
+        <span>Loading...</span>
+      </div>
+    </div>
+  );
+}
 
 export default function App() {
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -280,20 +306,21 @@ export default function App() {
 
   if (isSharePage) {
     return (
-      <>
+      <Suspense fallback={<RouteLoadingFallback />}>
         <ShareTestimonyPage onBack={closeShareTestimonyPage} prefill={testimonyPrefill} />
         <AdminModal
           open={adminOpen}
           onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
         />
-      </>
+        <OfflineIndicator />
+      </Suspense>
     );
   }
 
   if (isDailyScripturePage) {
     return (
-      <>
+      <Suspense fallback={<RouteLoadingFallback />}>
         <DailyScripturePage
           isAdmin={isAdmin}
           onBack={navigateHome}
@@ -305,13 +332,14 @@ export default function App() {
           onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
         />
-      </>
+        <OfflineIndicator />
+      </Suspense>
     );
   }
 
   if (isBiblePage) {
     return (
-      <>
+      <Suspense fallback={<RouteLoadingFallback />}>
         <BibleReaderPage
           initialRef={bibleInitialRef}
           authUser={authUser}
@@ -322,13 +350,14 @@ export default function App() {
           onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
         />
-      </>
+        <OfflineIndicator />
+      </Suspense>
     );
   }
 
   if (isPrayerRequestPage) {
     return (
-      <>
+      <Suspense fallback={<RouteLoadingFallback />}>
         <PrayerRequestPage
           authUser={authUser}
           onBack={navigateHome}
@@ -343,13 +372,14 @@ export default function App() {
           onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
         />
-      </>
+        <OfflineIndicator />
+      </Suspense>
     );
   }
 
   if (isDevotionsPage) {
     return (
-      <>
+      <Suspense fallback={<RouteLoadingFallback />}>
         <DevotionsPage
           authUser={authUser}
           isAdmin={isAdmin}
@@ -361,7 +391,8 @@ export default function App() {
           onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
         />
-      </>
+        <OfflineIndicator />
+      </Suspense>
     );
   }
 
@@ -1260,11 +1291,14 @@ export default function App() {
           onClose={handleCloseSeasonModal}
         />
       )}
-      <AdminModal
-        open={adminOpen}
-        onClose={closeAdminModal}
-        onApprovedChanged={() => void loadApprovedTestimonies()}
-      />
+      <Suspense fallback={null}>
+        <AdminModal
+          open={adminOpen}
+          onClose={closeAdminModal}
+          onApprovedChanged={() => void loadApprovedTestimonies()}
+        />
+      </Suspense>
+      <OfflineIndicator />
     </div>
   );
 }

@@ -82,6 +82,7 @@ export interface BibleLocalUiPrefs {
   preferredCommentary?: string;
   showHighlights: boolean;
   recents: BibleRecentEntry[];
+  highlightLabels?: Partial<Record<HighlightColor, string>>;
 }
 
 export const DEFAULT_LOCAL_UI_PREFS: BibleLocalUiPrefs = {
@@ -89,6 +90,7 @@ export const DEFAULT_LOCAL_UI_PREFS: BibleLocalUiPrefs = {
   preferredCommentary: 'tyndale',
   showHighlights: false, // Highlights stay hidden until user taps the Highlights toggle button
   recents: [],
+  highlightLabels: {},
 };
 
 export function loadBibleLocalUiPrefs(): BibleLocalUiPrefs {
@@ -96,6 +98,14 @@ export function loadBibleLocalUiPrefs(): BibleLocalUiPrefs {
     const raw = window.localStorage.getItem(LOCAL_PREFS_KEY);
     if (!raw) return DEFAULT_LOCAL_UI_PREFS;
     const parsed = JSON.parse(raw) as Partial<BibleLocalUiPrefs>;
+    const cleanLabels: Partial<Record<HighlightColor, string>> = {};
+    if (parsed.highlightLabels && typeof parsed.highlightLabels === 'object') {
+      for (const [k, v] of Object.entries(parsed.highlightLabels)) {
+        if (typeof v === 'string' && v.trim()) {
+          cleanLabels[k as HighlightColor] = v.trim().slice(0, 28);
+        }
+      }
+    }
     return {
       preferredVersion:
         typeof parsed.preferredVersion === 'string' && parsed.preferredVersion.trim()
@@ -117,6 +127,7 @@ export function loadBibleLocalUiPrefs(): BibleLocalUiPrefs {
             )
             .slice(0, 8)
         : [],
+      highlightLabels: cleanLabels,
     };
   } catch {
     return DEFAULT_LOCAL_UI_PREFS;
@@ -179,7 +190,7 @@ export function exportBibleStudyJson(store: BibleStudyStore): void {
   const payload = JSON.stringify(
     {
       exportedAt: new Date().toISOString(),
-      source: 'The Great Awakening Fellowship — KJV Bible Study Notes',
+      source: 'The Great Awakening Fellowship — Bible Study Notes',
       highlights: store.highlights,
       notes: store.notes,
     },

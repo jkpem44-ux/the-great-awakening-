@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Loader2,
   NotebookPen,
   X,
@@ -16,11 +17,17 @@ import {
   type BibleVersionConfig,
 } from '../../data/bibleVersions';
 import type { KjvBookMeta } from '../../data/kjvBooks';
-import type { BibleChapterData, StudyNoteEntry } from '../../utils/bibleService';
+import {
+  selectDiverseRelatedRefs,
+  type BibleChapterData,
+  type CrossReferenceItem,
+  type StudyNoteEntry,
+} from '../../utils/bibleService';
 import {
   makeVerseKey,
   type BibleFontSize,
   type BibleStudyStore,
+  type HighlightColor,
 } from '../../utils/bibleStudyStorage';
 import { FONT_SIZE_CLASSES, getHighlightMeta } from './BibleConstants';
 
@@ -33,6 +40,8 @@ interface BibleStandaloneStudySectionProps {
   commentaryId: string;
   commentaryEntries: StudyNoteEntry[];
   loadingCommentary: boolean;
+  crossRefs?: Map<number, CrossReferenceItem[]>;
+  highlightLabels?: Partial<Record<HighlightColor, string>>;
   store: BibleStudyStore;
   fontSize: BibleFontSize;
   isNight: boolean;
@@ -44,6 +53,7 @@ interface BibleStandaloneStudySectionProps {
   onCommentaryChange: (id: string) => void;
   onOpenBooks: () => void;
   onOpenInBible: (verse?: number) => void;
+  onNavigateVerse?: (book: string, chapter: number, verse?: number) => void;
 }
 
 export function BibleStandaloneStudySection({
@@ -55,6 +65,8 @@ export function BibleStandaloneStudySection({
   commentaryId,
   commentaryEntries,
   loadingCommentary,
+  crossRefs,
+  highlightLabels,
   store,
   fontSize,
   isNight,
@@ -66,9 +78,11 @@ export function BibleStandaloneStudySection({
   onCommentaryChange,
   onOpenBooks,
   onOpenInBible,
+  onNavigateVerse,
 }: BibleStandaloneStudySectionProps) {
   const [editionModalOpen, setEditionModalOpen] = useState(false);
   const [selectedVerseFilter, setSelectedVerseFilter] = useState<number | null>(null);
+  const [expandedRelatedVerses, setExpandedRelatedVerses] = useState<Record<number, boolean>>({});
 
   const activeCommentary = getStudyCommentary(commentaryId);
 
@@ -269,7 +283,11 @@ export function BibleStandaloneStudySection({
           {combinedBlocks.map((block) => {
             const verseText = verseTextMap.get(block.verse);
             const hlKey = makeVerseKey(bookMeta.name, chapter, block.verse);
-            const hlMeta = getHighlightMeta(store.highlights[hlKey]?.color);
+            const hlColor = store.highlights[hlKey]?.color;
+            const hlMeta = getHighlightMeta(hlColor);
+            const hlLabel = hlColor && highlightLabels?.[hlColor];
+            const verseRelatedRaw = crossRefs?.get(block.verse) ?? [];
+            const isRelExpanded = Boolean(expandedRelatedVerses[block.verse]);
             return (
               <article key={block.verse} className={`p-4 sm:p-6 border space-y-3.5 ${surface}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -279,19 +297,43 @@ export function BibleStandaloneStudySection({
                     </span>
                     {hlMeta && (
                       <span
-                        title={`Highlighted ${hlMeta.label}`}
-                        className={`w-2.5 h-2.5 rounded-full ${hlMeta.swatch}`}
-                      />
+                        title={hlLabel ? `${hlMeta.label}: ${hlLabel}` : `Highlighted ${hlMeta.label}`}
+                        className="inline-flex items-center gap-1"
+                      >
+                        <span className={`w-2.5 h-2.5 rounded-full ${hlMeta.swatch}`} />
+                        {hlLabel && (
+                          <span className={`text-[10px] ${muted}`}>{hlLabel}</span>
+                        )}
+                      </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenInBible(block.verse)}
-                    className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.06em] text-[#B08A24] hover:underline cursor-pointer"
-                  >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    Read in Bible
-                  </button>
+                  <div className="inline-flex items-center gap-3">
+                    {verseRelatedRaw.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedRelatedVerses((prev) => ({
+                            ...prev,
+                            [block.verse]: !prev[block.verse],
+                          }))
+                        }
+                        className={`inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.06em] cursor-pointer ${
+                          isRelExpanded ? 'text-[#B08A24] font-medium' : `${muted} hover:text-[#B08A24]`
+                        }`}
+                      >
+                        <Compass className="w-3.5 h-3.5" />
+                        Related ({verseRelatedRaw.length})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onOpenInBible(block.verse)}
+                      className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.06em] text-[#B08A24] hover:underline cursor-pointer"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      Read in Bible
+                    </button>
+                  </div>
                 </div>
 
                 {/* Quoted Scripture verse directly above its commentary */}
@@ -340,6 +382,45 @@ export function BibleStandaloneStudySection({
                     </p>
                   </div>
                 ))}
+
+                {/* Expandable Related Scriptures for deeper cross-study */}
+                {isRelExpanded && verseRelatedRaw.length > 0 && (
+                  <div className="pt-3 border-t border-[#D4AF37]/20 space-y-2">
+                    <p className="text-[10px] uppercase tracking-[0.12em] text-[#B08A24]">
+                      Connected Scriptures · Best Mix
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectDiverseRelatedRefs(verseRelatedRaw, 'balanced', 10).map((item) => (
+                        <button
+                          key={item.ref}
+                          type="button"
+                          onClick={() =>
+                            (onNavigateVerse ?? ((_b, _c, v) => onOpenInBible(v)))(
+                              item.book,
+                              item.chapter,
+                              item.verse
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs border transition-colors cursor-pointer ${
+                            isNight
+                              ? 'bg-[#1A160E] border-[#332E26] hover:border-[#D4AF37] text-[#EED486]'
+                              : 'bg-[#FAF8F3] border-[#D9D1C2] hover:border-[#D4AF37] text-[#7F5E10]'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              item.strength === 'strong'
+                                ? 'bg-[#D4AF37]'
+                                : 'bg-[#A99F8D]/65'
+                            }`}
+                          />
+                          <span>{item.ref}</span>
+                          <span className={`text-[10px] ${muted}`}>{item.testament}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </article>
             );
           })}
