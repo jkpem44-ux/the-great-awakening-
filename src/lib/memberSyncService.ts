@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -64,6 +65,18 @@ const VALID_HIGHLIGHT_COLORS: readonly HighlightColor[] = [
 
 const VALID_FONT_SIZES: readonly BibleFontSize[] = ['sm', 'md', 'lg', 'xl'];
 
+// ---------- Native App Detection ----------
+export function isNativeAndroidApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+export const NATIVE_GOOGLE_SIGN_IN_MESSAGE =
+  'Google sign-in is not yet enabled inside the Android app, so it cannot open safely here. Please continue in the app as a guest for now — your Bible notes, highlights, and prayer records stay saved on this phone.';
+
 // ---------- Guest Mode Preference ----------
 export function hasChosenGuestMode(): boolean {
   try {
@@ -93,25 +106,43 @@ export function formatMemberAuthError(error: unknown): string {
       : '';
   const message = error instanceof Error ? error.message.toLowerCase() : '';
 
+  if (code === 'auth/native-webview-unsupported') {
+    return NATIVE_GOOGLE_SIGN_IN_MESSAGE;
+  }
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return 'Sign-in window was closed before finishing. You can try again or continue as a guest.';
+    return 'Sign-in window was closed before finishing. Please try again whenever you are ready.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'Your browser blocked the Google sign-in window. Please allow popups for this site or continue as a guest.';
+    return 'Your browser blocked the Google sign-in window. Please allow popups for this site and try again.';
+  }
+  if (
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    code === 'auth/web-storage-unsupported' ||
+    code === 'auth/invalid-action-code'
+  ) {
+    return NATIVE_GOOGLE_SIGN_IN_MESSAGE;
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'This website domain is not yet authorized for Google Sign-In. Please continue as a guest for now.';
+    return 'Sign-in is not yet turned on for this web address. Please continue as a guest for now.';
   }
   if (code === 'auth/network-request-failed') {
     return 'Network connection interrupted. Please check your internet and try again.';
   }
   if (message.includes('access_denied') || message.includes('verification')) {
-    return 'Google blocked sign-in while the app is still in Testing mode. Ask the fellowship admin to add your Gmail under Google Cloud test users or publish the app, or continue as a guest.';
+    return 'Google sign-in is temporarily limited while account verification is completing. Please continue as a guest for now or try again later.';
   }
-  return 'Could not sign in with Google right now. Please try again or continue as a guest.';
+  if (message.includes('requested action is invalid')) {
+    return NATIVE_GOOGLE_SIGN_IN_MESSAGE;
+  }
+  return 'Could not sign in with Google right now. Please try again in a moment.';
 }
 
 export async function signInMemberWithGoogle(): Promise<User> {
+  if (isNativeAndroidApp()) {
+    const err = new Error(NATIVE_GOOGLE_SIGN_IN_MESSAGE) as Error & { code?: string };
+    err.code = 'auth/native-webview-unsupported';
+    throw err;
+  }
   const credential = await signInWithPopup(auth, googleProvider);
   setGuestModePreference(false);
   return credential.user;

@@ -70,7 +70,7 @@ export function formatFriendlyFirestoreError(error: unknown): string {
     return 'Daily database limit reached. Please try again tomorrow after the quota resets (midnight Pacific).';
   }
   if (lower.includes('missing or insufficient permissions') || lower.includes('permission-denied')) {
-    return 'You do not have permission to perform this action. Please sign in with an authorized admin account.';
+    return 'You do not have permission to perform this action.';
   }
   if (
     lower.includes('the client is offline') ||
@@ -80,11 +80,21 @@ export function formatFriendlyFirestoreError(error: unknown): string {
   ) {
     return 'Unable to reach the server right now. Please check your internet connection and try again.';
   }
-  if (lower.includes('popup-closed-by-user')) {
+  if (lower.includes('popup-closed-by-user') || lower.includes('cancelled-popup-request')) {
     return 'Sign-in window was closed before finishing.';
   }
+  if (lower.includes('popup-blocked')) {
+    return 'Your browser blocked the sign-in window. Please allow popups for this site and try again.';
+  }
+  if (
+    lower.includes('operation-not-supported-in-this-environment') ||
+    lower.includes('web-storage-unsupported') ||
+    lower.includes('requested action is invalid')
+  ) {
+    return 'Google sign-in is not yet enabled inside the standalone Android app. Please continue as a guest or sign in from your browser.';
+  }
   if (lower.includes('unauthorized-domain')) {
-    return 'This website domain is not yet authorized for Google Sign-In in Firebase Console.';
+    return 'Sign-in is not yet enabled for this web address.';
   }
 
   return extracted || 'Something went wrong. Please try again.';

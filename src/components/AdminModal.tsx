@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
+  BookMarked,
   Check,
+  HeartHandshake,
   Loader2,
   LogOut,
   Mail,
   MessageCircle,
+  PenLine,
   Phone,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
+  Sun,
   Trash2,
   UserPlus,
+  UserRound,
   X,
 } from 'lucide-react';
 import {
@@ -21,6 +27,11 @@ import {
   PRIMARY_OWNER_EMAIL,
 } from '../lib/firebase';
 import { formatFriendlyFirestoreError, isQuotaExceededError } from '../lib/firestoreErrors';
+import {
+  formatMemberAuthError,
+  isNativeAndroidApp,
+  NATIVE_GOOGLE_SIGN_IN_MESSAGE,
+} from '../lib/memberSyncService';
 import {
   addAdminMember,
   ADMIN_LIMITS,
@@ -69,6 +80,21 @@ function formatTimestamp(ts: { toDate: () => Date } | null | undefined): string 
     });
   } catch {
     return '';
+  }
+}
+
+function detectAppLikeMode(): boolean {
+  if (isNativeAndroidApp()) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    const viewParam = new URLSearchParams(window.location.search).get('view');
+    if (viewParam === 'app') return true;
+    if (viewParam === 'web') return false;
+    const standaloneMatch = window.matchMedia?.('(display-mode: standalone)').matches;
+    const iosStandalone = Boolean((window.navigator as { standalone?: boolean }).standalone);
+    return Boolean(standaloneMatch || iosStandalone);
+  } catch {
+    return false;
   }
 }
 
@@ -249,17 +275,29 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
   const filteredTestimonies =
     filter === 'all' ? testimonies : testimonies.filter((t) => t.status === filter);
 
+  const nativeApp = isNativeAndroidApp();
+  const isAppLike = detectAppLikeMode();
+
   const handleSignIn = async () => {
+    if (nativeApp) {
+      setError(NATIVE_GOOGLE_SIGN_IN_MESSAGE);
+      return;
+    }
     setAuthActionLoading(true);
     setError(null);
     setNotice(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setError(formatFriendlyFirestoreError(err));
+      setError(formatMemberAuthError(err));
     } finally {
       setAuthActionLoading(false);
     }
+  };
+
+  const navigateFromAccount = (hash: string) => {
+    window.location.hash = hash;
+    onClose();
   };
 
   const handleSignOut = async () => {
@@ -418,7 +456,11 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
         {/* Top dark sanctuary bar */}
         <div className="bg-[#0B0A08] text-[#FAF5E9] px-5 sm:px-7 py-4 border-b border-[#D4AF37]/30 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <ShieldCheck className="w-5 h-5 text-[#D4AF37] shrink-0" />
+            {isAdmin ? (
+              <ShieldCheck className="w-5 h-5 text-[#D4AF37] shrink-0" />
+            ) : (
+              <UserRound className="w-5 h-5 text-[#D4AF37] shrink-0" />
+            )}
             <div className="min-w-0">
               <p className="text-[11px] tracking-[0.16em] text-[#D4AF37] uppercase">
                 The Great Awakening Fellowship
@@ -427,7 +469,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                 id="admin-desk-title"
                 className="font-display text-lg sm:text-xl tracking-[0.04em] text-[#FAF5E9] truncate"
               >
-                Admin Testimony Desk
+                {isAdmin ? 'Admin Desk' : user ? 'Fellowship Account' : 'Sign In'}
               </h2>
             </div>
           </div>
@@ -453,7 +495,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
               type="button"
               onClick={onClose}
               disabled={busyAction}
-              aria-label="Close admin desk"
+              aria-label={isAdmin ? 'Close admin desk' : 'Close account panel'}
               className="p-1.5 text-[#CFC7B6] hover:text-[#FAF5E9] transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -466,19 +508,31 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
           {!authReady || checkingAdmin ? (
             <div className="py-20 px-6 flex flex-col items-center justify-center text-center text-[#575049]">
               <Loader2 className="w-6 h-6 animate-spin text-[#7F5E10]" />
-              <p className="mt-3 text-sm">Checking authorization...</p>
+              <p className="mt-3 text-sm">Loading your account...</p>
             </div>
           ) : !user ? (
-            <div className="py-16 px-6 sm:px-10 max-w-lg mx-auto text-center">
+            <div className="py-14 px-6 sm:px-10 max-w-lg mx-auto text-center">
+              <div className="mx-auto w-14 h-14 rounded-full bg-[#F3EFE6] border border-[#D4AF37]/45 flex items-center justify-center text-[#7F5E10] mb-5">
+                <UserRound className="w-6 h-6" />
+              </div>
               <h3 className="font-display text-2xl tracking-[0.04em] text-[#1C1917]">
-                Authorized Admin Sign-In
+                Sign In to GA Fellowship
               </h3>
-              <p className="mt-4 text-[15px] leading-relaxed text-[#575049]">
-                Sign in with an authorized Google account to review, edit, and approve submitted
-                testimonies or manage fellowship co-admins.
+              <p className="mt-3 text-[15px] leading-relaxed text-[#575049]">
+                Sign in with your Google account to create or access your personal fellowship
+                account and keep your saved reading progress, notes, and prayers together.
               </p>
 
-              {error && (
+              {nativeApp && (
+                <div className="mt-6 border border-[#D4AF37]/50 bg-[#FFFDF7] px-4 py-3.5 text-left flex items-start gap-3">
+                  <Smartphone className="w-5 h-5 text-[#9A7418] shrink-0 mt-0.5" />
+                  <p className="text-sm leading-relaxed text-[#4A3B1B]">
+                    {NATIVE_GOOGLE_SIGN_IN_MESSAGE}
+                  </p>
+                </div>
+              )}
+
+              {error && !nativeApp && (
                 <div
                   role="alert"
                   className="mt-6 border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12] text-left"
@@ -487,36 +541,94 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={handleSignIn}
-                disabled={authActionLoading}
-                className="mt-8 inline-flex items-center justify-center gap-2.5 px-7 py-3 text-sm font-medium tracking-[0.04em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-70"
-              >
-                {authActionLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Signing In...
-                  </>
-                ) : (
-                  'Sign In with Google'
-                )}
-              </button>
+              {nativeApp ? (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="mt-7 inline-flex items-center justify-center gap-2 px-7 py-3 text-sm font-medium tracking-[0.04em] bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] transition-colors cursor-pointer"
+                >
+                  Continue in App
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={authActionLoading}
+                  className="mt-8 inline-flex items-center justify-center gap-2.5 px-7 py-3 text-sm font-medium tracking-[0.04em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-70"
+                >
+                  {authActionLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Signing In...
+                    </>
+                  ) : (
+                    'Sign In with Google'
+                  )}
+                </button>
+              )}
             </div>
           ) : !isAdmin ? (
-            <div className="py-16 px-6 sm:px-10 max-w-lg mx-auto text-center">
-              <h3 className="font-display text-2xl tracking-[0.04em] text-[#1C1917]">
-                Access Not Authorized
+            <div className="py-12 px-6 sm:px-10 max-w-lg mx-auto text-center">
+              <div className="mx-auto w-16 h-16 rounded-full overflow-hidden border-2 border-[#D4AF37]/60 bg-[#0B0A08] flex items-center justify-center text-[#EED486] font-display text-2xl shadow-sm">
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName ?? 'Member profile'}
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  (user.displayName?.[0] || user.email?.[0] || 'G').toUpperCase()
+                )}
+              </div>
+
+              <h3 className="mt-4 font-display text-2xl tracking-[0.04em] text-[#1C1917]">
+                Welcome, {user.displayName?.split(' ')[0] || 'Friend'}
               </h3>
+              <p className="mt-1 text-sm text-[#6B6257] break-all">{user.email}</p>
               <p className="mt-4 text-[15px] leading-relaxed text-[#575049]">
-                You are signed in as{' '}
-                <span className="font-medium text-[#1C1917]">{user.email}</span>, which is not
-                currently listed as an admin for The Great Awakening Fellowship.
+                Your personal fellowship account is active. You can continue right into today&apos;s
+                Word and stay connected with The Great Awakening Fellowship.
               </p>
-              <p className="mt-3 text-sm text-[#6B6257]">
-                Ask an existing fellowship admin to add your Google email in the Admin Team tab, or
-                sign in with a different account.
-              </p>
+
+              <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left">
+                <button
+                  type="button"
+                  onClick={() => navigateFromAccount('#daily-scripture')}
+                  className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
+                >
+                  <Sun className="w-4 h-4 text-[#9A7418] shrink-0" />
+                  <span>Daily Scripture</span>
+                </button>
+                {isAppLike && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => navigateFromAccount('#bible')}
+                      className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
+                    >
+                      <BookMarked className="w-4 h-4 text-[#9A7418] shrink-0" />
+                      <span>Bible &amp; Study</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateFromAccount('#prayer-request')}
+                      className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
+                    >
+                      <HeartHandshake className="w-4 h-4 text-[#9A7418] shrink-0" />
+                      <span>Prayer Request</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigateFromAccount('#share-testimony')}
+                  className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
+                >
+                  <PenLine className="w-4 h-4 text-[#9A7418] shrink-0" />
+                  <span>Share a Testimony</span>
+                </button>
+              </div>
 
               {error && (
                 <div
@@ -530,9 +642,16 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
               <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
+                  onClick={onClose}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer"
+                >
+                  Done
+                </button>
+                <button
+                  type="button"
                   onClick={handleSignOut}
                   disabled={authActionLoading}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm border border-[#1C1917] text-[#1C1917] hover:bg-[#1C1917] hover:text-[#FAF8F3] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm border border-[#C9C0B0] text-[#1C1917] hover:border-[#1C1917] transition-colors cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
                   Sign Out
