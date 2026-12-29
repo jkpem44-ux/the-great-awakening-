@@ -31,15 +31,21 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
-
-      - name: Install Android SDK Platform 37
+      - name: Configure preinstalled Android SDK
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-37" "build-tools;36.0.0" || sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Using Android SDK at: $SDK_DIR"
+          ls -la "$SDK_DIR" || true
+          SDKMGR="$(command -v sdkmanager || ls "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n1 || true)"
+          if [ -n "$SDKMGR" ]; then
+            echo "$(dirname "$SDKMGR")" >> "$GITHUB_PATH"
+            yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+            "$SDKMGR" "platform-tools" "platforms;android-37" "build-tools;36.0.0" || true
+          else
+            echo "sdkmanager not found on PATH; letting Gradle auto-download required SDK packages."
+          fi
 
       - name: Install npm dependencies
         run: npm install --legacy-peer-deps --no-audit --no-fund
