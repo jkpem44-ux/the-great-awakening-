@@ -29,6 +29,8 @@ interface NavbarProps {
   drawerOpen?: boolean;
   onDrawerOpenChange?: (open: boolean) => void;
   onSelectOverviewTab?: (tab: 'about' | 'story' | 'leadership' | 'video') => void;
+  hideHeader?: boolean;
+  onOpenSheet?: (sheet: 'schedule' | 'testimonies' | 'message') => void;
 }
 
 const SECTION_LINKS = [
@@ -48,6 +50,8 @@ export function Navbar({
   drawerOpen,
   onDrawerOpenChange,
   onSelectOverviewTab,
+  hideHeader = false,
+  onOpenSheet,
 }: NavbarProps) {
   const [scrollProgress, setScrollProgress] = useState(0);
   const [scrolled, setScrolled] = useState(false);
@@ -113,6 +117,7 @@ export function Navbar({
 
   return (
     <>
+      {!hideHeader && (
       <header
         className={`fixed top-0 left-0 right-0 z-40 transition-colors duration-200 ${
           scrolled || isDrawerOpen
@@ -269,6 +274,7 @@ export function Navbar({
           </div>
         </div>
       </header>
+      )}
 
       {/* Clean Ministry-App Slide-Out Side Drawer (Obsidian/Gold header + crisp white grouped list) */}
       {isDrawerOpen &&
@@ -398,7 +404,13 @@ export function Navbar({
                   </a>
                   <a
                     href="#schedule"
-                    onClick={() => setDrawerOpen(false)}
+                    onClick={(e) => {
+                      setDrawerOpen(false);
+                      if (onOpenSheet) {
+                        e.preventDefault();
+                        onOpenSheet('schedule');
+                      }
+                    }}
                     className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
                   >
                     <Calendar className="w-5 h-5 text-[#9A7418] shrink-0" />
@@ -406,7 +418,13 @@ export function Navbar({
                   </a>
                   <a
                     href="#testimonies"
-                    onClick={() => setDrawerOpen(false)}
+                    onClick={(e) => {
+                      setDrawerOpen(false);
+                      if (onOpenSheet) {
+                        e.preventDefault();
+                        onOpenSheet('testimonies');
+                      }
+                    }}
                     className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
                   >
                     <MessageSquareQuote className="w-5 h-5 text-[#9A7418] shrink-0" />

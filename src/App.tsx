@@ -32,6 +32,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { FellowshipOverviewTabs, type OverviewTabId } from './components/FellowshipOverviewTabs';
+import { AppHomeView, type AppSheetId } from './components/AppHomeView';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { getNextFellowshipStatus } from './utils/timezone';
 import { auth } from './lib/firebase';
@@ -112,7 +113,15 @@ export default function App() {
   const [overviewTab, setOverviewTab] = useState<OverviewTabId>('about');
   const [showFullMessage, setShowFullMessage] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [appSheet, setAppSheet] = useState<AppSheetId>(null);
+  const [viewOverride, setViewOverride] = useState<'auto' | 'app' | 'web'>(() => {
+    if (typeof window === 'undefined') return 'auto';
+    const v = new URLSearchParams(window.location.search).get('view');
+    if (v === 'app' || v === 'web') return v;
+    return 'auto';
+  });
   const { isInstalled } = usePWAInstall();
+  const isAppExperience = viewOverride === 'app' || (viewOverride === 'auto' && isInstalled);
   const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
@@ -411,6 +420,86 @@ export default function App() {
         />
         <OfflineIndicator />
       </Suspense>
+    );
+  }
+
+  if (isAppExperience) {
+    return (
+      <>
+        <Navbar
+          hideHeader
+          onOpenBooklet={() => setPdfOpen(true)}
+          isAdmin={isAdmin}
+          onOpenAdmin={() => setAdminOpen(true)}
+          drawerOpen={drawerOpen}
+          onDrawerOpenChange={setDrawerOpen}
+          onSelectOverviewTab={(tab) => {
+            setOverviewTab(tab);
+            setAppSheet('fellowship');
+          }}
+          onOpenSheet={(sheet) => setAppSheet(sheet)}
+        />
+        <AppHomeView
+          authUser={authUser}
+          isAdmin={isAdmin}
+          todaysScripture={todaysScripture}
+          nextFellowship={nextFellowship}
+          activeSeason={activeSeason}
+          approvedTestimonies={approvedTestimonies}
+          loadingCommunity={loadingCommunity}
+          pdfStatus={pdfStatus}
+          pdfError={pdfError}
+          videoStatus={videoStatus}
+          videoProgress={videoProgress}
+          videoError={videoError}
+          activeSheet={appSheet}
+          overviewTab={overviewTab}
+          onChangeSheet={setAppSheet}
+          onChangeOverviewTab={setOverviewTab}
+          onOpenMenu={() => setDrawerOpen(true)}
+          onOpenBooklet={() => setPdfOpen(true)}
+          onDownloadPdf={() => void handleDownloadPdf()}
+          onDownloadVideo={() => void handleDownloadVideo()}
+          onOpenAdmin={() => setAdminOpen(true)}
+          onOpenSeasonModal={() => setSeasonModalOpen(true)}
+          onNavigateHash={navigateToHash}
+          onOpenSubmitTestimony={openShareTestimonyPage}
+          onSwitchToWebsiteView={() => {
+            setAppSheet(null);
+            setViewOverride('web');
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }}
+        />
+        <PdfViewerModal open={pdfOpen} onClose={() => setPdfOpen(false)} />
+        {activeSeason && (
+          <SeasonalGreetingModal
+            season={activeSeason}
+            open={seasonModalOpen}
+            onClose={handleCloseSeasonModal}
+          />
+        )}
+        <Suspense fallback={null}>
+          <AdminModal
+            open={adminOpen}
+            onClose={closeAdminModal}
+            onApprovedChanged={() => void loadApprovedTestimonies()}
+          />
+        </Suspense>
+        <OfflineIndicator />
+        <MobileBottomNav
+          activeHash={activeHash}
+          drawerOpen={drawerOpen}
+          onNavigateHome={() => {
+            setAppSheet(null);
+            navigateHome();
+          }}
+          onNavigateHash={(hash) => {
+            setAppSheet(null);
+            navigateToHash(hash);
+          }}
+          onOpenMenu={() => setDrawerOpen(true)}
+        />
+      </>
     );
   }
 
@@ -930,6 +1019,16 @@ export default function App() {
               className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer"
             >
               {isAdmin ? 'Admin Desk' : authUser ? 'Account' : 'Sign In'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewOverride('app');
+                window.scrollTo({ top: 0, behavior: 'auto' });
+              }}
+              className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+            >
+              App Home View
             </button>
           </div>
         </div>
