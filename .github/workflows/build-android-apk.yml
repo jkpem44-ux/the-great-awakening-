@@ -205,10 +205,53 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk ../GA-Fellowship.apk
           fi
           ls -lh ../GA-Fellowship.apk
-          echo "### APK Signing Fingerprint (for Firebase Android App)" >> "$GITHUB_STEP_SUMMARY"
-          echo '```text' >> "$GITHUB_STEP_SUMMARY"
-          keytool -printcert -jarfile ../GA-Fellowship.apk 2>/dev/null | grep -E "SHA1:|SHA256:" | tee -a "$GITHUB_STEP_SUMMARY" || true
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Print APK SHA-1 & SHA-256 Fingerprints (for Firebase)
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(command -v apksigner || ls "$SDK_DIR"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+          FP_OUT=""
+          if [ -n "$APKSIGNER" ] && [ -f "GA-Fellowship.apk" ]; then
+            FP_OUT="$("$APKSIGNER" verify --print-certs GA-Fellowship.apk 2>/dev/null | grep -E "SHA-1 digest:|SHA-256 digest:" || true)"
+          fi
+          if [ -z "$FP_OUT" ] && [ -f "$HOME/.android/debug.keystore" ]; then
+            FP_OUT="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android 2>/dev/null | grep -E "SHA1:|SHA256:" || true)"
+          fi
+          if [ -z "$FP_OUT" ] && [ -f "GA-Fellowship.apk" ]; then
+            FP_OUT="$(keytool -printcert -jarfile GA-Fellowship.apk 2>/dev/null | grep -E "SHA1:|SHA256:" || true)"
+          fi
+          # Convert apksigner lowercase hex into colon-separated uppercase SHA-1/SHA-256 if needed
+          FORMATTED="$(echo "$FP_OUT" | python3 - <<'PY'
+          import sys, re
+          for line in sys.stdin:
+              line = line.strip()
+              m = re.match(r"Signer #\d+ certificate (SHA-1|SHA-256) digest:\s*([0-9a-fA-F]+)", line)
+              if m:
+                  label = "SHA1" if m.group(1) == "SHA-1" else "SHA256"
+                  hexstr = m.group(2).upper()
+                  colon = ":".join(hexstr[i:i+2] for i in range(0, len(hexstr), 2))
+                  print(f"{label}: {colon}")
+              elif line:
+                  print(line)
+          PY
+          )"
+          echo "========================================================"
+          echo "Package name: org.greatawakeningfellowship.app"
+          echo "$FORMATTED"
+          echo "========================================================"
+          {
+            echo "### APK Signing Fingerprint (for Firebase Android App)"
+            echo ""
+            echo "**Package name:** \`org.greatawakeningfellowship.app\`"
+            echo ""
+            echo '```text'
+            if [ -n "$FORMATTED" ]; then
+              echo "$FORMATTED"
+            else
+              echo "Could not read signing certificate automatically."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload GA-Fellowship.apk workflow artifact
         uses: actions/upload-artifact@v4
