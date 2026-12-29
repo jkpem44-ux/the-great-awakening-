@@ -12,6 +12,12 @@ const config: CapacitorConfig = {
     backgroundColor: '#070705',
     allowMixedContent: false,
   },
+  plugins: {
+    FirebaseAuthentication: {
+      skipNativeAuth: true,
+      providers: ['google.com'],
+    },
+  },
 };
 
 export default config;

@@ -1,14 +1,8 @@
 import { useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Cloud, Loader2, LogIn, LogOut, Smartphone, UserRound, X } from 'lucide-react';
-import {
-  formatMemberAuthError,
-  isNativeAndroidApp,
-  NATIVE_GOOGLE_SIGN_IN_MESSAGE,
-  setGuestModePreference,
-  signInMemberWithGoogle,
-  signOutMember,
-} from '../lib/memberSyncService';
+import { Cloud, Loader2, LogIn, LogOut, UserRound, X } from 'lucide-react';
+import { setGuestModePreference, signOutMember } from '../lib/memberSyncService';
+import { MemberAuthForm } from './MemberAuthForm';
 
 interface MemberChoiceBannerProps {
   contextLabel: string;
@@ -27,27 +21,7 @@ export function MemberChoiceBanner({
   onContinueGuest,
   onClose,
 }: MemberChoiceBannerProps) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const nativeApp = isNativeAndroidApp();
-
-  const handleGoogleSignIn = async () => {
-    if (busy) return;
-    if (nativeApp) {
-      setError(NATIVE_GOOGLE_SIGN_IN_MESSAGE);
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const user = await signInMemberWithGoogle();
-      onSignedIn?.(user);
-    } catch (err) {
-      setError(formatMemberAuthError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const [showAuthForm, setShowAuthForm] = useState(false);
 
   const handleGuest = () => {
     setGuestModePreference(true);
@@ -85,64 +59,50 @@ export function MemberChoiceBanner({
         )}
       </div>
 
-      {nativeApp && (
-        <div
-          className={`flex items-start gap-2.5 text-xs px-3 py-2.5 border leading-relaxed ${
-            isNight
-              ? 'bg-[#1B160D] border-[#D4AF37]/40 text-[#F5E7BA]'
-              : 'bg-[#FFFDF7] border-[#D4AF37]/45 text-[#4A3B1B]'
-          }`}
-        >
-          <Smartphone className="w-4 h-4 text-[#B08A24] shrink-0 mt-0.5" />
-          <span>{NATIVE_GOOGLE_SIGN_IN_MESSAGE}</span>
-        </div>
-      )}
-
-      {error && !nativeApp && (
-        <div
-          role="alert"
-          className={`text-xs px-3 py-2 border ${
-            isNight
-              ? 'bg-[#2A1710] border-[#D97706]/45 text-[#FDE68A]'
-              : 'bg-[#FFF7ED] border-[#9A3412]/35 text-[#7C2D12]'
-          }`}
-        >
-          {error}
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2.5">
-        {!nativeApp && (
+      {showAuthForm ? (
+        <div className="space-y-3 pt-1">
+          <MemberAuthForm isNight={isNight} compact onAuthenticated={onSignedIn} />
           <button
             type="button"
-            onClick={() => void handleGoogleSignIn()}
-            disabled={busy}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer disabled:opacity-65 whitespace-nowrap"
-          >
-            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
-            {busy ? 'Opening Google...' : 'Sign in with Google'}
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={handleGuest}
-          disabled={busy}
-          className={`inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm border transition-colors cursor-pointer whitespace-nowrap disabled:opacity-65 ${
-            nativeApp
-              ? 'border-[#D4AF37] bg-[#D4AF37] text-[#0A0907] font-medium hover:bg-[#EED486]'
-              : isNight
+            onClick={handleGuest}
+            className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm border transition-colors cursor-pointer ${
+              isNight
                 ? 'border-[#332E26] bg-[#070705] text-[#E8DFCE] hover:border-[#D4AF37]'
                 : 'border-[#C9C0B0] bg-white text-[#1C1917] hover:border-[#7F5E10]'
-          }`}
-        >
-          <UserRound className="w-3.5 h-3.5" />
-          Continue as Guest
-        </button>
-      </div>
+            }`}
+          >
+            <UserRound className="w-3.5 h-3.5" />
+            Continue as Guest
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowAuthForm(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            Sign In / Create Account
+          </button>
+
+          <button
+            type="button"
+            onClick={handleGuest}
+            className={`inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm border transition-colors cursor-pointer whitespace-nowrap ${
+              isNight
+                ? 'border-[#332E26] bg-[#070705] text-[#E8DFCE] hover:border-[#D4AF37]'
+                : 'border-[#C9C0B0] bg-white text-[#1C1917] hover:border-[#7F5E10]'
+            }`}
+          >
+            <UserRound className="w-3.5 h-3.5" />
+            Continue as Guest
+          </button>
+        </div>
+      )}
 
       <p className={`text-[11px] leading-relaxed ${isNight ? 'text-[#A99F8D]' : 'text-[#6B6257]'}`}>
-        Only your verified Google account can access your saved notes, highlights, and prayers.
+        Only your personal account can access your saved profile, notes, highlights, and prayers.
       </p>
     </div>
   );

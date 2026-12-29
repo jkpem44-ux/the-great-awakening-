@@ -1,5 +1,16 @@
 import { Capacitor } from '@capacitor/core';
-import { signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithCredential,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -75,7 +86,16 @@ export function isNativeAndroidApp(): boolean {
 }
 
 export const NATIVE_GOOGLE_SIGN_IN_MESSAGE =
-  'Google sign-in is not yet enabled inside the Android app, so it cannot open safely here. Please continue in the app as a guest for now — your Bible notes, highlights, and prayer records stay saved on this phone.';
+  'Google sign-in is still finishing setup for the Android app. Please use Email & Password above to create your account or sign in right inside the app, or continue as a guest.';
+
+export const EMAIL_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
+export const PHONE_REGEX = /^\+?[0-9\s()\-]{7,30}$/;
+
+export interface MemberProfileRecord {
+  displayName: string;
+  email: string;
+  phone: string;
+}
 
 // ---------- Guest Mode Preference ----------
 export function hasChosenGuestMode(): boolean {
@@ -98,7 +118,7 @@ export function setGuestModePreference(enabled: boolean): void {
   }
 }
 
-// ---------- Google Sign-In (Basic Identity Only — No Drive Scope) ----------
+// ---------- Auth Error Formatting ----------
 export function formatMemberAuthError(error: unknown): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
@@ -109,46 +129,175 @@ export function formatMemberAuthError(error: unknown): string {
   if (code === 'auth/native-webview-unsupported') {
     return NATIVE_GOOGLE_SIGN_IN_MESSAGE;
   }
-  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return 'Sign-in window was closed before finishing. Please try again whenever you are ready.';
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    message.includes('canceled by user') ||
+    message.includes('cancelled by user')
+  ) {
+    return 'Sign-in was closed before finishing. Please try again whenever you are ready.';
   }
   if (code === 'auth/popup-blocked') {
     return 'Your browser blocked the Google sign-in window. Please allow popups for this site and try again.';
   }
+  if (code === 'auth/email-already-in-use') {
+    return 'An account with this email already exists. Please switch to Sign In or reset your password.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Please enter a valid email address.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Please choose a stronger password (at least 6 characters).';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return 'Incorrect email or password. Please check your details or tap Forgot Password.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many attempts. Please wait a few minutes and try again.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email & Password accounts are not turned on yet. Please continue with Google or check back shortly.';
+  }
   if (
     code === 'auth/operation-not-supported-in-this-environment' ||
     code === 'auth/web-storage-unsupported' ||
-    code === 'auth/invalid-action-code'
+    code === 'auth/invalid-action-code' ||
+    message.includes('requested action is invalid') ||
+    message.includes('developer_error') ||
+    message.includes('no credential available') ||
+    message.includes('cannot find a matching credential') ||
+    message.includes('10:') ||
+    message.includes('not configured')
   ) {
     return NATIVE_GOOGLE_SIGN_IN_MESSAGE;
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'Sign-in is not yet turned on for this web address. Please continue as a guest for now.';
+    return 'Sign-in is not yet turned on for this web address. Please try Email & Password or continue as a guest.';
   }
   if (code === 'auth/network-request-failed') {
     return 'Network connection interrupted. Please check your internet and try again.';
   }
   if (message.includes('access_denied') || message.includes('verification')) {
-    return 'Google sign-in is temporarily limited while account verification is completing. Please continue as a guest for now or try again later.';
+    return 'Google sign-in is temporarily limited while account verification is completing. Please use Email & Password or continue as a guest.';
   }
-  if (message.includes('requested action is invalid')) {
-    return NATIVE_GOOGLE_SIGN_IN_MESSAGE;
-  }
-  return 'Could not sign in with Google right now. Please try again in a moment.';
+  return 'Could not complete sign-in right now. Please try again in a moment.';
 }
 
+// ---------- Google Sign-In (Web Popup + Native Android Credential Manager) ----------
 export async function signInMemberWithGoogle(): Promise<User> {
   if (isNativeAndroidApp()) {
-    const err = new Error(NATIVE_GOOGLE_SIGN_IN_MESSAGE) as Error & { code?: string };
-    err.code = 'auth/native-webview-unsupported';
-    throw err;
+    const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+    const result = await FirebaseAuthentication.signInWithGoogle({
+      skipNativeAuth: true,
+    });
+    const idToken = result.credential?.idToken;
+    if (!idToken) {
+      const err = new Error(NATIVE_GOOGLE_SIGN_IN_MESSAGE) as Error & { code?: string };
+      err.code = 'auth/native-webview-unsupported';
+      throw err;
+    }
+    const credential = GoogleAuthProvider.credential(idToken);
+    const userCredential = await signInWithCredential(auth, credential);
+    setGuestModePreference(false);
+    return userCredential.user;
   }
   const credential = await signInWithPopup(auth, googleProvider);
   setGuestModePreference(false);
   return credential.user;
 }
 
+// ---------- Email & Password Accounts (Works Everywhere: Web, Safari, Android APK) ----------
+export async function signInMemberWithEmail(email: string, password: string): Promise<User> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!EMAIL_REGEX.test(cleanEmail)) {
+    const err = new Error('Please enter a valid email address.') as Error & { code?: string };
+    err.code = 'auth/invalid-email';
+    throw err;
+  }
+  const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  setGuestModePreference(false);
+  return userCredential.user;
+}
+
+export async function createMemberAccountWithEmail(
+  displayName: string,
+  email: string,
+  password: string,
+  phone = ''
+): Promise<User> {
+  const cleanName = clip(displayName, 80);
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanPhone = clip(phone, 30);
+
+  if (cleanName.length < 2) {
+    throw new Error('Please enter your name (at least 2 characters).');
+  }
+  if (!EMAIL_REGEX.test(cleanEmail)) {
+    const err = new Error('Please enter a valid email address.') as Error & { code?: string };
+    err.code = 'auth/invalid-email';
+    throw err;
+  }
+  if (password.length < 6) {
+    const err = new Error('Please choose a password with at least 6 characters.') as Error & {
+      code?: string;
+    };
+    err.code = 'auth/weak-password';
+    throw err;
+  }
+  if (cleanPhone.length > 0 && !PHONE_REGEX.test(cleanPhone)) {
+    throw new Error('Please enter a valid phone number, or leave it blank.');
+  }
+
+  const userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  const user = userCredential.user;
+
+  await updateProfile(user, { displayName: cleanName }).catch(() => {
+    // Non-blocking: profile doc also stores displayName
+  });
+
+  await saveMemberProfile(user.uid, {
+    displayName: cleanName,
+    email: cleanEmail,
+    phone: cleanPhone,
+  }).catch(() => {
+    // Non-blocking during signup
+  });
+
+  await sendEmailVerification(user).catch(() => {
+    // User can resend verification inside their account screen
+  });
+
+  setGuestModePreference(false);
+  return user;
+}
+
+export async function sendMemberPasswordReset(email: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!EMAIL_REGEX.test(cleanEmail)) {
+    const err = new Error('Please enter a valid email address.') as Error & { code?: string };
+    err.code = 'auth/invalid-email';
+    throw err;
+  }
+  await sendPasswordResetEmail(auth, cleanEmail);
+}
+
+export async function resendMemberVerificationEmail(user: User): Promise<void> {
+  await sendEmailVerification(user);
+}
+
 export async function signOutMember(): Promise<void> {
+  if (isNativeAndroidApp()) {
+    try {
+      const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+      await FirebaseAuthentication.signOut();
+    } catch {
+      // Ignore native signOut cleanup failures
+    }
+  }
   await signOut(auth);
 }
 
@@ -569,5 +718,59 @@ export async function deleteCloudPrayerReceipt(uid: string, trackerId: string): 
     await deleteDoc(doc(db, 'users', uid, 'prayerReceipts', trackerId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ---------- Member Profile Cloud Persistence (/users/{uid}/profile/main) ----------
+export async function loadMemberProfile(uid: string): Promise<MemberProfileRecord | null> {
+  const path = `users/${uid}/profile/main`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'profile', 'main'));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    return {
+      displayName: typeof data.displayName === 'string' ? data.displayName : '',
+      email: typeof data.email === 'string' ? data.email : '',
+      phone: typeof data.phone === 'string' ? data.phone : '',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveMemberProfile(
+  uid: string,
+  input: MemberProfileRecord
+): Promise<MemberProfileRecord> {
+  const displayName = clip(input.displayName, 80);
+  const email = input.email.trim().toLowerCase().slice(0, 254);
+  const phone = clip(input.phone, 30);
+
+  if (displayName.length < 2) {
+    throw new Error('Please enter your name (at least 2 characters).');
+  }
+  if (!EMAIL_REGEX.test(email)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (phone.length > 0 && !PHONE_REGEX.test(phone)) {
+    throw new Error('Please enter a valid phone number, or leave it blank.');
+  }
+
+  const path = `users/${uid}/profile/main`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'profile', 'main'), {
+      displayName,
+      email,
+      phone,
+      updatedAt: serverTimestamp(),
+    });
+    if (auth.currentUser && auth.currentUser.uid === uid && auth.currentUser.displayName !== displayName) {
+      await updateProfile(auth.currentUser, { displayName }).catch(() => {
+        // Non-blocking
+      });
+    }
+    return { displayName, email, phone };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

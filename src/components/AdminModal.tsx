@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   BookMarked,
   Check,
@@ -12,7 +12,6 @@ import {
   Phone,
   RefreshCw,
   ShieldCheck,
-  Smartphone,
   Sun,
   Trash2,
   UserPlus,
@@ -23,15 +22,17 @@ import {
   auth,
   clearDriveAccessToken,
   FIREBASE_CONSOLE_DB_URL,
-  googleProvider,
   PRIMARY_OWNER_EMAIL,
 } from '../lib/firebase';
 import { formatFriendlyFirestoreError, isQuotaExceededError } from '../lib/firestoreErrors';
 import {
-  formatMemberAuthError,
   isNativeAndroidApp,
-  NATIVE_GOOGLE_SIGN_IN_MESSAGE,
+  loadMemberProfile,
+  resendMemberVerificationEmail,
+  saveMemberProfile,
+  signOutMember,
 } from '../lib/memberSyncService';
+import { MemberAuthForm } from './MemberAuthForm';
 import {
   addAdminMember,
   ADMIN_LIMITS,
@@ -133,6 +134,16 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
   const [error, setError] = useState<string | null>(null);
   const [isQuotaError, setIsQuotaError] = useState(false);
 
+  // Member profile state (synced to /users/{uid}/profile/main)
+  const [profileName, setProfileName] = useState('');
+  const [profilePhone, setProfilePhone] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileNotice, setProfileNotice] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
+  const [, setVerifyTick] = useState(0);
+
   // Sync Firebase Auth readiness
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
@@ -232,6 +243,30 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
     void loadDashboardData();
   }, [open, authReady, user, isAdmin, loadDashboardData]);
 
+  // Load personal profile for signed-in non-admin member
+  useEffect(() => {
+    if (!open || !authReady || !user || isAdmin) return;
+    let cancelled = false;
+    setProfileNotice(null);
+    setProfileError(null);
+    setVerifyNotice(null);
+    setProfileName(user.displayName || '');
+    loadMemberProfile(user.uid)
+      .then((profile) => {
+        if (cancelled) return;
+        if (profile) {
+          setProfileName(profile.displayName || user.displayName || '');
+          setProfilePhone(profile.phone || '');
+        }
+      })
+      .catch(() => {
+        // Silently fall back to Firebase Auth displayName
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, authReady, user, isAdmin]);
+
   // Keep editor synced when selectedId changes
   useEffect(() => {
     if (!selectedId) {
@@ -275,29 +310,68 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
   const filteredTestimonies =
     filter === 'all' ? testimonies : testimonies.filter((t) => t.status === filter);
 
-  const nativeApp = isNativeAndroidApp();
   const isAppLike = detectAppLikeMode();
-
-  const handleSignIn = async () => {
-    if (nativeApp) {
-      setError(NATIVE_GOOGLE_SIGN_IN_MESSAGE);
-      return;
-    }
-    setAuthActionLoading(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setError(formatMemberAuthError(err));
-    } finally {
-      setAuthActionLoading(false);
-    }
-  };
 
   const navigateFromAccount = (hash: string) => {
     window.location.hash = hash;
     onClose();
+  };
+
+  const handleSaveProfile = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!user || !user.email || profileSaving) return;
+    setProfileSaving(true);
+    setProfileError(null);
+    setProfileNotice(null);
+    try {
+      const saved = await saveMemberProfile(user.uid, {
+        displayName: profileName,
+        email: user.email,
+        phone: profilePhone,
+      });
+      setProfileName(saved.displayName);
+      setProfilePhone(saved.phone);
+      setProfileNotice('Your profile has been saved.');
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : formatFriendlyFirestoreError(err));
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!user || verifyBusy) return;
+    setVerifyBusy(true);
+    setVerifyNotice(null);
+    setProfileError(null);
+    try {
+      await resendMemberVerificationEmail(user);
+      setVerifyNotice('Verification link sent! Please check your inbox and spam folder.');
+    } catch {
+      setProfileError('Could not send verification email right now. Please try again shortly.');
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    if (!user || verifyBusy) return;
+    setVerifyBusy(true);
+    setVerifyNotice(null);
+    try {
+      await user.reload();
+      setUser(auth.currentUser);
+      setVerifyTick((t) => t + 1);
+      if (auth.currentUser?.emailVerified) {
+        setVerifyNotice('Your email is now verified. Thank you!');
+      } else {
+        setVerifyNotice('Still waiting for verification. Tap the link in your email first.');
+      }
+    } catch {
+      setProfileError('Could not refresh account status right now.');
+    } finally {
+      setVerifyBusy(false);
+    }
   };
 
   const handleSignOut = async () => {
@@ -305,7 +379,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
     setError(null);
     setNotice(null);
     try {
-      await signOut(auth);
+      await signOutMember();
       clearDriveAccessToken();
       setTestimonies([]);
       setPrayerRequests([]);
@@ -313,6 +387,11 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
       setPendingDevotionId(null);
       setAdmins([]);
       setIsAdmin(false);
+      setProfileName('');
+      setProfilePhone('');
+      setProfileNotice(null);
+      setProfileError(null);
+      setVerifyNotice(null);
       populateEditor(null);
     } catch (err) {
       setError(formatFriendlyFirestoreError(err));
@@ -511,87 +590,150 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
               <p className="mt-3 text-sm">Loading your account...</p>
             </div>
           ) : !user ? (
-            <div className="py-14 px-6 sm:px-10 max-w-lg mx-auto text-center">
-              <div className="mx-auto w-14 h-14 rounded-full bg-[#F3EFE6] border border-[#D4AF37]/45 flex items-center justify-center text-[#7F5E10] mb-5">
-                <UserRound className="w-6 h-6" />
+            <div className="py-10 sm:py-12 px-5 sm:px-10 max-w-md mx-auto text-center">
+              <div className="mx-auto w-12 h-12 rounded-full bg-[#F3EFE6] border border-[#D4AF37]/45 flex items-center justify-center text-[#7F5E10] mb-4">
+                <UserRound className="w-5 h-5" />
               </div>
               <h3 className="font-display text-2xl tracking-[0.04em] text-[#1C1917]">
-                Sign In to GA Fellowship
+                Fellowship Account
               </h3>
-              <p className="mt-3 text-[15px] leading-relaxed text-[#575049]">
-                Sign in with your Google account to create or access your personal fellowship
-                account and keep your saved reading progress, notes, and prayers together.
+              <p className="mt-2 mb-6 text-sm leading-relaxed text-[#575049]">
+                Sign in or create your free account to keep your profile, Bible notes, highlights,
+                and prayer records safely synced across your devices.
               </p>
 
-              {nativeApp && (
-                <div className="mt-6 border border-[#D4AF37]/50 bg-[#FFFDF7] px-4 py-3.5 text-left flex items-start gap-3">
-                  <Smartphone className="w-5 h-5 text-[#9A7418] shrink-0 mt-0.5" />
-                  <p className="text-sm leading-relaxed text-[#4A3B1B]">
-                    {NATIVE_GOOGLE_SIGN_IN_MESSAGE}
-                  </p>
-                </div>
-              )}
-
-              {error && !nativeApp && (
-                <div
-                  role="alert"
-                  className="mt-6 border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12] text-left"
-                >
-                  {error}
-                </div>
-              )}
-
-              {nativeApp ? (
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="mt-7 inline-flex items-center justify-center gap-2 px-7 py-3 text-sm font-medium tracking-[0.04em] bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] transition-colors cursor-pointer"
-                >
-                  Continue in App
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleSignIn}
-                  disabled={authActionLoading}
-                  className="mt-8 inline-flex items-center justify-center gap-2.5 px-7 py-3 text-sm font-medium tracking-[0.04em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-70"
-                >
-                  {authActionLoading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Signing In...
-                    </>
-                  ) : (
-                    'Sign In with Google'
-                  )}
-                </button>
-              )}
+              <MemberAuthForm />
             </div>
           ) : !isAdmin ? (
-            <div className="py-12 px-6 sm:px-10 max-w-lg mx-auto text-center">
-              <div className="mx-auto w-16 h-16 rounded-full overflow-hidden border-2 border-[#D4AF37]/60 bg-[#0B0A08] flex items-center justify-center text-[#EED486] font-display text-2xl shadow-sm">
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName ?? 'Member profile'}
-                    className="w-full h-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  (user.displayName?.[0] || user.email?.[0] || 'G').toUpperCase()
-                )}
+            <div className="py-10 px-5 sm:px-10 max-w-xl mx-auto">
+              <div className="text-center">
+                <div className="mx-auto w-16 h-16 rounded-full overflow-hidden border-2 border-[#D4AF37]/60 bg-[#0B0A08] flex items-center justify-center text-[#EED486] font-display text-2xl shadow-sm">
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={profileName || user.displayName || 'Member profile'}
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    ((profileName || user.displayName || user.email || 'G')[0]).toUpperCase()
+                  )}
+                </div>
+
+                <h3 className="mt-3.5 font-display text-2xl tracking-[0.04em] text-[#1C1917]">
+                  Welcome, {(profileName || user.displayName || 'Friend').split(' ')[0]}
+                </h3>
+                <p className="mt-1 text-sm text-[#6B6257] break-all">{user.email}</p>
               </div>
 
-              <h3 className="mt-4 font-display text-2xl tracking-[0.04em] text-[#1C1917]">
-                Welcome, {user.displayName?.split(' ')[0] || 'Friend'}
-              </h3>
-              <p className="mt-1 text-sm text-[#6B6257] break-all">{user.email}</p>
-              <p className="mt-4 text-[15px] leading-relaxed text-[#575049]">
-                Your personal fellowship account is active. You can continue right into today&apos;s
-                Word and stay connected with The Great Awakening Fellowship.
-              </p>
+              {/* Quiet email verification notice for newly created email/password accounts */}
+              {!user.emailVerified && (
+                <div className="mt-5 border border-[#D4AF37]/50 bg-[#FFFDF4] px-4 py-3 text-left space-y-2">
+                  <p className="text-xs leading-relaxed text-[#5C4818]">
+                    Please verify your email address using the link we sent to{' '}
+                    <span className="font-medium">{user.email}</span> so your account stays secure.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleResendVerification()}
+                      disabled={verifyBusy}
+                      className="text-xs font-medium text-[#7F5E10] hover:underline cursor-pointer disabled:opacity-60"
+                    >
+                      {verifyBusy ? 'Sending...' : 'Resend Link'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshVerification()}
+                      disabled={verifyBusy}
+                      className="text-xs font-medium text-[#1C1917] hover:underline cursor-pointer disabled:opacity-60"
+                    >
+                      I&apos;ve Verified
+                    </button>
+                  </div>
+                  {verifyNotice && <p className="text-xs text-[#166534]">{verifyNotice}</p>}
+                </div>
+              )}
 
-              <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left">
+              {/* Saved Member Profile */}
+              <form
+                onSubmit={(e) => void handleSaveProfile(e)}
+                className="mt-6 bg-[#FFFDF8] border border-[#E4DAC6] p-4 sm:p-5 space-y-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#7F5E10]">
+                    Your Saved Info
+                  </h4>
+                  <span className="text-[11px] text-[#7B7266]">Synced privately to your account</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="member-profile-name"
+                      className="block text-[11px] font-medium uppercase tracking-[0.08em] text-[#575049] mb-1"
+                    >
+                      Display Name
+                    </label>
+                    <input
+                      id="member-profile-name"
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#D5CCBC] text-[#1C1917] focus:border-[#9A7418] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="member-profile-phone"
+                      className="block text-[11px] font-medium uppercase tracking-[0.08em] text-[#575049] mb-1"
+                    >
+                      Phone Number
+                    </label>
+                    <input
+                      id="member-profile-phone"
+                      type="tel"
+                      maxLength={30}
+                      value={profilePhone}
+                      onChange={(e) => setProfilePhone(e.target.value)}
+                      placeholder="Optional"
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#D5CCBC] text-[#1C1917] focus:border-[#9A7418] outline-none"
+                    />
+                  </div>
+                </div>
+
+                {profileError && (
+                  <p role="alert" className="text-xs text-[#9A3412]">
+                    {profileError}
+                  </p>
+                )}
+                {profileNotice && (
+                  <p role="status" className="text-xs text-[#166534]">
+                    {profileNotice}
+                  </p>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={profileSaving}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium tracking-[0.04em] bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-70"
+                  >
+                    {profileSaving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" />
+                    )}
+                    <span>{profileSaving ? 'Saving...' : 'Save Info'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Quick Links */}
+              <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left">
                 <button
                   type="button"
                   onClick={() => navigateFromAccount('#daily-scripture')}
@@ -633,13 +775,13 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
               {error && (
                 <div
                   role="alert"
-                  className="mt-6 border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12] text-left"
+                  className="mt-5 border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12] text-left"
                 >
                   {error}
                 </div>
               )}
 
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
                   onClick={onClose}

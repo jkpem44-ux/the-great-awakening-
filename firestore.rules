@@ -258,7 +258,17 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['displayName', 'email', 'phone', 'updatedAt']) &&
+             data.keys().hasOnly(['displayName', 'email', 'phone', 'updatedAt']) &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+             isValidEmail(data.email) &&
+             data.phone is string && data.phone.size() <= 30 &&
+             (data.phone.size() == 0 || isValidPhone(data.phone)) &&
+             data.updatedAt == request.time;
     }
 
     function isValidHighlightColor(color) {
@@ -627,6 +637,16 @@ service cloud.firestore {
         ]) &&
         isOwner(userId);
       allow delete: if isValidId(userId) && isValidTrackerId(trackerId) && isOwner(userId);
+    }
+
+    match /users/{userId}/profile/{profileId} {
+      allow get: if isValidId(userId) && profileId == 'main' && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && profileId == 'main' && isValidUserProfile(incoming()) && isOwner(userId);
+      allow update: if isValidId(userId) && profileId == 'main' && isValidUserProfile(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'updatedAt']) &&
+        isOwner(userId);
+      allow delete: if isValidId(userId) && profileId == 'main' && isOwner(userId);
     }
   }
 }

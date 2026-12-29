@@ -118,15 +118,42 @@ jobs:
           with open(bg_path, "w", encoding="utf-8") as f:
               f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#070705</color>\n</resources>\n')
 
-          # Ensure Android launcher displays "GA Fellowship"
+          # Ensure Android launcher displays "GA Fellowship" and Web OAuth Client ID is wired for native Google Sign-In
           strings_path = os.path.join(res_dir, "values", "strings.xml")
           if os.path.exists(strings_path):
+              import json
               tree = ET.parse(strings_path)
               root = tree.getroot()
               for node in root.findall("string"):
                   if node.attrib.get("name") in ("app_name", "title_activity_main"):
                       node.text = "GA Fellowship"
+              web_client_id = ""
+              if os.path.exists("firebase-applet-config.json"):
+                  cfg = json.load(open("firebase-applet-config.json", "r", encoding="utf-8"))
+                  web_client_id = str(cfg.get("oAuthClientId") or "").strip()
+              if web_client_id:
+                  existing = None
+                  for node in root.findall("string"):
+                      if node.attrib.get("name") == "default_web_client_id":
+                          existing = node
+                          break
+                  if existing is not None:
+                      existing.text = web_client_id
+                  else:
+                      el = ET.SubElement(root, "string", {"name": "default_web_client_id"})
+                      el.text = web_client_id
               tree.write(strings_path, encoding="utf-8", xml_declaration=True)
+
+          # Enable Google Credential Manager / Play Services Auth inside @capacitor-firebase/authentication
+          vars_path = "android/variables.gradle"
+          if os.path.exists(vars_path):
+              import re
+              vtxt = open(vars_path, "r", encoding="utf-8").read()
+              if "rgcfaIncludeGoogle" in vtxt:
+                  vtxt = re.sub(r"rgcfaIncludeGoogle\s*=\s*(true|false)", "rgcfaIncludeGoogle = true", vtxt)
+              else:
+                  vtxt = re.sub(r"ext\s*\{", "ext {\n    rgcfaIncludeGoogle = true", vtxt, count=1)
+              open(vars_path, "w", encoding="utf-8").write(vtxt)
 
           # Stamp versionCode & versionName so Android treats each new APK as an upgrade
           run_num = os.environ.get("GITHUB_RUN_NUMBER", "1")
@@ -138,6 +165,19 @@ jobs:
               txt = re.sub(r'versionName\s+"[^"]+"', f'versionName "1.{run_num}"', txt, count=1)
               open(gradle_path, "w", encoding="utf-8").write(txt)
           PY
+
+      - name: Configure optional google-services.json (if provided)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -f "android/app/google-services.json" ]; then
+            echo "Using committed android/app/google-services.json"
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+            echo "Decoded google-services.json from GitHub secret"
+          else
+            echo "No google-services.json provided yet — native Google Sign-In still compiles using default_web_client_id + Credential Manager."
+          fi
 
       - name: Build Android APK (Release when keystore secrets exist, else installable Debug APK)
         id: build_apk
@@ -165,6 +205,10 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk ../GA-Fellowship.apk
           fi
           ls -lh ../GA-Fellowship.apk
+          echo "### APK Signing Fingerprint (for Firebase Android App)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          keytool -printcert -jarfile ../GA-Fellowship.apk 2>/dev/null | grep -E "SHA1:|SHA256:" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload GA-Fellowship.apk workflow artifact
         uses: actions/upload-artifact@v4

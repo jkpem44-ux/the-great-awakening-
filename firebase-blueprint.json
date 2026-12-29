@@ -581,6 +581,36 @@
         }
       },
       "required": ["trackerId", "requestId", "name", "phone", "category", "body", "snippet", "status", "removalRequested", "shareAnsweredPrayer", "removedByAdmin", "createdAtIso", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private member account profile strictly owned by a single Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "description": "Member's chosen display name.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "description": "Lowercase account email address.",
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$",
+          "maxLength": 254
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional phone number saved by the member.",
+          "maxLength": 30
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": ["displayName", "email", "phone", "updatedAt"]
     }
   },
   "firestore": {
@@ -642,7 +672,13 @@
       "schema": {
         "$ref": "#/entities/UserPrayerReceipt"
       },
-      "description": "Private synced prayer request receipts strictly readable and writable only by the owning verified Google user."
+      "description": "Private synced prayer request receipts strictly readable and writable only by the owning authenticated user."
+    },
+    "/users/{userId}/profile/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private member profile info (display name, email, optional phone) strictly readable and writable only by the owning authenticated user."
     }
   }
 }
