@@ -30,13 +30,7 @@ export function PWAInstallBanner() {
     }
   };
 
-  const subtitle = isIOS
-    ? 'Add to iPhone Home Screen'
-    : isAndroid
-      ? FELLOWSHIP_META.androidApkUrl
-        ? 'Standalone Android APK · Free'
-        : 'Android APK & Safari app'
-      : 'Free app · Works offline';
+  const subtitle = isIOS ? 'Free · Add via Safari' : 'Official App · Free Download';
 
   return (
     <aside
