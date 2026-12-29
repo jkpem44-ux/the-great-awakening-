@@ -164,6 +164,20 @@ jobs:
               txt = re.sub(r"versionCode\s+\d+", f"versionCode {run_num}", txt, count=1)
               txt = re.sub(r'versionName\s+"[^"]+"', f'versionName "1.{run_num}"', txt, count=1)
               open(gradle_path, "w", encoding="utf-8").write(txt)
+
+          # Ensure Android 13+ POST_NOTIFICATIONS permission is present and RECORD_AUDIO is never included
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              mtxt = open(manifest_path, "r", encoding="utf-8").read()
+              if "android.permission.POST_NOTIFICATIONS" not in mtxt:
+                  mtxt = mtxt.replace(
+                      "<application",
+                      '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n\n    <application',
+                      1,
+                  )
+              import re
+              mtxt = re.sub(r'\s*<uses-permission[^>]*RECORD_AUDIO[^>]*/>', "", mtxt)
+              open(manifest_path, "w", encoding="utf-8").write(mtxt)
           PY
 
       - name: Configure optional google-services.json (if provided)

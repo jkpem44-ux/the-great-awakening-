@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { User } from 'firebase/auth';
 import {
   ArrowRight,
+  BellRing,
   BookMarked,
   BookOpen,
   Calendar,
@@ -46,17 +47,24 @@ import { TestimoniesSection } from './TestimoniesSection';
 import { SeasonalGreetingStrip } from './SeasonalGreeting';
 import { ShareButton } from './ShareButton';
 import { AppUpdateBanner } from './AppUpdateBanner';
+import { FellowshipStreakCard } from './FellowshipStreakCard';
 import { NotificationSettingsCard } from './NotificationSettingsCard';
 import {
   checkForApkUpdate,
   CURRENT_APP_VERSION,
+  dismissApkUpdateVersion,
+  isApkUpdateSupported,
   type AppUpdateInfo,
 } from '../utils/appUpdates';
 import {
   attachNotificationTapListener,
+  autoPromptNotificationPermissionOnFirstLaunch,
+  enableAllRemindersWithPermission,
+  rescheduleStreakReminder,
   startWebForegroundReminderLoop,
   syncNotificationsIfEnabled,
 } from '../utils/fellowshipNotifications';
+import { recordFellowshipActivity } from '../utils/fellowshipStreak';
 
 export type AppSheetId = 'fellowship' | 'schedule' | 'testimonies' | 'message' | null;
 
@@ -172,6 +180,9 @@ export function AppHomeView({
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'error'>('idle');
+  const [showNotifPrompt, setShowNotifPrompt] = useState(false);
+  const [promptBusy, setPromptBusy] = useState(false);
+  const nativeApk = isApkUpdateSupported();
 
   const runUpdateCheck = async (manual: boolean) => {
     setUpdateStatus('checking');
@@ -220,9 +231,24 @@ export function AppHomeView({
     };
   }, []);
 
-  // Refresh upcoming phone reminders on launch & open the right section when a notification is tapped
+  // Prompt notification permission right away on launch, refresh reminders, and record visit
   useEffect(() => {
+    recordFellowshipActivity('app');
+    void rescheduleStreakReminder();
     void syncNotificationsIfEnabled();
+
+    void autoPromptNotificationPermissionOnFirstLaunch().then((outcome) => {
+      if (outcome === 'prompt-banner') {
+        try {
+          if (window.sessionStorage.getItem('ga_notif_prompt_dismissed') !== '1') {
+            setShowNotifPrompt(true);
+          }
+        } catch {
+          setShowNotifPrompt(true);
+        }
+      }
+    });
+
     const stopWebLoop = startWebForegroundReminderLoop();
     let removeTapListener: (() => void) | null = null;
     let active = true;
@@ -247,6 +273,24 @@ export function AppHomeView({
       removeTapListener?.();
     };
   }, [onChangeSheet, onNavigateHash]);
+
+  const handleAllowNotificationsFromBar = async () => {
+    setPromptBusy(true);
+    const res = await enableAllRemindersWithPermission();
+    setPromptBusy(false);
+    if (res.permission === 'granted' || res.permission === 'denied' || res.permission === 'unsupported') {
+      setShowNotifPrompt(false);
+    }
+  };
+
+  const handleDismissNotifPrompt = () => {
+    setShowNotifPrompt(false);
+    try {
+      window.sessionStorage.setItem('ga_notif_prompt_dismissed', '1');
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 60_000);
@@ -442,7 +486,11 @@ export function AppHomeView({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => onNavigateHash('#daily-scripture')}
+                  onClick={() => {
+                    recordFellowshipActivity('scripture');
+                    void rescheduleStreakReminder();
+                    onNavigateHash('#daily-scripture');
+                  }}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#1C1917] text-[#FAF5E9] hover:bg-[#322C25] text-xs font-medium tracking-[0.04em] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <span>Read Verse</span>
@@ -450,9 +498,11 @@ export function AppHomeView({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    onNavigateHash(`#bible?ref=${encodeURIComponent(todaysScripture.verse.ref)}`)
-                  }
+                  onClick={() => {
+                    recordFellowshipActivity('bible');
+                    void rescheduleStreakReminder();
+                    onNavigateHash(`#bible?ref=${encodeURIComponent(todaysScripture.verse.ref)}`);
+                  }}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-[#D4AF37]/50 bg-[#FBF7EC] text-[#7F5E10] hover:bg-[#F3E9CF] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <BookMarked className="w-3.5 h-3.5" />
@@ -463,19 +513,77 @@ export function AppHomeView({
           </div>
         </section>
 
-        {/* Live Update Notification Banner (appears when a newer GA-Fellowship.apk is published) */}
+        {/* One-tap Notification Permission Bar (browsers / first run before OS permission is decided) */}
+        {showNotifPrompt && (
+          <section
+            aria-label="Enable notifications"
+            className="rounded-2xl border border-[#D4AF37]/55 text-[#FAF5E9] px-4 py-3.5 shadow-[0_10px_24px_rgba(7,7,5,0.18)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            style={{ background: 'linear-gradient(135deg, #1E170A 0%, #0E0B06 100%)' }}
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <span className="w-9 h-9 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/50 flex items-center justify-center shrink-0">
+                <BellRing className="w-4 h-4 text-[#EED486]" />
+              </span>
+              <div className="min-w-0">
+                <p className="font-display text-sm tracking-[0.03em] text-white">
+                  Turn on Fellowship Reminders?
+                </p>
+                <p className="text-xs text-[#D5CCB8] leading-relaxed">
+                  Daily Scripture, 30-min gathering alerts &amp; 20-hour streak reminders.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={promptBusy}
+                onClick={() => void handleAllowNotificationsFromBar()}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] active:scale-[0.97] text-xs font-semibold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                {promptBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                <span>Allow</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Not now"
+                onClick={handleDismissNotifPrompt}
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full border border-white/20 text-[#CFC7B6] hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Live Update Notification Banner (native Android APK only; disappears once updated or dismissed) */}
         {updateInfo?.hasUpdate && !updateBannerDismissed && (
           <AppUpdateBanner
             updateInfo={updateInfo}
-            onDismiss={() => setUpdateBannerDismissed(true)}
+            onDismiss={() => {
+              dismissApkUpdateVersion(updateInfo.latestVersion);
+              setUpdateBannerDismissed(true);
+            }}
           />
         )}
+
+        {/* Joyful Fellowship Streak Card */}
+        <FellowshipStreakCard
+          onKeepStreakGoing={() => {
+            recordFellowshipActivity('scripture');
+            void rescheduleStreakReminder();
+            onNavigateHash('#daily-scripture');
+          }}
+        />
 
         {/* 3. Primary 2×2 Decorative App Hub Tiles */}
         <section aria-label="Main fellowship tools" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <button
             type="button"
-            onClick={() => onNavigateHash('#bible')}
+            onClick={() => {
+              recordFellowshipActivity('bible');
+              void rescheduleStreakReminder();
+              onNavigateHash('#bible');
+            }}
             className="group relative text-left rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#C59F2B] p-4 sm:p-5 shadow-[0_6px_18px_rgba(28,25,23,0.05)] transition-all active:scale-[0.98] cursor-pointer overflow-hidden"
           >
             <div
@@ -496,7 +604,11 @@ export function AppHomeView({
 
           <button
             type="button"
-            onClick={() => onNavigateHash('#prayer-request')}
+            onClick={() => {
+              recordFellowshipActivity('prayer');
+              void rescheduleStreakReminder();
+              onNavigateHash('#prayer-request');
+            }}
             className="group relative text-left rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#C59F2B] p-4 sm:p-5 shadow-[0_6px_18px_rgba(28,25,23,0.05)] transition-all active:scale-[0.98] cursor-pointer overflow-hidden"
           >
             <div
@@ -848,12 +960,16 @@ export function AppHomeView({
               {updateStatus === 'checking'
                 ? 'Checking...'
                 : updateStatus === 'latest'
-                  ? `v${CURRENT_APP_VERSION} · Up to date`
+                  ? nativeApk
+                    ? `v${CURRENT_APP_VERSION} · Up to date`
+                    : 'Up to date'
                   : updateStatus === 'available' && updateInfo?.latestVersion
                     ? `Update v${updateInfo.latestVersion} Ready`
                     : updateStatus === 'error'
                       ? 'Could not check (offline?)'
-                      : `v${CURRENT_APP_VERSION} · Check Updates`}
+                      : nativeApk
+                        ? `v${CURRENT_APP_VERSION} · Check Updates`
+                        : 'Check Updates'}
             </span>
           </button>
           <button

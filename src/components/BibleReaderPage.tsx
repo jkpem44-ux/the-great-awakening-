@@ -62,6 +62,13 @@ import {
   shareOrDownloadScriptureImage,
 } from '../utils/renderScriptureImage';
 import {
+  preloadBibleVoices,
+  speakNaturalVerses,
+  stopNaturalSpeech,
+} from '../utils/bibleVoice';
+import { recordFellowshipActivity } from '../utils/fellowshipStreak';
+import { rescheduleStreakReminder } from '../utils/fellowshipNotifications';
+import {
   fetchBibleChapter,
   fetchChapterCommentary,
   fetchChapterCrossReferences,
@@ -251,13 +258,19 @@ export function BibleReaderPage({
     };
   }, [iosPreview]);
 
+  useEffect(() => {
+    preloadBibleVoices();
+    recordFellowshipActivity('bible');
+    void rescheduleStreakReminder();
+  }, [location.book, location.chapter]);
+
   // Cancel any ongoing Audio Bible narration when chapter, version, or page changes
   useEffect(() => {
     if (!speechSupported) return;
-    window.speechSynthesis.cancel();
+    stopNaturalSpeech();
     setIsSpeaking(false);
     return () => {
-      window.speechSynthesis.cancel();
+      stopNaturalSpeech();
     };
   }, [speechSupported, location.book, location.chapter, version.id, section]);
 
@@ -951,22 +964,20 @@ export function BibleReaderPage({
       return;
     }
     if (isSpeaking) {
-      window.speechSynthesis.cancel();
+      stopNaturalSpeech();
       setIsSpeaking(false);
       return;
     }
     if (!chapterData || chapterData.verses.length === 0) return;
 
-    const spokenText = `${location.book}, chapter ${location.chapter}. ${chapterData.verses
-      .map((v) => v.text)
-      .join(' ')}`;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(spokenText);
-    utterance.rate = 0.94;
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
-    setIsSpeaking(true);
-    window.speechSynthesis.speak(utterance);
+    speakNaturalVerses(`${location.book}, chapter ${location.chapter}.`, chapterData.verses, {
+      onStart: () => setIsSpeaking(true),
+      onEnd: () => setIsSpeaking(false),
+      onError: () => {
+        setIsSpeaking(false);
+        showToast('Could not play audio reading on this device right now.');
+      },
+    });
   };
 
   const totalHighlights = Object.keys(store.highlights).length;

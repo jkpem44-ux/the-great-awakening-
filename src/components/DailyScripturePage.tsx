@@ -43,6 +43,13 @@ import {
   shareOrDownloadScriptureImage,
 } from '../utils/renderScriptureImage';
 import {
+  preloadBibleVoices,
+  speakNaturalText,
+  stopNaturalSpeech,
+} from '../utils/bibleVoice';
+import { recordFellowshipActivity } from '../utils/fellowshipStreak';
+import { rescheduleStreakReminder } from '../utils/fellowshipNotifications';
+import {
   buildVerseDeepLinkUrl,
   getPublicSiteBaseUrl,
   WEEKLY_BACKDROPS,
@@ -161,11 +168,19 @@ export function DailyScripturePage({
   const effectiveOffset = isAdmin ? Math.min(0, adminOffset) : 0;
 
   useEffect(() => {
+    preloadBibleVoices();
+    if (effectiveOffset === 0) {
+      recordFellowshipActivity('scripture');
+      void rescheduleStreakReminder();
+    }
+  }, [effectiveOffset]);
+
+  useEffect(() => {
     if (!speechSupported) return;
-    window.speechSynthesis.cancel();
+    stopNaturalSpeech();
     setIsSpeaking(false);
     return () => {
-      window.speechSynthesis.cancel();
+      stopNaturalSpeech();
     };
   }, [speechSupported, effectiveOffset, selectedVersionId]);
 
@@ -521,19 +536,15 @@ export function DailyScripturePage({
                   type="button"
                   onClick={() => {
                     if (isSpeaking) {
-                      window.speechSynthesis.cancel();
+                      stopNaturalSpeech();
                       setIsSpeaking(false);
                       return;
                     }
-                    window.speechSynthesis.cancel();
-                    const utterance = new SpeechSynthesisUtterance(
-                      `Daily Scripture, ${verse.ref}. ${displayText}`
-                    );
-                    utterance.rate = 0.94;
-                    utterance.onend = () => setIsSpeaking(false);
-                    utterance.onerror = () => setIsSpeaking(false);
-                    setIsSpeaking(true);
-                    window.speechSynthesis.speak(utterance);
+                    speakNaturalText(`Daily Scripture, ${verse.ref}. ${displayText}`, {
+                      onStart: () => setIsSpeaking(true),
+                      onEnd: () => setIsSpeaking(false),
+                      onError: () => setIsSpeaking(false),
+                    });
                   }}
                   aria-pressed={isSpeaking}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs tracking-[0.06em] border transition-colors cursor-pointer ${

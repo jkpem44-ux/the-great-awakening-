@@ -1,26 +1,33 @@
 import { Capacitor } from '@capacitor/core';
 import { FELLOWSHIP_META, FELLOWSHIP_SCHEDULE } from '../data/fellowshipData';
 import { getTodaysDailyScripture } from '../data/dailyVerses';
+import { getLastActivityTimestamp, getStreakSnapshot } from './fellowshipStreak';
 import { getNextFellowshipOccurrence } from './timezone';
 
 const PREFS_KEY = 'ga_notification_prefs_v1';
+const AUTO_PROMPTED_KEY = 'ga_notif_auto_prompted_v1';
+const PREFS_EVENT = 'ga-notification-prefs-updated';
 const CHANNEL_ID = 'ga_fellowship_reminders';
 const DAILY_IDS = [1001, 1002, 1003, 1004, 1005, 1006, 1007];
 const GATHERING_IDS = [
   2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015,
 ];
+const STREAK_ID = 3001;
 const TEST_ID = 9001;
+const TWENTY_HOURS_MS = 20 * 60 * 60 * 1000;
 
 export interface NotificationPrefs {
   dailyVerseEnabled: boolean;
   dailyVerseTime: string; // "HH:MM" in 24h local phone time
   gatheringReminderEnabled: boolean;
+  streakReminderEnabled: boolean;
 }
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   dailyVerseEnabled: false,
   dailyVerseTime: '07:00',
   gatheringReminderEnabled: false,
+  streakReminderEnabled: false,
 };
 
 export function isNativeNotificationPlatform(): boolean {
@@ -49,6 +56,10 @@ export function loadNotificationPrefs(): NotificationPrefs {
       dailyVerseEnabled: Boolean(parsed.dailyVerseEnabled),
       dailyVerseTime: time,
       gatheringReminderEnabled: Boolean(parsed.gatheringReminderEnabled),
+      streakReminderEnabled:
+        typeof parsed.streakReminderEnabled === 'boolean'
+          ? parsed.streakReminderEnabled
+          : Boolean(parsed.dailyVerseEnabled || parsed.gatheringReminderEnabled),
     };
   } catch {
     return DEFAULT_NOTIFICATION_PREFS;
@@ -59,9 +70,29 @@ export function saveNotificationPrefs(prefs: NotificationPrefs): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    window.dispatchEvent(new CustomEvent<NotificationPrefs>(PREFS_EVENT, { detail: prefs }));
   } catch {
     // ignore storage errors
   }
+}
+
+export function subscribeNotificationPrefsChange(
+  cb: (prefs: NotificationPrefs) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = (ev: Event) => {
+    const custom = ev as CustomEvent<NotificationPrefs>;
+    cb(custom.detail ?? loadNotificationPrefs());
+  };
+  window.addEventListener(PREFS_EVENT, handler);
+  return () => window.removeEventListener(PREFS_EVENT, handler);
+}
+
+export function formatTime12Hour(hhmm: string): string {
+  const { hour, minute } = parseTime(hhmm);
+  const period = hour >= 12 ? 'PM' : 'AM';
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${h12}:${String(minute).padStart(2, '0')} ${period}`;
 }
 
 function parseTime(hhmm: string): { hour: number; minute: number } {
@@ -79,13 +110,31 @@ function truncateText(text: string, maxLen: number): string {
   return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
 }
 
+export async function getNotificationPermissionState(): Promise<
+  'granted' | 'denied' | 'default' | 'unsupported'
+> {
+  if (isNativeNotificationPlatform()) {
+    try {
+      const { LocalNotifications } = await import('@capacitor/local-notifications');
+      const perm = await LocalNotifications.checkPermissions();
+      if (perm.display === 'granted') return 'granted';
+      if (perm.display === 'denied') return 'denied';
+      return 'default';
+    } catch {
+      return 'unsupported';
+    }
+  }
+  if (!isWebNotificationSupported()) return 'unsupported';
+  return Notification.permission;
+}
+
 async function ensureNativeChannel() {
   const { LocalNotifications } = await import('@capacitor/local-notifications');
   try {
     await LocalNotifications.createChannel({
       id: CHANNEL_ID,
       name: 'GA Fellowship Reminders',
-      description: 'Daily Scripture uploads and 30-minute fellowship gathering alerts',
+      description: 'Daily Scripture, 30-minute fellowship alerts, and 20-hour streak reminders',
       importance: 4,
       visibility: 1,
       vibration: true,
@@ -98,12 +147,26 @@ async function ensureNativeChannel() {
 
 async function cancelManagedNativeNotifications() {
   const { LocalNotifications } = await import('@capacitor/local-notifications');
-  const ids = [...DAILY_IDS, ...GATHERING_IDS].map((id) => ({ id }));
+  const ids = [...DAILY_IDS, ...GATHERING_IDS, STREAK_ID].map((id) => ({ id }));
   try {
     await LocalNotifications.cancel({ notifications: ids });
   } catch {
     // ignore if none pending
   }
+}
+
+function buildStreakReminderMessage() {
+  const snap = getStreakSnapshot();
+  if (snap.currentStreak > 0) {
+    return {
+      title: `Keep your ${snap.currentStreak}-day streak glowing!`,
+      body: `It's been 20 hours since your last visit. Take 1 quiet minute to read today's Scripture and keep your flame alive.`,
+    };
+  }
+  return {
+    title: 'A fresh word is waiting for you',
+    body: `Take a quiet moment in ${FELLOWSHIP_META.appShortName} today to read Scripture, pray, and begin a new streak!`,
+  };
 }
 
 export interface SyncNotificationsResult {
@@ -117,12 +180,14 @@ export interface SyncNotificationsResult {
  * Requests permission if needed, saves preferences, and schedules:
  * - Next 7 mornings of Daily Scripture notifications at the user's chosen time
  * - Next 14 days of 30-minute reminders before every fellowship gathering
+ * - A 20-hour inactivity reminder to protect the user's streak
  */
 export async function applyNotificationPrefs(
   prefs: NotificationPrefs,
   requestPermission = true
 ): Promise<SyncNotificationsResult> {
-  const anyEnabled = prefs.dailyVerseEnabled || prefs.gatheringReminderEnabled;
+  const anyEnabled =
+    prefs.dailyVerseEnabled || prefs.gatheringReminderEnabled || prefs.streakReminderEnabled;
 
   // ---------- Native Android APK (@capacitor/local-notifications) ----------
   if (isNativeNotificationPlatform()) {
@@ -136,7 +201,7 @@ export async function applyNotificationPrefs(
           ok: true,
           permission: 'granted',
           scheduledCount: 0,
-          message: 'Phone reminders turned off.',
+          message: 'All reminders turned off.',
         };
       }
 
@@ -150,7 +215,7 @@ export async function applyNotificationPrefs(
           permission: 'denied',
           scheduledCount: 0,
           message:
-            'Notifications are blocked. Open your phone Settings → Apps → GA Fellowship → Notifications to allow them.',
+            'Notifications are blocked. Open phone Settings → Apps → GA Fellowship → Notifications to allow them.',
         };
       }
 
@@ -179,7 +244,7 @@ export async function applyNotificationPrefs(
             0,
             0
           );
-          if (target.getTime() <= now.getTime() + 15_000) continue;
+          if (target.getTime() <= now.getTime() + 10_000) continue;
           const scripture = getTodaysDailyScripture(target);
           notifications.push({
             id: DAILY_IDS[offset],
@@ -200,9 +265,12 @@ export async function applyNotificationPrefs(
             const probeNow = new Date(now.getTime() + weekOffset * 86_400_000);
             const { start } = getNextFellowshipOccurrence(item.dayIndex, probeNow);
             const remindAt = new Date(start.getTime() - 30 * 60 * 1000);
-            if (remindAt.getTime() <= now.getTime() + 15_000) continue;
-            // Avoid duplicates if week loop collides
-            if (notifications.some((n) => Math.abs(n.schedule.at.getTime() - remindAt.getTime()) < 60_000)) {
+            if (remindAt.getTime() <= now.getTime() + 10_000) continue;
+            if (
+              notifications.some(
+                (n) => Math.abs(n.schedule.at.getTime() - remindAt.getTime()) < 60_000
+              )
+            ) {
               continue;
             }
             notifications.push({
@@ -220,6 +288,20 @@ export async function applyNotificationPrefs(
         }
       }
 
+      if (prefs.streakReminderEnabled) {
+        const lastAt = getLastActivityTimestamp() || now.getTime();
+        const remindAt = new Date(Math.max(lastAt + TWENTY_HOURS_MS, now.getTime() + 60_000));
+        const copy = buildStreakReminderMessage();
+        notifications.push({
+          id: STREAK_ID,
+          title: copy.title,
+          body: copy.body,
+          channelId: CHANNEL_ID,
+          schedule: { at: remindAt, allowWhileIdle: true },
+          extra: { targetHash: '#daily-scripture' },
+        });
+      }
+
       if (notifications.length > 0) {
         await LocalNotifications.schedule({ notifications });
       }
@@ -228,17 +310,16 @@ export async function applyNotificationPrefs(
         ok: true,
         permission: 'granted',
         scheduledCount: notifications.length,
-        message:
-          notifications.length > 0
-            ? `${notifications.length} phone reminders scheduled automatically.`
-            : 'Reminders enabled.',
+        message: prefs.dailyVerseEnabled
+          ? `Saved! Daily Scripture set for ${formatTime12Hour(prefs.dailyVerseTime)} (${notifications.length} alerts scheduled).`
+          : `Saved! ${notifications.length} phone reminders scheduled.`,
       };
     } catch {
       return {
         ok: false,
         permission: 'denied',
         scheduledCount: 0,
-        message: 'Could not schedule phone notifications right now. Please try again.',
+        message: 'Could not update phone reminders right now. Please try again.',
       };
     }
   }
@@ -264,7 +345,7 @@ export async function applyNotificationPrefs(
       permission: 'unsupported',
       scheduledCount: 0,
       message:
-        'This browser cannot send system alerts. Download GA Fellowship on Android for full background phone notifications.',
+        'This browser cannot show system alerts. Install GA Fellowship on Android for full background phone reminders.',
     };
   }
 
@@ -278,7 +359,7 @@ export async function applyNotificationPrefs(
       ok: false,
       permission: 'denied',
       scheduledCount: 0,
-      message: 'Notifications are blocked in your browser settings. Please allow notifications to receive alerts.',
+      message: 'Notifications are blocked in your browser settings. Please allow them to receive alerts.',
     };
   }
 
@@ -287,18 +368,121 @@ export async function applyNotificationPrefs(
     ok: true,
     permission: 'granted',
     scheduledCount: 1,
-    message:
-      'Browser alerts turned on! For guaranteed background reminders when the app is closed, use the Android app.',
+    message: prefs.dailyVerseEnabled
+      ? `Saved! Daily Scripture set for ${formatTime12Hour(prefs.dailyVerseTime)}.`
+      : 'Saved! Browser reminders are turned on.',
   };
 }
 
 /**
- * Quietly refreshes upcoming 7-day verse & 14-day gathering schedules on app launch
- * if the user has previously enabled reminders.
+ * Called by the one-tap permission bar or first-launch native prompt to grant permission
+ * and automatically turn on Daily Scripture, 30-min Fellowship, and 20-hour Streak reminders.
+ */
+export async function enableAllRemindersWithPermission(): Promise<SyncNotificationsResult> {
+  const current = loadNotificationPrefs();
+  return applyNotificationPrefs(
+    {
+      dailyVerseEnabled: true,
+      dailyVerseTime: current.dailyVerseTime || '07:00',
+      gatheringReminderEnabled: true,
+      streakReminderEnabled: true,
+    },
+    true
+  );
+}
+
+/**
+ * On Android APK, immediately prompts the user for notification permission right on first launch
+ * so they don't have to scroll down looking for a switch. On web, returns 'prompt-banner' if
+ * permission hasn't been decided yet (browsers require a user tap for the native prompt).
+ */
+export async function autoPromptNotificationPermissionOnFirstLaunch(): Promise<
+  'granted' | 'denied' | 'prompt-banner' | 'skip'
+> {
+  if (typeof window === 'undefined') return 'skip';
+
+  const state = await getNotificationPermissionState();
+  if (state === 'granted') {
+    // If permission was already granted manually in OS settings on first run, enable defaults once
+    try {
+      if (!window.localStorage.getItem(AUTO_PROMPTED_KEY)) {
+        window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
+        const current = loadNotificationPrefs();
+        if (
+          !current.dailyVerseEnabled &&
+          !current.gatheringReminderEnabled &&
+          !current.streakReminderEnabled
+        ) {
+          await enableAllRemindersWithPermission();
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return 'granted';
+  }
+  if (state === 'denied' || state === 'unsupported') return 'skip';
+
+  // On Android APK, ask immediately once on launch!
+  if (isNativeNotificationPlatform()) {
+    try {
+      if (window.localStorage.getItem(AUTO_PROMPTED_KEY) === '1') {
+        return 'prompt-banner';
+      }
+      window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
+    } catch {
+      // continue
+    }
+    const res = await enableAllRemindersWithPermission();
+    return res.permission === 'granted' ? 'granted' : 'denied';
+  }
+
+  // On web / iPhone Safari, show the clean top 1-tap Allow Notifications prompt
+  return 'prompt-banner';
+}
+
+/**
+ * Silently resets only the 20-hour streak inactivity alert whenever the user visits
+ * or reads inside the app (so active readers are never nudged prematurely).
+ */
+export async function rescheduleStreakReminder(): Promise<void> {
+  if (!isNativeNotificationPlatform()) return;
+  const prefs = loadNotificationPrefs();
+  if (!prefs.streakReminderEnabled) return;
+  try {
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') return;
+    await ensureNativeChannel();
+    await LocalNotifications.cancel({ notifications: [{ id: STREAK_ID }] }).catch(() => {});
+    const remindAt = new Date(Date.now() + TWENTY_HOURS_MS);
+    const copy = buildStreakReminderMessage();
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: STREAK_ID,
+          title: copy.title,
+          body: copy.body,
+          channelId: CHANNEL_ID,
+          schedule: { at: remindAt, allowWhileIdle: true },
+          extra: { targetHash: '#daily-scripture' },
+        },
+      ],
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+/**
+ * Quietly refreshes upcoming 7-day verse, 14-day gathering & 20-hour streak schedules
+ * on app launch if the user has previously enabled reminders.
  */
 export async function syncNotificationsIfEnabled(): Promise<void> {
   const prefs = loadNotificationPrefs();
-  if (!prefs.dailyVerseEnabled && !prefs.gatheringReminderEnabled) return;
+  if (!prefs.dailyVerseEnabled && !prefs.gatheringReminderEnabled && !prefs.streakReminderEnabled) {
+    return;
+  }
   if (!isNativeNotificationPlatform()) return;
   await applyNotificationPrefs(prefs, false);
 }
@@ -330,14 +514,14 @@ export async function sendTestNotification(): Promise<{ ok: boolean; message: st
             title: `${FELLOWSHIP_META.appShortName} · Test Alert`,
             body: `Alerts are working! Today's verse: ${scripture.verse.ref}`,
             channelId: CHANNEL_ID,
-            schedule: { at: new Date(Date.now() + 1500), allowWhileIdle: true },
+            schedule: { at: new Date(Date.now() + 1200), allowWhileIdle: true },
             extra: { targetHash: '#daily-scripture' },
           },
         ],
       });
       return {
         ok: true,
-        message: 'Test alert sent! Watch your notification bar in a second.',
+        message: 'Test alert sent! Check your notification bar in a second.',
       };
     } catch {
       return {
@@ -387,13 +571,14 @@ export async function sendTestNotification(): Promise<{ ok: boolean; message: st
 
 /**
  * Fires web/PWA notifications while the app tab is open so web users also receive
- * Daily Scripture and 30-minute fellowship reminders (deduplicated per day/session).
+ * Daily Scripture, 30-minute fellowship alerts, and 20-hour streak-saver reminders.
  */
 export function startWebForegroundReminderLoop(): () => void {
   if (isNativeNotificationPlatform() || !isWebNotificationSupported()) return () => {};
 
   const LAST_VERSE_KEY = 'ga_last_web_verse_alert';
   const LAST_GATHERING_KEY = 'ga_last_web_gathering_alert';
+  const LAST_STREAK_KEY = 'ga_last_web_streak_alert';
 
   const fire = async (title: string, body: string) => {
     try {
@@ -453,6 +638,18 @@ export function startWebForegroundReminderLoop(): () => void {
             );
           }
           break;
+        }
+      }
+    }
+
+    if (prefs.streakReminderEnabled) {
+      const lastAt = getLastActivityTimestamp();
+      if (lastAt > 0 && now.getTime() - lastAt >= TWENTY_HOURS_MS) {
+        const todayKey = now.toISOString().slice(0, 10);
+        if (window.localStorage.getItem(LAST_STREAK_KEY) !== todayKey) {
+          window.localStorage.setItem(LAST_STREAK_KEY, todayKey);
+          const copy = buildStreakReminderMessage();
+          void fire(copy.title, copy.body);
         }
       }
     }
