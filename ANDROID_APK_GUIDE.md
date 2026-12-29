@@ -13,27 +13,28 @@ Your project is now set up with **Capacitor** so GitHub automatically builds a *
 3. You’ll see **“Build GA Fellowship Android APK”** running automatically (takes ~3–5 minutes).
 4. Once it turns green, open your repository’s **Releases** page — **`GA-Fellowship.apk`** is published under the **`latest`** release!
 
-Your permanent direct download link will look like this:
+Your permanent direct download link is:
 
 ```text
-https://github.com/<YOUR-GITHUB-USERNAME>/<YOUR-REPO-NAME>/releases/latest/download/GA-Fellowship.apk
+https://github.com/jkpem44-ux/the-great-awakening-/releases/latest/download/GA-Fellowship.apk
 ```
 
-Every time you push future updates to GitHub, that same download link automatically serves the newest `GA-Fellowship.apk`.
+Every time you push future updates to GitHub (`main`), that same download link automatically serves the newest `GA-Fellowship.apk`.
 
 ---
 
-## 2. Connect the Website’s “Download APK” Button
+## 2. Website “Download APK” Button (Already Connected!)
 
-In **Cloudflare Workers** (your website’s environment variables / build settings), add:
+The website’s **Download APK** button is already wired straight to:
 
 ```text
-VITE_ANDROID_APK_URL=https://github.com/<YOUR-GITHUB-USERNAME>/<YOUR-REPO-NAME>/releases/latest/download/GA-Fellowship.apk
+https://github.com/jkpem44-ux/the-great-awakening-/releases/latest/download/GA-Fellowship.apk
 ```
 
-Trigger a fresh website build/deploy. From then on, Android visitors who tap **Download APK** on your website download **`GA-Fellowship.apk`** directly—just like Vidmate!
+You **do not** need to add any environment variable in Cloudflare Workers or AI Studio.
 
-*(If you ever download the `.apk` file and prefer hosting it on Cloudflare instead, you can also place it at `public/downloads/GA-Fellowship.apk` and set `VITE_ANDROID_APK_URL=/downloads/GA-Fellowship.apk`.)*
+> **Important visibility check:** Make sure your GitHub repository (`jkpem44-ux/the-great-awakening-`) is set to **Public** so visitors can download `GA-Fellowship.apk` directly without needing a GitHub account.  
+> If you prefer keeping the repository **Private**, download the `.apk` once from **Releases**, place it at `public/downloads/GA-Fellowship.apk`, and update `androidApkUrl` in `src/data/fellowshipData.ts` to `/downloads/GA-Fellowship.apk`.
 
 ---
 
