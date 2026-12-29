@@ -210,34 +210,57 @@ jobs:
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(command -v apksigner || ls "$SDK_DIR"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
-          FP_OUT=""
+          RAW_FP=""
+          if [ -f "$HOME/.android/debug.keystore" ]; then
+            RAW_FP="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android 2>&1 || true)"
+          fi
           if [ -n "$APKSIGNER" ] && [ -f "GA-Fellowship.apk" ]; then
-            FP_OUT="$("$APKSIGNER" verify --print-certs GA-Fellowship.apk 2>/dev/null | grep -E "SHA-1 digest:|SHA-256 digest:" || true)"
+            APKSIG_OUT="$("$APKSIGNER" verify --print-certs GA-Fellowship.apk 2>&1 || true)"
+            RAW_FP="$RAW_FP
+          $APKSIG_OUT"
           fi
-          if [ -z "$FP_OUT" ] && [ -f "$HOME/.android/debug.keystore" ]; then
-            FP_OUT="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android 2>/dev/null | grep -E "SHA1:|SHA256:" || true)"
+          if [ -f "GA-Fellowship.apk" ]; then
+            JAR_OUT="$(keytool -printcert -jarfile GA-Fellowship.apk 2>&1 || true)"
+            RAW_FP="$RAW_FP
+          $JAR_OUT"
           fi
-          if [ -z "$FP_OUT" ] && [ -f "GA-Fellowship.apk" ]; then
-            FP_OUT="$(keytool -printcert -jarfile GA-Fellowship.apk 2>/dev/null | grep -E "SHA1:|SHA256:" || true)"
-          fi
-          # Convert apksigner lowercase hex into colon-separated uppercase SHA-1/SHA-256 if needed
-          FORMATTED="$(echo "$FP_OUT" | python3 - <<'PY'
-          import sys, re
-          for line in sys.stdin:
+
+          FORMATTED="$(RAW_FP="$RAW_FP" python3 - <<'PY'
+          import os, re
+          raw = os.environ.get("RAW_FP", "")
+          sha1 = None
+          sha256 = None
+          for line in raw.splitlines():
               line = line.strip()
-              m = re.match(r"Signer #\d+ certificate (SHA-1|SHA-256) digest:\s*([0-9a-fA-F]+)", line)
-              if m:
-                  label = "SHA1" if m.group(1) == "SHA-1" else "SHA256"
-                  hexstr = m.group(2).upper()
-                  colon = ":".join(hexstr[i:i+2] for i in range(0, len(hexstr), 2))
-                  print(f"{label}: {colon}")
-              elif line:
-                  print(line)
+              m1 = re.search(r"SHA1:\s*([0-9A-Fa-f:]{40,})", line)
+              if m1 and not sha1:
+                  sha1 = m1.group(1).upper()
+              m2 = re.search(r"SHA256:\s*([0-9A-Fa-f:]{60,})", line)
+              if m2 and not sha256:
+                  sha256 = m2.group(1).upper()
+              ma1 = re.search(r"SHA-1 digest:\s*([0-9A-Fa-f]{40})", line)
+              if ma1 and not sha1:
+                  h = ma1.group(1).upper()
+                  sha1 = ":".join(h[i:i+2] for i in range(0, len(h), 2))
+              ma2 = re.search(r"SHA-256 digest:\s*([0-9A-Fa-f]{64})", line)
+              if ma2 and not sha256:
+                  h = ma2.group(1).upper()
+                  sha256 = ":".join(h[i:i+2] for i in range(0, len(h), 2))
+          if sha1:
+              print(f"SHA1: {sha1}")
+          if sha256:
+              print(f"SHA256: {sha256}")
           PY
           )"
+
           echo "========================================================"
           echo "Package name: org.greatawakeningfellowship.app"
-          echo "$FORMATTED"
+          if [ -n "$FORMATTED" ]; then
+            echo "$FORMATTED"
+          else
+            echo "Debug output:"
+            echo "$RAW_FP" | head -n 40
+          fi
           echo "========================================================"
           {
             echo "### APK Signing Fingerprint (for Firebase Android App)"
@@ -248,7 +271,7 @@ jobs:
             if [ -n "$FORMATTED" ]; then
               echo "$FORMATTED"
             else
-              echo "Could not read signing certificate automatically."
+              echo "$RAW_FP" | head -n 25
             fi
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
