@@ -31,6 +31,10 @@ export const FELLOWSHIP_META = {
   fullTitle: 'The Great Awakening Fellowship',
   shortTitle: 'Great Awakening',
   appShortName: 'GA Fellowship',
+  androidApkUrl: String(
+    (import.meta.env as Record<string, string | undefined>).VITE_ANDROID_APK_URL ?? ''
+  ).trim(),
+  androidApkFilename: 'GA-Fellowship.apk',
   year: CURRENT_YEAR,
   motto: ['Arise', 'Revive', 'Impact'],
   scriptureQuote: 'I will pour out my Spirit on all people...',

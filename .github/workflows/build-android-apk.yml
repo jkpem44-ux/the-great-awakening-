@@ -1,0 +1,164 @@
+name: Build GA Fellowship Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build & Publish GA-Fellowship.apk
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 (required by Capacitor 9 CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Java 21 (required by Capacitor 9 Android)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 37
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;36.0.0" || sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Install npm dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build web assets into dist/
+        run: npm run build
+
+      - name: Scaffold & sync Capacitor Android project
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Apply official GA Fellowship app name & icons
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, sys, xml.etree.ElementTree as ET
+          try:
+              from PIL import Image
+          except ImportError:
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "pillow"])
+              from PIL import Image
+
+          res_dir = "android/app/src/main/res"
+          icon_any = Image.open("public/pwa-512x512.png").convert("RGBA")
+          icon_mask = Image.open("public/pwa-maskable-512x512.png").convert("RGBA")
+
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          fg_densities = {
+              "mipmap-mdpi": 108,
+              "mipmap-hdpi": 162,
+              "mipmap-xhdpi": 216,
+              "mipmap-xxhdpi": 324,
+              "mipmap-xxxhdpi": 432,
+          }
+
+          for folder, size in densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              icon_any.resize((size, size), Image.Resampling.LANCZOS).save(
+                  os.path.join(out_dir, "ic_launcher.png")
+              )
+              icon_any.resize((size, size), Image.Resampling.LANCZOS).save(
+                  os.path.join(out_dir, "ic_launcher_round.png")
+              )
+
+          for folder, size in fg_densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              icon_mask.resize((size, size), Image.Resampling.LANCZOS).save(
+                  os.path.join(out_dir, "ic_launcher_foreground.png")
+              )
+
+          # Set adaptive icon background to obsidian #070705
+          bg_path = os.path.join(res_dir, "values", "ic_launcher_background.xml")
+          os.makedirs(os.path.dirname(bg_path), exist_ok=True)
+          with open(bg_path, "w", encoding="utf-8") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#070705</color>\n</resources>\n')
+
+          # Ensure Android launcher displays "GA Fellowship"
+          strings_path = os.path.join(res_dir, "values", "strings.xml")
+          if os.path.exists(strings_path):
+              tree = ET.parse(strings_path)
+              root = tree.getroot()
+              for node in root.findall("string"):
+                  if node.attrib.get("name") in ("app_name", "title_activity_main"):
+                      node.text = "GA Fellowship"
+              tree.write(strings_path, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Build Android APK (Release when keystore secrets exist, else installable Debug APK)
+        id: build_apk
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Building signed Release APK..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+            cp app/build/outputs/apk/release/app-release.apk ../GA-Fellowship.apk
+            rm -f app/release.keystore
+          else
+            echo "No release keystore secrets configured yet — building installable Debug-signed APK..."
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../GA-Fellowship.apk
+          fi
+          ls -lh ../GA-Fellowship.apk
+
+      - name: Upload GA-Fellowship.apk workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GA-Fellowship-Android-APK
+          path: GA-Fellowship.apk
+
+      - name: Publish permanent latest release (for direct website download link)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: GA Fellowship Android App (Latest)
+          body: |
+            Official standalone Android app for **The Great Awakening Fellowship** (`GA Fellowship`).
+
+            - **Android**: Download `GA-Fellowship.apk`, tap to open, and choose **Install**.
+            - **iPhone / iPad**: Open the website in **Safari**, tap **Share → Add to Home Screen**.
+
+            All testimonies, prayer requests, devotions, highlights, and notes stay synced with the live Firebase database.
+          files: GA-Fellowship.apk
+          draft: false
+          prerelease: false
+          make_latest: true

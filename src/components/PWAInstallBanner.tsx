@@ -7,7 +7,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 const DISMISS_KEY = 'ga_install_banner_dismissed_v2';
 
 export function PWAInstallBanner() {
-  const { isInstalled } = usePWAInstall();
+  const { isInstalled, isIOS, isAndroid } = usePWAInstall();
   const [dismissed, setDismissed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -30,6 +30,14 @@ export function PWAInstallBanner() {
     }
   };
 
+  const subtitle = isIOS
+    ? 'Add to iPhone Home Screen'
+    : isAndroid
+      ? FELLOWSHIP_META.androidApkUrl
+        ? 'Standalone Android APK · Free'
+        : 'Android APK & Safari app'
+      : 'Free app · Works offline';
+
   return (
     <aside
       aria-label={`Download ${FELLOWSHIP_META.appShortName} App`}
@@ -44,9 +52,7 @@ export function PWAInstallBanner() {
         <p className="font-display text-sm tracking-[0.04em] text-[#FAF5E9] truncate">
           {FELLOWSHIP_META.appShortName}
         </p>
-        <p className="text-[11px] text-[#CFC7B6] leading-snug truncate">
-          Free web app · Works offline
-        </p>
+        <p className="text-[11px] text-[#CFC7B6] leading-snug truncate">{subtitle}</p>
       </div>
       <PWAInstallButton variant="compact" label="Download" />
       <button

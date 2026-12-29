@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -16,9 +17,19 @@ function notifySubscribers() {
   subscribers.forEach((cb) => cb());
 }
 
+function detectNativeApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
 function detectStandalone(): boolean {
   if (typeof window === 'undefined') return false;
   return (
+    detectNativeApp() ||
     window.matchMedia('(display-mode: standalone)').matches ||
     (window.navigator as unknown as { standalone?: boolean }).standalone === true
   );
@@ -47,9 +58,12 @@ export function usePWAInstall() {
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
   const [isInAppBrowser, setIsInAppBrowser] = useState(false);
+  const [isNativeApp, setIsNativeApp] = useState(false);
 
   useEffect(() => {
     ensureGlobalListeners();
+    const native = detectNativeApp();
+    setIsNativeApp(native);
     sharedInstalled = detectStandalone();
 
     const userAgent = window.navigator.userAgent.toLowerCase();
@@ -85,6 +99,7 @@ export function usePWAInstall() {
   return {
     isInstallable: Boolean(sharedDeferredPrompt),
     isInstalled: sharedInstalled,
+    isNativeApp,
     isIOS,
     isAndroid,
     isInAppBrowser,

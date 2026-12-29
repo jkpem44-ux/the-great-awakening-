@@ -6,12 +6,12 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 
 // CRITICAL: Explicit Enterprise database ID from firebase-applet-config.json.
-// experimentalAutoDetectLongPolling prevents 10s WebChannel backend timeouts
-// inside sandboxed iframes, mobile carriers, and strict proxies/firewalls.
+// experimentalForceLongPolling prevents WebChannel streaming handshake failures
+// and "unavailable" timeouts inside sandboxed iframes, mobile carriers, and proxies.
 export const db = initializeFirestore(
   app,
   {
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
   },
   firebaseConfig.firestoreDatabaseId
 );

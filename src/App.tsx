@@ -257,7 +257,12 @@ export default function App() {
       setApprovedTestimonies(records);
     } catch (err) {
       // Keep bundled booklet testimonies visible if community fetch fails
-      console.error('Could not load approved testimonies:', err);
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (msg.includes('unavailable') || msg.includes('offline') || msg.includes('network')) {
+        console.warn('Community testimonies temporarily unavailable; showing bundled stories.');
+      } else {
+        console.error('Could not load approved testimonies:', err);
+      }
     } finally {
       setLoadingCommunity(false);
     }
@@ -265,6 +270,11 @@ export default function App() {
 
   useEffect(() => {
     void loadApprovedTestimonies();
+    const handleOnline = () => {
+      void loadApprovedTestimonies();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
   }, [loadApprovedTestimonies]);
 
   const handleDownloadPdf = async () => {

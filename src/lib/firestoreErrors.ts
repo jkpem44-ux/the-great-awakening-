@@ -72,7 +72,12 @@ export function formatFriendlyFirestoreError(error: unknown): string {
   if (lower.includes('missing or insufficient permissions') || lower.includes('permission-denied')) {
     return 'You do not have permission to perform this action. Please sign in with an authorized admin account.';
   }
-  if (lower.includes('the client is offline') || lower.includes('network')) {
+  if (
+    lower.includes('the client is offline') ||
+    lower.includes('unavailable') ||
+    lower.includes('could not reach cloud firestore') ||
+    lower.includes('network')
+  ) {
     return 'Unable to reach the server right now. Please check your internet connection and try again.';
   }
   if (lower.includes('popup-closed-by-user')) {
