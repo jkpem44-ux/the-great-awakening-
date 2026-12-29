@@ -194,12 +194,34 @@ export function Navbar({
                       key={link.href}
                       role="menuitem"
                       href={link.href}
-                      onClick={() => {
-                        if (link.href === '#about') handleOverviewNav('about');
-                        else if (link.href === '#story') handleOverviewNav('story');
-                        else if (link.href === '#leadership') handleOverviewNav('leadership');
-                        else if (link.href === '#video') handleOverviewNav('video');
-                        else setFellowshipMenuOpen(false);
+                      onClick={(e) => {
+                        if (link.href === '#about') {
+                          e.preventDefault();
+                          handleOverviewNav('about');
+                        } else if (link.href === '#story') {
+                          e.preventDefault();
+                          handleOverviewNav('story');
+                        } else if (link.href === '#leadership') {
+                          e.preventDefault();
+                          handleOverviewNav('leadership');
+                        } else if (link.href === '#video') {
+                          e.preventDefault();
+                          handleOverviewNav('video');
+                        } else if (onOpenSheet && link.href === '#schedule') {
+                          e.preventDefault();
+                          setFellowshipMenuOpen(false);
+                          onOpenSheet('schedule');
+                        } else if (onOpenSheet && link.href === '#testimonies') {
+                          e.preventDefault();
+                          setFellowshipMenuOpen(false);
+                          onOpenSheet('testimonies');
+                        } else if (onOpenSheet && link.href === '#message') {
+                          e.preventDefault();
+                          setFellowshipMenuOpen(false);
+                          onOpenSheet('message');
+                        } else {
+                          setFellowshipMenuOpen(false);
+                        }
                       }}
                       className="block px-4 py-2.5 text-xs lg:text-[13px] text-[#E6DEC9] hover:bg-[#D4AF37]/15 hover:text-[#FAF5E9] transition-colors whitespace-nowrap"
                     >
