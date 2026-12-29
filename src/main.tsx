@@ -12,6 +12,14 @@ if (
   !Capacitor.isNativePlatform() &&
   'serviceWorker' in navigator
 ) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  });
+
   const updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {
@@ -27,6 +35,7 @@ if (
       // Check immediately and whenever user returns or reconnects
       checkNow();
       window.addEventListener('online', checkNow);
+      window.addEventListener('focus', checkNow);
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
           checkNow();

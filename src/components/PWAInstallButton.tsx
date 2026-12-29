@@ -7,6 +7,7 @@ import {
   ExternalLink,
   MoreVertical,
   Share,
+  Smartphone,
   X,
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
@@ -25,6 +26,21 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
   const { isInstallable, isInstalled, isIOS, isAndroid, isInAppBrowser, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  // Auto-open the direct install/download prompt when someone arrives via a shared ?getapp=1 link!
+  useEffect(() => {
+    if (isInstalled || typeof window === 'undefined') return;
+    if (variant !== 'hero') return; // Single global opener on arrival
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('getapp') === '1' || params.get('download') === '1') {
+      setShowGuide(true);
+      params.delete('getapp');
+      params.delete('download');
+      const nextSearch = params.toString();
+      const cleaned = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState(null, '', cleaned);
+    }
+  }, [isInstalled, variant]);
 
   useEffect(() => {
     if (!showGuide) return;
@@ -63,7 +79,7 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
 
   const handleCopySiteLink = async () => {
     try {
-      await navigator.clipboard.writeText(FELLOWSHIP_META.websiteUrl);
+      await navigator.clipboard.writeText(`${FELLOWSHIP_META.websiteUrl}?getapp=1`);
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 2200);
     } catch {
@@ -72,7 +88,7 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
   };
 
   // Android visitors in a normal browser get a direct one-tap APK download — no menus or web-app option!
-  if (isAndroid && !isInAppBrowser && APK_URL) {
+  if (isAndroid && !isInAppBrowser && APK_URL && !showGuide) {
     return (
       <a href={APK_URL} download={FELLOWSHIP_META.androidApkFilename} className={buttonClass}>
         <Download className={iconClass} />
@@ -81,18 +97,14 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
     );
   }
 
-  const handleClick = async () => {
-    // Computer visitors trigger the direct browser install prompt immediately when available
-    if (!isIOS && !isAndroid && isInstallable) {
-      await install();
-      return;
-    }
+  // On laptop / desktop or iOS / in-app browser, open the dedicated Download modal (which prioritizes the real .apk!)
+  const handleClick = () => {
     setShowGuide(true);
   };
 
   return (
     <>
-      <button type="button" onClick={() => void handleClick()} className={buttonClass}>
+      <button type="button" onClick={handleClick} className={buttonClass}>
         <Download className={iconClass} />
         <span>{buttonText}</span>
       </button>
@@ -135,6 +147,23 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
                 </button>
               </div>
 
+              {/* Android direct browser arrived via ?getapp=1 */}
+              {isAndroid && !isInAppBrowser && APK_URL && (
+                <div className="space-y-3 text-sm text-[#E6DFD2] leading-relaxed">
+                  <p className="text-xs text-[#D5CCB8]">
+                    Tap below to download the official Android installer file ({FELLOWSHIP_META.androidApkFilename}), then tap Open → Install.
+                  </p>
+                  <a
+                    href={APK_URL}
+                    download={FELLOWSHIP_META.androidApkFilename}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold tracking-[0.03em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span>Download {FELLOWSHIP_META.androidApkFilename}</span>
+                  </a>
+                </div>
+              )}
+
               {/* Android inside WhatsApp / Facebook / Instagram in-app browser */}
               {isAndroid && isInAppBrowser && (
                 <div className="space-y-3.5 text-sm text-[#E6DFD2] leading-relaxed">
@@ -145,7 +174,7 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
                       className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold tracking-[0.03em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors"
                     >
                       <Download className="w-4 h-4 shrink-0" />
-                      <span>Download {APP_SHORT_NAME}</span>
+                      <span>Download {FELLOWSHIP_META.androidApkFilename}</span>
                     </a>
                   )}
                   <div className="p-3 bg-[#1A150A] border border-[#D4AF37]/40 space-y-2 text-xs text-[#E6DFD2]">
@@ -178,7 +207,7 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
                 </div>
               )}
 
-              {/* iPhone / iPad — Straight to Safari Add to Home Screen (no tabs or clutter) */}
+              {/* iPhone / iPad — Straight to Safari Add to Home Screen */}
               {isIOS && (
                 <div className="space-y-3 text-sm text-[#E6DFD2] leading-relaxed">
                   {isInAppBrowser && (
@@ -221,18 +250,41 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
                 </div>
               )}
 
-              {/* Computer / Desktop fallback (no device tabs or web-app jargon) */}
+              {/* Laptop / Desktop — Clean Installable App + optional Android APK transfer */}
               {!isIOS && !isAndroid && (
                 <div className="space-y-3 text-sm text-[#E6DFD2] leading-relaxed">
-                  <ol className="space-y-2 list-decimal list-inside text-[13.5px]">
-                    <li>
-                      Tap the <strong>Install</strong> icon in your browser’s address bar (Chrome or
-                      Edge).
-                    </li>
-                    <li>
-                      Confirm to add <strong>{APP_SHORT_NAME}</strong> to your computer.
-                    </li>
-                  </ol>
+                  {isInstallable ? (
+                    <>
+                      <p className="text-xs text-[#D5CCB8]">
+                        Install <strong>{APP_SHORT_NAME}</strong> right onto this computer as a standalone desktop app, or download the Android file below.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void install()}
+                        className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold tracking-[0.03em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
+                      >
+                        <Smartphone className="w-4 h-4 shrink-0" />
+                        <span>Install App on This Computer</span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="p-3 bg-[#1A150A] border border-[#D4AF37]/40 space-y-1.5 text-xs text-[#E6DFD2]">
+                      <p className="font-medium text-[#EED486]">Install on This Computer</p>
+                      <p className="leading-relaxed text-[#D5CCB8]">
+                        In Chrome or Edge, click the <strong>Install</strong> icon in the address bar (or menu → <strong>Cast, save, and share → Install page as app</strong>). On Mac Safari, choose <strong>File → Add to Dock</strong>.
+                      </p>
+                    </div>
+                  )}
+                  {APK_URL && (
+                    <a
+                      href={APK_URL}
+                      download={FELLOWSHIP_META.androidApkFilename}
+                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-medium border border-[#D4AF37]/45 text-[#EED486] hover:bg-[#D4AF37]/10 transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Download Android APK ({FELLOWSHIP_META.androidApkFilename})</span>
+                    </a>
+                  )}
                 </div>
               )}
 

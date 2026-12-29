@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  Archive,
+  ArrowLeft,
   BookMarked,
+  BookOpen,
   Check,
   HeartHandshake,
+  Home,
+  LayoutDashboard,
   Loader2,
   LogOut,
   Mail,
   MessageCircle,
+  MessageSquareQuote,
   PenLine,
   Phone,
   RefreshCw,
@@ -16,6 +22,7 @@ import {
   Trash2,
   UserPlus,
   UserRound,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -30,6 +37,7 @@ import {
   loadMemberProfile,
   resendMemberVerificationEmail,
   saveMemberProfile,
+  setGuestModePreference,
   signOutMember,
 } from '../lib/memberSyncService';
 import { MemberAuthForm } from './MemberAuthForm';
@@ -521,418 +529,214 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
     return 'border-[#7F5E10]/40 text-[#7F5E10] bg-[#FEF3C7]/50';
   };
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#070705]/85 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="admin-desk-title"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busyAction) onClose();
-      }}
-    >
-      <div className="w-full max-w-5xl max-h-[92vh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/40 shadow-2xl overflow-hidden">
-        {/* Top dark sanctuary bar */}
-        <div className="bg-[#0B0A08] text-[#FAF5E9] px-5 sm:px-7 py-4 border-b border-[#D4AF37]/30 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            {isAdmin ? (
-              <ShieldCheck className="w-5 h-5 text-[#D4AF37] shrink-0" />
-            ) : (
-              <UserRound className="w-5 h-5 text-[#D4AF37] shrink-0" />
-            )}
-            <div className="min-w-0">
-              <p className="text-[11px] tracking-[0.16em] text-[#D4AF37] uppercase">
-                The Great Awakening Fellowship
-              </p>
-              <h2
-                id="admin-desk-title"
-                className="font-display text-lg sm:text-xl tracking-[0.04em] text-[#FAF5E9] truncate"
-              >
-                {isAdmin ? 'Admin Desk' : user ? 'Fellowship Account' : 'Sign In'}
-              </h2>
+  const newPrayerCount = prayerRequests.filter((p) => p.status === 'new').length;
+
+  const adminNavItems: Array<{
+    id: AdminTab;
+    label: string;
+    mobileLabel: string;
+    icon: typeof LayoutDashboard;
+    badge?: number;
+  }> = [
+    { id: 'overview', label: 'Overview', mobileLabel: 'Overview', icon: LayoutDashboard },
+    {
+      id: 'testimonies',
+      label: 'Testimonies',
+      mobileLabel: 'Testimony',
+      icon: MessageSquareQuote,
+      badge: counts.pending,
+    },
+    {
+      id: 'prayers',
+      label: 'Prayer Requests',
+      mobileLabel: 'Prayers',
+      icon: HeartHandshake,
+      badge: newPrayerCount,
+    },
+    {
+      id: 'devotions',
+      label: 'Devotions',
+      mobileLabel: 'Devotions',
+      icon: BookOpen,
+      badge: devotions.length,
+    },
+    { id: 'archives', label: 'Archives', mobileLabel: 'Archives', icon: Archive },
+    {
+      id: 'admins',
+      label: 'Admin Team',
+      mobileLabel: 'Team',
+      icon: Users,
+      badge: admins.length + 1,
+    },
+  ];
+
+  const activeNavItem = adminNavItems.find((item) => item.id === tab) ?? adminNavItems[0];
+
+  const selectAdminTab = (nextTab: AdminTab) => {
+    setTab(nextTab);
+    setError(null);
+    setNotice(null);
+  };
+
+  if (authReady && !checkingAdmin && user && isAdmin) {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="admin-desk-title"
+        className="fixed inset-0 z-50 bg-[#FAF8F3] text-[#1C1917] flex overflow-hidden"
+      >
+        {/* Desktop Left Navigation Rail (matches Bible Reader layout) */}
+        <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-[#F3EFE6] border-r border-[#DFD7C8] text-[#1C1917]">
+          <div className="px-4 h-16 flex items-center justify-between border-b border-[#DFD7C8]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-full bg-[#070705] border border-[#D4AF37]/60 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4 text-[#D4AF37]" />
+              </span>
+              <div className="min-w-0">
+                <p className="font-display text-sm tracking-[0.06em] truncate">Admin Desk</p>
+                <p className="text-[10px] tracking-[0.12em] uppercase text-[#7F5E10] truncate">
+                  GA Fellowship
+                </p>
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-4 ml-auto">
-            {user && (
-              <div className="hidden sm:flex items-center gap-3 text-xs text-[#CFC7B6]">
-                <span className="truncate max-w-[200px]" title={user.email ?? undefined}>
-                  {user.email}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  disabled={authActionLoading}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-white/20 text-[#E8DFCE] hover:border-[#D4AF37] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Sign Out
-                </button>
-              </div>
-            )}
+          <nav aria-label="Admin sections" className="flex-1 overflow-y-auto px-2.5 py-4 space-y-1">
             <button
               type="button"
               onClick={onClose}
               disabled={busyAction}
-              aria-label={isAdmin ? 'Close admin desk' : 'Close account panel'}
-              className="p-1.5 text-[#CFC7B6] hover:text-[#FAF5E9] transition-colors cursor-pointer"
+              className="w-full flex items-center gap-3 px-3 py-2.5 text-sm rounded-sm text-[#6B6257] hover:text-[#7F5E10] hover:bg-[#E9E2D4] transition-colors cursor-pointer disabled:opacity-50"
             >
-              <X className="w-5 h-5" />
+              <Home className="w-4 h-4 shrink-0" />
+              <span>Back to Home</span>
+            </button>
+
+            <div className="my-2 border-t border-[#DFD7C8]" />
+
+            {adminNavItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => selectAdminTab(item.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm rounded-sm transition-colors cursor-pointer touch-manipulation ${
+                    active
+                      ? 'bg-[#1C1917] text-[#FAF8F3] font-medium'
+                      : 'text-[#4A443D] hover:bg-[#E9E2D4]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-3 min-w-0">
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#D4AF37]' : 'text-[#7F5E10]'}`} />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span
+                      className={`text-[11px] tabular-nums ${
+                        active ? 'text-[#EED486]' : 'text-[#6B6257]'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="p-3 border-t border-[#DFD7C8] space-y-2.5 bg-[#EFEAE0]">
+            <p className="text-[11px] text-[#575049] truncate px-1" title={user.email ?? undefined}>
+              {user.email}
+            </p>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              disabled={authActionLoading}
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium border border-[#C9C0B0] bg-[#FAF8F3] text-[#1C1917] hover:border-[#1C1917] transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
             </button>
           </div>
-        </div>
+        </aside>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto">
-          {!authReady || checkingAdmin ? (
-            <div className="py-20 px-6 flex flex-col items-center justify-center text-center text-[#575049]">
-              <Loader2 className="w-6 h-6 animate-spin text-[#7F5E10]" />
-              <p className="mt-3 text-sm">Loading your account...</p>
-            </div>
-          ) : !user ? (
-            <div className="py-10 sm:py-12 px-5 sm:px-10 max-w-md mx-auto text-center">
-              <div className="mx-auto w-12 h-12 rounded-full bg-[#F3EFE6] border border-[#D4AF37]/45 flex items-center justify-center text-[#7F5E10] mb-4">
-                <UserRound className="w-5 h-5" />
-              </div>
-              <h3 className="font-display text-2xl tracking-[0.04em] text-[#1C1917]">
-                Fellowship Account
-              </h3>
-              <p className="mt-2 mb-6 text-sm leading-relaxed text-[#575049]">
-                Sign in or create your free account to keep your profile, Bible notes, highlights,
-                and prayer records safely synced across your devices.
-              </p>
-
-              <MemberAuthForm />
-            </div>
-          ) : !isAdmin ? (
-            <div className="py-10 px-5 sm:px-10 max-w-xl mx-auto">
-              <div className="text-center">
-                <div className="mx-auto w-16 h-16 rounded-full overflow-hidden border-2 border-[#D4AF37]/60 bg-[#0B0A08] flex items-center justify-center text-[#EED486] font-display text-2xl shadow-sm">
-                  {user.photoURL ? (
-                    <img
-                      src={user.photoURL}
-                      alt={profileName || user.displayName || 'Member profile'}
-                      className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    ((profileName || user.displayName || user.email || 'G')[0]).toUpperCase()
-                  )}
-                </div>
-
-                <h3 className="mt-3.5 font-display text-2xl tracking-[0.04em] text-[#1C1917]">
-                  Welcome, {(profileName || user.displayName || 'Friend').split(' ')[0]}
-                </h3>
-                <p className="mt-1 text-sm text-[#6B6257] break-all">{user.email}</p>
-              </div>
-
-              {/* Quiet email verification notice for newly created email/password accounts */}
-              {!user.emailVerified && (
-                <div className="mt-5 border border-[#D4AF37]/50 bg-[#FFFDF4] px-4 py-3 text-left space-y-2">
-                  <p className="text-xs leading-relaxed text-[#5C4818]">
-                    Please verify your email address using the link we sent to{' '}
-                    <span className="font-medium">{user.email}</span> so your account stays secure.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => void handleResendVerification()}
-                      disabled={verifyBusy}
-                      className="text-xs font-medium text-[#7F5E10] hover:underline cursor-pointer disabled:opacity-60"
-                    >
-                      {verifyBusy ? 'Sending...' : 'Resend Link'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleRefreshVerification()}
-                      disabled={verifyBusy}
-                      className="text-xs font-medium text-[#1C1917] hover:underline cursor-pointer disabled:opacity-60"
-                    >
-                      I&apos;ve Verified
-                    </button>
-                  </div>
-                  {verifyNotice && <p className="text-xs text-[#166534]">{verifyNotice}</p>}
-                </div>
-              )}
-
-              {/* Saved Member Profile */}
-              <form
-                onSubmit={(e) => void handleSaveProfile(e)}
-                className="mt-6 bg-[#FFFDF8] border border-[#E4DAC6] p-4 sm:p-5 space-y-3.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#7F5E10]">
-                    Your Saved Info
-                  </h4>
-                  <span className="text-[11px] text-[#7B7266]">Synced privately to your account</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="member-profile-name"
-                      className="block text-[11px] font-medium uppercase tracking-[0.08em] text-[#575049] mb-1"
-                    >
-                      Display Name
-                    </label>
-                    <input
-                      id="member-profile-name"
-                      type="text"
-                      required
-                      minLength={2}
-                      maxLength={80}
-                      value={profileName}
-                      onChange={(e) => setProfileName(e.target.value)}
-                      className="w-full px-3 py-2 text-sm bg-white border border-[#D5CCBC] text-[#1C1917] focus:border-[#9A7418] outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="member-profile-phone"
-                      className="block text-[11px] font-medium uppercase tracking-[0.08em] text-[#575049] mb-1"
-                    >
-                      Phone Number
-                    </label>
-                    <input
-                      id="member-profile-phone"
-                      type="tel"
-                      maxLength={30}
-                      value={profilePhone}
-                      onChange={(e) => setProfilePhone(e.target.value)}
-                      placeholder="Optional"
-                      className="w-full px-3 py-2 text-sm bg-white border border-[#D5CCBC] text-[#1C1917] focus:border-[#9A7418] outline-none"
-                    />
-                  </div>
-                </div>
-
-                {profileError && (
-                  <p role="alert" className="text-xs text-[#9A3412]">
-                    {profileError}
-                  </p>
-                )}
-                {profileNotice && (
-                  <p role="status" className="text-xs text-[#166534]">
-                    {profileNotice}
-                  </p>
-                )}
-
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={profileSaving}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium tracking-[0.04em] bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-70"
-                  >
-                    {profileSaving ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Check className="w-3.5 h-3.5" />
-                    )}
-                    <span>{profileSaving ? 'Saving...' : 'Save Info'}</span>
-                  </button>
-                </div>
-              </form>
-
-              {/* Quick Links */}
-              <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left">
-                <button
-                  type="button"
-                  onClick={() => navigateFromAccount('#daily-scripture')}
-                  className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
-                >
-                  <Sun className="w-4 h-4 text-[#9A7418] shrink-0" />
-                  <span>Daily Scripture</span>
-                </button>
-                {isAppLike && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => navigateFromAccount('#bible')}
-                      className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
-                    >
-                      <BookMarked className="w-4 h-4 text-[#9A7418] shrink-0" />
-                      <span>Bible &amp; Study</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateFromAccount('#prayer-request')}
-                      className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
-                    >
-                      <HeartHandshake className="w-4 h-4 text-[#9A7418] shrink-0" />
-                      <span>Prayer Request</span>
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => navigateFromAccount('#share-testimony')}
-                  className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
-                >
-                  <PenLine className="w-4 h-4 text-[#9A7418] shrink-0" />
-                  <span>Share a Testimony</span>
-                </button>
-              </div>
-
-              {error && (
-                <div
-                  role="alert"
-                  className="mt-5 border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12] text-left"
-                >
-                  {error}
-                </div>
-              )}
-
-              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+        {/* Main Admin Workspace Column */}
+        <div className="flex-1 min-w-0 flex flex-col">
+          {/* Top Sanctuary Bar */}
+          <header className="sticky top-0 z-30 bg-[#070705] text-[#FAF5E9] border-b border-[#D4AF37]/25 shrink-0">
+            <div className="h-16 px-3 sm:px-6 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer"
+                  disabled={busyAction}
+                  aria-label="Back to fellowship home"
+                  className="lg:hidden inline-flex items-center gap-1.5 h-9 px-2.5 rounded-full bg-[#1C1A15] border border-[#D4AF37]/40 text-[#EED486] hover:text-white text-xs cursor-pointer shrink-0 touch-manipulation disabled:opacity-50"
                 >
-                  Done
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Home</span>
                 </button>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ShieldCheck className="hidden lg:block w-5 h-5 text-[#D4AF37] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="hidden sm:block text-[10px] tracking-[0.16em] uppercase text-[#D4AF37]">
+                      Admin Desk
+                    </p>
+                    <h2
+                      id="admin-desk-title"
+                      className="font-display text-base sm:text-lg tracking-[0.04em] text-[#FAF5E9] truncate"
+                    >
+                      {activeNavItem.label}
+                    </h2>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void loadDashboardData()}
+                  disabled={loadingData || busyAction}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#1C1A15] border border-[#3A3429] hover:border-[#D4AF37]/60 text-xs text-[#EED486] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">Refresh</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleSignOut}
                   disabled={authActionLoading}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm border border-[#C9C0B0] text-[#1C1917] hover:border-[#1C1917] transition-colors cursor-pointer"
+                  aria-label="Sign out"
+                  className="lg:hidden inline-flex items-center gap-1.5 h-9 px-2.5 rounded-full border border-white/20 text-[#E8DFCE] hover:border-[#D4AF37] hover:text-white text-xs transition-colors cursor-pointer"
                 >
-                  <LogOut className="w-4 h-4" />
-                  Sign Out
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sign Out</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={busyAction}
+                  aria-label="Close admin desk"
+                  className="hidden lg:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border border-[#D4AF37]/45 text-[#EED486] hover:bg-[#D4AF37]/15 text-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                  <span>Close</span>
                 </button>
               </div>
             </div>
-          ) : (
-            <div className="flex flex-col min-h-[520px]">
-              {/* Tab header */}
-              <div className="px-5 sm:px-7 pt-4 bg-[#F3EFE6] border-b border-[#D9D1C2] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Admin sections">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === 'overview'}
-                    onClick={() => {
-                      setTab('overview');
-                      setError(null);
-                      setNotice(null);
-                    }}
-                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-                      tab === 'overview'
-                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
-                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
-                    }`}
-                  >
-                    Overview
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === 'testimonies'}
-                    onClick={() => {
-                      setTab('testimonies');
-                      setError(null);
-                      setNotice(null);
-                    }}
-                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-                      tab === 'testimonies'
-                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
-                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
-                    }`}
-                  >
-                    Testimonies ({counts.pending})
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === 'prayers'}
-                    onClick={() => {
-                      setTab('prayers');
-                      setError(null);
-                      setNotice(null);
-                    }}
-                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-                      tab === 'prayers'
-                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
-                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
-                    }`}
-                  >
-                    Prayer Requests ({prayerRequests.filter((p) => p.status === 'new').length})
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === 'devotions'}
-                    onClick={() => {
-                      setTab('devotions');
-                      setError(null);
-                      setNotice(null);
-                    }}
-                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-                      tab === 'devotions'
-                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
-                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
-                    }`}
-                  >
-                    Devotions ({devotions.length})
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === 'archives'}
-                    onClick={() => {
-                      setTab('archives');
-                      setError(null);
-                      setNotice(null);
-                    }}
-                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-                      tab === 'archives'
-                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
-                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
-                    }`}
-                  >
-                    Archives
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === 'admins'}
-                    onClick={() => {
-                      setTab('admins');
-                      setError(null);
-                      setNotice(null);
-                    }}
-                    className={`px-3.5 py-2.5 text-xs tracking-[0.07em] uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-                      tab === 'admins'
-                        ? 'border-[#1C1917] text-[#1C1917] font-semibold'
-                        : 'border-transparent text-[#6B6257] hover:text-[#1C1917]'
-                    }`}
-                  >
-                    Admin Team ({admins.length + 1})
-                  </button>
-                </div>
+          </header>
 
-                <div className="flex items-center gap-3 pb-2">
-                  <button
-                    type="button"
-                    onClick={() => void loadDashboardData()}
-                    disabled={loadingData || busyAction}
-                    className="inline-flex items-center gap-1.5 text-xs text-[#575049] hover:text-[#1C1917] transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-                    Refresh
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSignOut}
-                    className="sm:hidden inline-flex items-center gap-1 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    Sign Out
-                  </button>
-                </div>
-              </div>
-
+          {/* Scrollable Active Section Content */}
+          <div className="flex-1 overflow-y-auto pb-24 lg:pb-8">
+            <div className="max-w-6xl mx-auto">
               {/* Alerts */}
               {(error || notice) && (
-                <div className="px-5 sm:px-7 pt-4">
+                <div className="px-4 sm:px-7 pt-4">
                   {error && (
                     <div
                       role="alert"
@@ -962,6 +766,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                   )}
                 </div>
               )}
+              {/* Active Admin Section Content */}
 
               {/* Tab 0: At-a-Glance Overview & One-Tap WhatsApp Bulletin */}
               {tab === 'overview' && (
@@ -1632,6 +1437,324 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+
+        {/* Dedicated Mobile / Tablet Bottom Admin Navigation Bar (matches Bible Reader) */}
+        <nav
+          aria-label="Admin sections bottom navigation"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#070705]/98 border-t border-[#D4AF37]/30 backdrop-blur-md pb-[max(0.35rem,env(safe-area-inset-bottom))]"
+        >
+          <div className="grid grid-cols-6 h-14 max-w-lg mx-auto">
+            {adminNavItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => selectAdminTab(item.id)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors cursor-pointer touch-manipulation ${
+                    active ? 'text-[#EED486] font-medium' : 'text-[#9E9484]'
+                  }`}
+                >
+                  <div className="relative">
+                    <Icon className={`w-4 h-4 ${active ? 'text-[#D4AF37]' : ''}`} />
+                    {item.badge !== undefined &&
+                      item.badge > 0 &&
+                      (item.id === 'testimonies' || item.id === 'prayers') && (
+                        <span className="absolute -top-1.5 -right-2.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[#D4AF37] text-[#070705] text-[9px] font-bold flex items-center justify-center tabular-nums">
+                          {item.badge > 9 ? '9+' : item.badge}
+                        </span>
+                      )}
+                  </div>
+                  <span className="truncate max-w-full px-0.5">{item.mobileLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#070705]/85 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="admin-desk-title"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busyAction) onClose();
+      }}
+    >
+      <div className="w-full max-w-xl max-h-[92vh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/40 shadow-2xl overflow-hidden">
+        {/* Top dark sanctuary bar */}
+        <div className="bg-[#0B0A08] text-[#FAF5E9] px-5 sm:px-7 py-4 border-b border-[#D4AF37]/30 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <UserRound className="w-5 h-5 text-[#D4AF37] shrink-0" />
+            <div className="min-w-0">
+              <p className="text-[11px] tracking-[0.16em] text-[#D4AF37] uppercase">
+                The Great Awakening Fellowship
+              </p>
+              <h2
+                id="admin-desk-title"
+                className="font-display text-lg sm:text-xl tracking-[0.04em] text-[#FAF5E9] truncate"
+              >
+                {user ? 'Fellowship Account' : 'Sign In'}
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 sm:gap-4 ml-auto">
+            {user && (
+              <div className="hidden sm:flex items-center gap-3 text-xs text-[#CFC7B6]">
+                <span className="truncate max-w-[200px]" title={user.email ?? undefined}>
+                  {user.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={authActionLoading}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-white/20 text-[#E8DFCE] hover:border-[#D4AF37] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign Out
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busyAction}
+              aria-label="Close account panel"
+              className="p-1.5 text-[#CFC7B6] hover:text-[#FAF5E9] transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto">
+          {!authReady || checkingAdmin ? (
+            <div className="py-20 px-6 flex flex-col items-center justify-center text-center text-[#575049]">
+              <Loader2 className="w-6 h-6 animate-spin text-[#7F5E10]" />
+              <p className="mt-3 text-sm">Loading your account...</p>
+            </div>
+          ) : !user ? (
+            <div className="py-10 sm:py-12 px-5 sm:px-10 max-w-md mx-auto text-center">
+              <div className="mx-auto w-12 h-12 rounded-full bg-[#F3EFE6] border border-[#D4AF37]/45 flex items-center justify-center text-[#7F5E10] mb-4">
+                <UserRound className="w-5 h-5" />
+              </div>
+              <h3 className="font-display text-2xl tracking-[0.04em] text-[#1C1917]">
+                Fellowship Account
+              </h3>
+              <p className="mt-2 mb-6 text-sm leading-relaxed text-[#575049]">
+                Sign in or create your free account to keep your profile, Bible notes, highlights,
+                and prayer records safely synced across your devices.
+              </p>
+
+              <MemberAuthForm
+                onContinueGuest={() => {
+                  setGuestModePreference(true);
+                  onClose();
+                }}
+              />
+            </div>
+          ) : (
+            <div className="py-10 px-5 sm:px-10 max-w-xl mx-auto">
+              <div className="text-center">
+                <div className="mx-auto w-16 h-16 rounded-full overflow-hidden border-2 border-[#D4AF37]/60 bg-[#0B0A08] flex items-center justify-center text-[#EED486] font-display text-2xl shadow-sm">
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={profileName || user.displayName || 'Member profile'}
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    ((profileName || user.displayName || user.email || 'G')[0]).toUpperCase()
+                  )}
+                </div>
+
+                <h3 className="mt-3.5 font-display text-2xl tracking-[0.04em] text-[#1C1917]">
+                  Welcome, {(profileName || user.displayName || 'Friend').split(' ')[0]}
+                </h3>
+                <p className="mt-1 text-sm text-[#6B6257] break-all">{user.email}</p>
+              </div>
+
+              {!user.emailVerified && (
+                <div className="mt-5 border border-[#D4AF37]/50 bg-[#FFFDF4] px-4 py-3 text-left space-y-2">
+                  <p className="text-xs leading-relaxed text-[#5C4818]">
+                    Please verify your email address using the link we sent to{' '}
+                    <span className="font-medium">{user.email}</span> so your account stays secure.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleResendVerification()}
+                      disabled={verifyBusy}
+                      className="text-xs font-medium text-[#7F5E10] hover:underline cursor-pointer disabled:opacity-60"
+                    >
+                      {verifyBusy ? 'Sending...' : 'Resend Link'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshVerification()}
+                      disabled={verifyBusy}
+                      className="text-xs font-medium text-[#1C1917] hover:underline cursor-pointer disabled:opacity-60"
+                    >
+                      I&apos;ve Verified
+                    </button>
+                  </div>
+                  {verifyNotice && <p className="text-xs text-[#166534]">{verifyNotice}</p>}
+                </div>
+              )}
+
+              <form
+                onSubmit={(e) => void handleSaveProfile(e)}
+                className="mt-6 bg-[#FFFDF8] border border-[#E4DAC6] p-4 sm:p-5 space-y-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#7F5E10]">
+                    Your Saved Info
+                  </h4>
+                  <span className="text-[11px] text-[#7B7266]">Synced privately to your account</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="member-profile-name"
+                      className="block text-[11px] font-medium uppercase tracking-[0.08em] text-[#575049] mb-1"
+                    >
+                      Display Name
+                    </label>
+                    <input
+                      id="member-profile-name"
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#D5CCBC] text-[#1C1917] focus:border-[#9A7418] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="member-profile-phone"
+                      className="block text-[11px] font-medium uppercase tracking-[0.08em] text-[#575049] mb-1"
+                    >
+                      Phone Number
+                    </label>
+                    <input
+                      id="member-profile-phone"
+                      type="tel"
+                      maxLength={30}
+                      value={profilePhone}
+                      onChange={(e) => setProfilePhone(e.target.value)}
+                      placeholder="Optional"
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#D5CCBC] text-[#1C1917] focus:border-[#9A7418] outline-none"
+                    />
+                  </div>
+                </div>
+
+                {profileError && (
+                  <p role="alert" className="text-xs text-[#9A3412]">
+                    {profileError}
+                  </p>
+                )}
+                {profileNotice && (
+                  <p role="status" className="text-xs text-[#166534]">
+                    {profileNotice}
+                  </p>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={profileSaving}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium tracking-[0.04em] bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-70"
+                  >
+                    {profileSaving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" />
+                    )}
+                    <span>{profileSaving ? 'Saving...' : 'Save Info'}</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left">
+                <button
+                  type="button"
+                  onClick={() => navigateFromAccount('#daily-scripture')}
+                  className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
+                >
+                  <Sun className="w-4 h-4 text-[#9A7418] shrink-0" />
+                  <span>Daily Scripture</span>
+                </button>
+                {isAppLike && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => navigateFromAccount('#bible')}
+                      className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
+                    >
+                      <BookMarked className="w-4 h-4 text-[#9A7418] shrink-0" />
+                      <span>Bible &amp; Study</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateFromAccount('#prayer-request')}
+                      className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
+                    >
+                      <HeartHandshake className="w-4 h-4 text-[#9A7418] shrink-0" />
+                      <span>Prayer Request</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigateFromAccount('#share-testimony')}
+                  className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
+                >
+                  <PenLine className="w-4 h-4 text-[#9A7418] shrink-0" />
+                  <span>Share a Testimony</span>
+                </button>
+              </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="mt-5 border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12] text-left"
+                >
+                  {error}
+                </div>
+              )}
+
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer"
+                >
+                  Done
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={authActionLoading}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm border border-[#C9C0B0] text-[#1C1917] hover:border-[#1C1917] transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Sign Out
+                </button>
+              </div>
             </div>
           )}
         </div>

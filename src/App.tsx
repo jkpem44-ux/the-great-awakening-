@@ -33,8 +33,10 @@ import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { FellowshipOverviewTabs, type OverviewTabId } from './components/FellowshipOverviewTabs';
 import { AppHomeView, type AppSheetId } from './components/AppHomeView';
+import { AppSettingsModal } from './components/AppSettingsModal';
 import { WebsiteEditorialModal } from './components/WebsiteEditorialModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { checkForApkUpdate, type AppUpdateInfo } from './utils/appUpdates';
 import { getNextFellowshipStatus } from './utils/timezone';
 import { auth } from './lib/firebase';
 import {
@@ -99,6 +101,11 @@ export default function App() {
   const [adminOpen, setAdminOpen] = useState(
     () => typeof window !== 'undefined' && window.location.hash === '#admin'
   );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsUpdateStatus, setSettingsUpdateStatus] = useState<
+    'idle' | 'checking' | 'latest' | 'available' | 'error'
+  >('idle');
+  const [settingsUpdateInfo, setSettingsUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [approvedTestimonies, setApprovedTestimonies] = useState<TestimonyRecord[]>([]);
@@ -329,6 +336,17 @@ export default function App() {
     }
   };
 
+  const handleCheckSettingsUpdates = async () => {
+    setSettingsUpdateStatus('checking');
+    try {
+      const info = await checkForApkUpdate();
+      setSettingsUpdateInfo(info);
+      setSettingsUpdateStatus(info.hasUpdate ? 'available' : 'latest');
+    } catch {
+      setSettingsUpdateStatus('error');
+    }
+  };
+
   if (isSharePage) {
     return (
       <Suspense fallback={<RouteLoadingFallback />}>
@@ -434,6 +452,7 @@ export default function App() {
           onOpenBooklet={() => setPdfOpen(true)}
           isAdmin={isAdmin}
           onOpenAdmin={() => setAdminOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
           drawerOpen={drawerOpen}
           onDrawerOpenChange={setDrawerOpen}
           onSelectOverviewTab={(tab) => {
@@ -464,6 +483,7 @@ export default function App() {
           onDownloadPdf={() => void handleDownloadPdf()}
           onDownloadVideo={() => void handleDownloadVideo()}
           onOpenAdmin={() => setAdminOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
           onOpenSeasonModal={() => setSeasonModalOpen(true)}
           onNavigateHash={navigateToHash}
           onOpenSubmitTestimony={openShareTestimonyPage}
@@ -472,6 +492,16 @@ export default function App() {
             setViewOverride('web');
             window.scrollTo({ top: 0, behavior: 'auto' });
           }}
+        />
+        <AppSettingsModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          onCheckUpdates={() => void handleCheckSettingsUpdates()}
+          updateStatus={settingsUpdateStatus}
+          latestVersion={settingsUpdateInfo?.latestVersion ?? null}
+          onOpenAccount={() => setAdminOpen(true)}
+          isSignedIn={Boolean(authUser)}
+          isAdmin={isAdmin}
         />
         <PdfViewerModal open={pdfOpen} onClose={() => setPdfOpen(false)} />
         {activeSeason && (
@@ -519,6 +549,7 @@ export default function App() {
         onOpenBooklet={() => setPdfOpen(true)}
         isAdmin={isAdmin}
         onOpenAdmin={() => setAdminOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
         drawerOpen={drawerOpen}
         onDrawerOpenChange={setDrawerOpen}
         onSelectOverviewTab={openWebFellowship}
@@ -1156,6 +1187,16 @@ export default function App() {
           onClose={handleCloseSeasonModal}
         />
       )}
+      <AppSettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onCheckUpdates={() => void handleCheckSettingsUpdates()}
+        updateStatus={settingsUpdateStatus}
+        latestVersion={settingsUpdateInfo?.latestVersion ?? null}
+        onOpenAccount={() => setAdminOpen(true)}
+        isSignedIn={Boolean(authUser)}
+        isAdmin={isAdmin}
+      />
       <Suspense fallback={null}>
         <AdminModal
           open={adminOpen}

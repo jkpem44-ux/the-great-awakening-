@@ -7,7 +7,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 const DISMISS_KEY = 'ga_install_banner_dismissed_v2';
 
 export function PWAInstallBanner() {
-  const { isInstalled, isIOS, isAndroid } = usePWAInstall();
+  const { isInstalled, isIOS } = usePWAInstall();
   const [dismissed, setDismissed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {

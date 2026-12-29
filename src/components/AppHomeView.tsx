@@ -25,7 +25,9 @@ import {
   MessageSquare,
   MessageSquareQuote,
   Phone,
+  Quote,
   RefreshCw,
+  Settings,
   ShieldCheck,
   Sun,
   Users,
@@ -37,6 +39,7 @@ import {
   TESTIMONIES,
   type TestimonyItem,
 } from '../data/fellowshipData';
+import { LEADER_QUOTES } from '../data/leaderQuotes';
 import type { getTodaysDailyScripture } from '../data/dailyVerses';
 import type { NextFellowshipStatus } from '../utils/timezone';
 import type { ActiveSeason } from '../utils/seasonalTheme';
@@ -48,7 +51,6 @@ import { SeasonalGreetingStrip } from './SeasonalGreeting';
 import { ShareButton } from './ShareButton';
 import { AppUpdateBanner } from './AppUpdateBanner';
 import { FellowshipStreakCard } from './FellowshipStreakCard';
-import { NotificationSettingsCard } from './NotificationSettingsCard';
 import {
   checkForApkUpdate,
   CURRENT_APP_VERSION,
@@ -90,6 +92,7 @@ interface AppHomeViewProps {
   onDownloadPdf: () => void;
   onDownloadVideo: () => void;
   onOpenAdmin: () => void;
+  onOpenSettings: () => void;
   onOpenSeasonModal: () => void;
   onNavigateHash: (hash: string) => void;
   onOpenSubmitTestimony: () => void;
@@ -169,6 +172,7 @@ export function AppHomeView({
   onDownloadPdf,
   onDownloadVideo,
   onOpenAdmin,
+  onOpenSettings,
   onOpenSeasonModal,
   onNavigateHash,
   onOpenSubmitTestimony,
@@ -401,6 +405,15 @@ export function AppHomeView({
               <ShareButton variant="hero" />
               <button
                 type="button"
+                onClick={onOpenSettings}
+                aria-label="Open app settings"
+                title="App Settings"
+                className="inline-flex items-center justify-center w-11 h-11 rounded-full border border-[#D4AF37]/40 bg-white/5 text-[#EED486] hover:border-[#EED486] hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <Settings className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
                 onClick={onOpenMenu}
                 aria-label="Open menu"
                 className="inline-flex items-center justify-center w-11 h-11 rounded-full border border-[#D4AF37]/40 bg-white/5 text-[#FAF5E9] hover:border-[#EED486] hover:bg-white/10 transition-colors cursor-pointer"
@@ -526,10 +539,10 @@ export function AppHomeView({
               </span>
               <div className="min-w-0">
                 <p className="font-display text-sm tracking-[0.03em] text-white">
-                  Turn on Fellowship Reminders?
+                  Enable Fellowship Notifications?
                 </p>
                 <p className="text-xs text-[#D5CCB8] leading-relaxed">
-                  Daily Scripture, 30-min gathering alerts &amp; 20-hour streak reminders.
+                  Receive Daily Scripture uploads and upcoming fellowship alerts automatically.
                 </p>
               </div>
             </div>
@@ -541,7 +554,7 @@ export function AppHomeView({
                 className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] active:scale-[0.97] text-xs font-semibold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
               >
                 {promptBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                <span>Allow</span>
+                <span>Turn On</span>
               </button>
               <button
                 type="button"
@@ -847,8 +860,74 @@ export function AppHomeView({
           </div>
         </section>
 
-        {/* 5b. Phone & Browser Reminders (Daily Scripture + Fellowship in 30 Mins) */}
-        <NotificationSettingsCard />
+        {/* 5b. Quotes by Joel Mugalya (dedicated photo-card gallery shelf) */}
+        <section
+          aria-labelledby="leader-quotes-heading"
+          className="rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] p-5 space-y-3.5 shadow-[0_6px_18px_rgba(28,25,23,0.04)]"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-9 h-9 rounded-full bg-[#1C1917] text-[#EED486] border border-[#D4AF37]/50 flex items-center justify-center shrink-0">
+                <Quote className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <h2
+                  id="leader-quotes-heading"
+                  className="font-display text-base tracking-[0.03em] text-[#1C1917] truncate"
+                >
+                  Quotes by Joel Mugalya
+                </h2>
+                <p className="text-[11px] text-[#6B6257]">Official visual quote cards</p>
+              </div>
+            </div>
+            {LEADER_QUOTES.length > 0 && (
+              <span className="text-xs font-medium text-[#7F5E10] tabular-nums shrink-0">
+                {LEADER_QUOTES.length} {LEADER_QUOTES.length === 1 ? 'card' : 'cards'}
+              </span>
+            )}
+          </div>
+
+          {LEADER_QUOTES.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {LEADER_QUOTES.map((card) => (
+                <article
+                  key={card.id}
+                  className="relative rounded-xl overflow-hidden border border-[#D4AF37]/45 bg-[#0C0B08] text-[#FAF5E9] aspect-[4/5] flex flex-col justify-end p-4"
+                >
+                  <img
+                    src={card.imageUrl}
+                    alt={card.attribution}
+                    className="absolute inset-0 w-full h-full object-cover opacity-55"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-t from-[#070705] via-[#070705]/65 to-transparent"
+                  />
+                  <div className="relative space-y-2">
+                    <p className="font-serif italic text-sm leading-relaxed text-[#FAF5E9]">
+                      “{card.quote}”
+                    </p>
+                    <p className="text-[11px] tracking-[0.12em] uppercase text-[#EED486]">
+                      — {card.attribution}
+                    </p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-xl bg-[#F8F3E9] border border-dashed border-[#D4AF37]/50 px-4 py-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[#1C1917]">
+                  Photo quote cards gallery ready
+                </p>
+                <p className="text-[11px] text-[#6B6257] leading-relaxed">
+                  Uploaded photos will appear here as framed “Quotes by Joel Mugalya” cards.
+                </p>
+              </div>
+              <span className="shrink-0 text-[11px] font-medium text-[#8A6510]">Soon</span>
+            </div>
+          )}
+        </section>
 
         {/* 6. Admin Quick Shortcuts (only shown to signed-in admins) */}
         {isAdmin && (
@@ -936,6 +1015,13 @@ export function AppHomeView({
           {FELLOWSHIP_META.fullTitle} @{FELLOWSHIP_META.year}
         </p>
         <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="hover:text-[#7F5E10] transition-colors cursor-pointer"
+          >
+            App Settings
+          </button>
           <button
             type="button"
             onClick={onOpenAdmin}

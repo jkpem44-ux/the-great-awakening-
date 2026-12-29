@@ -26,6 +26,7 @@ import {
   TARGET_DEVOTION_DRIVE_EMAIL,
 } from '../lib/firebase';
 import { GoogleAuthProvider } from 'firebase/auth';
+import { formatMemberAuthError } from '../lib/memberSyncService';
 import type { DevotionRecord } from '../lib/devotionsService';
 import type { AdminMemberRecord } from '../lib/testimoniesService';
 import {
@@ -151,9 +152,7 @@ export function AdminDevotionArchivesTab({
           : `Connected Google Drive for ${signedEmail || 'your Google account'}. Note: your target fellowship Drive email is ${TARGET_DEVOTION_DRIVE_EMAIL}.`
       );
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Could not connect Google Drive. Please try again.';
-      onError(message);
+      onError(formatMemberAuthError(err, 'google'));
     } finally {
       setDriveConnecting(false);
     }

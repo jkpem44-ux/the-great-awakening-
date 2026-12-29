@@ -134,7 +134,7 @@ async function ensureNativeChannel() {
     await LocalNotifications.createChannel({
       id: CHANNEL_ID,
       name: 'GA Fellowship Reminders',
-      description: 'Daily Scripture, 30-minute fellowship alerts, and 20-hour streak reminders',
+      description: 'Daily Scripture and upcoming fellowship reminders',
       importance: 4,
       visibility: 1,
       vibration: true,
@@ -160,7 +160,7 @@ function buildStreakReminderMessage() {
   if (snap.currentStreak > 0) {
     return {
       title: `Keep your ${snap.currentStreak}-day streak glowing!`,
-      body: `It's been 20 hours since your last visit. Take 1 quiet minute to read today's Scripture and keep your flame alive.`,
+      body: `Take 1 quiet minute to read today's Scripture and keep your flame alive.`,
     };
   }
   return {
@@ -219,6 +219,11 @@ export async function applyNotificationPrefs(
         };
       }
 
+      try {
+        window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
+      } catch {
+        // ignore storage errors
+      }
       saveNotificationPrefs(prefs);
       await cancelManagedNativeNotifications();
 
@@ -363,6 +368,11 @@ export async function applyNotificationPrefs(
     };
   }
 
+  try {
+    window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
   saveNotificationPrefs(prefs);
   return {
     ok: true,
@@ -403,16 +413,11 @@ export async function autoPromptNotificationPermissionOnFirstLaunch(): Promise<
 
   const state = await getNotificationPermissionState();
   if (state === 'granted') {
-    // If permission was already granted manually in OS settings on first run, enable defaults once
     try {
       if (!window.localStorage.getItem(AUTO_PROMPTED_KEY)) {
         window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
         const current = loadNotificationPrefs();
-        if (
-          !current.dailyVerseEnabled &&
-          !current.gatheringReminderEnabled &&
-          !current.streakReminderEnabled
-        ) {
+        if (!current.dailyVerseEnabled && !current.gatheringReminderEnabled) {
           await enableAllRemindersWithPermission();
         }
       }
@@ -421,14 +426,27 @@ export async function autoPromptNotificationPermissionOnFirstLaunch(): Promise<
     }
     return 'granted';
   }
-  if (state === 'denied' || state === 'unsupported') return 'skip';
+  if (state === 'denied' || state === 'unsupported') {
+    try {
+      window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
+    } catch {
+      // ignore
+    }
+    return 'skip';
+  }
 
-  // On Android APK, ask immediately once on launch!
+  // Only ask once automatically on first open; never fight or keep nagging once answered!
+  let alreadyPrompted = false;
+  try {
+    alreadyPrompted = window.localStorage.getItem(AUTO_PROMPTED_KEY) === '1';
+  } catch {
+    alreadyPrompted = false;
+  }
+  if (alreadyPrompted) return 'skip';
+
+  // On Android APK, ask OS permission immediately right when opened
   if (isNativeNotificationPlatform()) {
     try {
-      if (window.localStorage.getItem(AUTO_PROMPTED_KEY) === '1') {
-        return 'prompt-banner';
-      }
       window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
     } catch {
       // continue
@@ -437,7 +455,7 @@ export async function autoPromptNotificationPermissionOnFirstLaunch(): Promise<
     return res.permission === 'granted' ? 'granted' : 'denied';
   }
 
-  // On web / iPhone Safari, show the clean top 1-tap Allow Notifications prompt
+  // On web / Safari, surface the clean first-open condition card once
   return 'prompt-banner';
 }
 

@@ -13,6 +13,7 @@ import {
   Menu,
   MessageCircle,
   MessageSquareQuote,
+  Settings,
   ShieldCheck,
   Sun,
   User,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ShareButton } from './ShareButton';
 
 interface NavbarProps {
   onOpenBooklet: () => void;
@@ -32,6 +34,7 @@ interface NavbarProps {
   hideHeader?: boolean;
   isAppMode?: boolean;
   onOpenSheet?: (sheet: 'schedule' | 'testimonies' | 'message') => void;
+  onOpenSettings?: () => void;
 }
 
 const SECTION_LINKS = [
@@ -54,6 +57,7 @@ export function Navbar({
   hideHeader = false,
   isAppMode = false,
   onOpenSheet,
+  onOpenSettings,
 }: NavbarProps) {
   const [scrollProgress, setScrollProgress] = useState(0);
   const [scrolled, setScrolled] = useState(false);
@@ -284,8 +288,9 @@ export function Navbar({
             )}
           </nav>
 
-          {/* Zone 3: Always-visible Download App + primary Booklet button on desktop */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Share + Always-visible Download App + primary Booklet button on desktop */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <ShareButton variant="hero" className="hidden sm:inline-flex" />
             <div className="lg:hidden">
               <PWAInstallButton variant="compact" label="Get App" />
             </div>
@@ -494,6 +499,19 @@ export function Navbar({
                     <MessageCircle className="w-5 h-5 text-[#9A7418] shrink-0" />
                     <span>WhatsApp Leader</span>
                   </a>
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        onOpenSettings();
+                      }}
+                      className="w-full flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors cursor-pointer text-left"
+                    >
+                      <Settings className="w-5 h-5 text-[#9A7418] shrink-0" />
+                      <span>App Settings</span>
+                    </button>
+                  )}
                   {onOpenAdmin && (
                     <button
                       type="button"

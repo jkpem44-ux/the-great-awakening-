@@ -119,12 +119,16 @@ export function setGuestModePreference(enabled: boolean): void {
 }
 
 // ---------- Auth Error Formatting ----------
-export function formatMemberAuthError(error: unknown): string {
+export function formatMemberAuthError(
+  error: unknown,
+  method: 'google' | 'email' | 'reset' = 'google'
+): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)
       : '';
   const message = error instanceof Error ? error.message.toLowerCase() : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
 
   if (code === 'auth/native-webview-unsupported') {
     return NATIVE_GOOGLE_SIGN_IN_MESSAGE;
@@ -135,13 +139,27 @@ export function formatMemberAuthError(error: unknown): string {
     message.includes('canceled by user') ||
     message.includes('cancelled by user')
   ) {
-    return 'Sign-in was closed before finishing. Please try again whenever you are ready.';
+    return 'Google sign-in window was closed before finishing. Please try again whenever you are ready.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'Your browser blocked the Google sign-in window. Please allow popups for this site and try again.';
+    return 'The sign-in popup was blocked by your browser or preview frame. Open the app in a full browser tab, allow popups, or use Email & Password / Guest mode here.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    if (method === 'google') {
+      return 'Google Sign-In is not enabled in Firebase Authentication yet. Turn on the Google provider in Firebase Console, or use Email & Password / Continue as Guest in the meantime.';
+    }
+    return 'Email & Password sign-in is not turned on yet in Firebase Authentication. Try Sign in with Google or Continue as Guest.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return host
+      ? `Google Sign-In is not authorized for "${host}" yet. Add this domain under Firebase Console → Authentication → Settings → Authorized domains, or continue with Email & Password / Guest mode.`
+      : 'Google Sign-In is not yet authorized for this web address. Add this domain in Firebase Authentication → Authorized domains, or try Email & Password / Continue as Guest.';
   }
   if (code === 'auth/email-already-in-use') {
     return 'An account with this email already exists. Please switch to Sign In or reset your password.';
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return 'An account with this email already exists using a different sign-in method. Please sign in with your original method.';
   }
   if (code === 'auth/invalid-email') {
     return 'Please enter a valid email address.';
@@ -156,15 +174,25 @@ export function formatMemberAuthError(error: unknown): string {
   ) {
     return 'Incorrect email or password. Please check your details or tap Forgot Password.';
   }
+  if (code === 'auth/user-disabled') {
+    return 'This account has been disabled. Please contact fellowship leadership.';
+  }
   if (code === 'auth/too-many-requests') {
     return 'Too many attempts. Please wait a few minutes and try again.';
-  }
-  if (code === 'auth/operation-not-allowed') {
-    return 'Email & Password accounts are not turned on yet. Please continue with Google or check back shortly.';
   }
   if (
     code === 'auth/operation-not-supported-in-this-environment' ||
     code === 'auth/web-storage-unsupported' ||
+    code === 'auth/internal-error' ||
+    message.includes('third-party') ||
+    message.includes('cross-origin') ||
+    message.includes('web storage')
+  ) {
+    return isNativeAndroidApp()
+      ? NATIVE_GOOGLE_SIGN_IN_MESSAGE
+      : 'Google sign-in could not run inside this embedded preview frame (popups or storage cookies may be restricted). Open the live published URL in a new tab, or use Email & Password / Guest mode here.';
+  }
+  if (
     code === 'auth/invalid-action-code' ||
     message.includes('requested action is invalid') ||
     message.includes('developer_error') ||
@@ -175,16 +203,13 @@ export function formatMemberAuthError(error: unknown): string {
   ) {
     return NATIVE_GOOGLE_SIGN_IN_MESSAGE;
   }
-  if (code === 'auth/unauthorized-domain') {
-    return 'Sign-in is not yet turned on for this web address. Please try Email & Password or continue as a guest.';
-  }
   if (code === 'auth/network-request-failed') {
     return 'Network connection interrupted. Please check your internet and try again.';
   }
   if (message.includes('access_denied') || message.includes('verification')) {
-    return 'Google sign-in is temporarily limited while account verification is completing. Please use Email & Password or continue as a guest.';
+    return 'Google sign-in is temporarily limited while app verification completes. You can use Email & Password or Continue as Guest right away.';
   }
-  return 'Could not complete sign-in right now. Please try again in a moment.';
+  return 'Could not complete sign-in right now. Please try Email & Password or Continue as Guest, or retry in a full browser tab.';
 }
 
 // ---------- Google Sign-In (Web Popup + Native Android Credential Manager) ----------

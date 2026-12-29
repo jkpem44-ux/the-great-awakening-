@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
-import { Eye, EyeOff, Loader2, Mail } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Mail, UserRound } from 'lucide-react';
 import {
   createMemberAccountWithEmail,
   formatMemberAuthError,
@@ -15,6 +15,7 @@ interface MemberAuthFormProps {
   isNight?: boolean;
   compact?: boolean;
   onAuthenticated?: (user: User) => void;
+  onContinueGuest?: () => void;
   onCancel?: () => void;
 }
 
@@ -22,6 +23,7 @@ export function MemberAuthForm({
   isNight = false,
   compact = false,
   onAuthenticated,
+  onContinueGuest,
 }: MemberAuthFormProps) {
   const [mode, setMode] = useState<AuthMode>('signin');
   const [displayName, setDisplayName] = useState('');
@@ -68,7 +70,10 @@ export function MemberAuthForm({
       const user = await signInMemberWithEmail(email, password);
       onAuthenticated?.(user);
     } catch (err) {
-      const msg = err instanceof Error && !('code' in err) ? err.message : formatMemberAuthError(err);
+      const msg =
+        err instanceof Error && !('code' in err)
+          ? err.message
+          : formatMemberAuthError(err, mode === 'reset' ? 'reset' : 'email');
       setError(msg);
     } finally {
       setBusyEmail(false);
@@ -84,7 +89,7 @@ export function MemberAuthForm({
       const user = await signInMemberWithGoogle();
       onAuthenticated?.(user);
     } catch (err) {
-      setError(formatMemberAuthError(err));
+      setError(formatMemberAuthError(err, 'google'));
     } finally {
       setBusyGoogle(false);
     }
@@ -372,10 +377,26 @@ export function MemberAuthForm({
                     d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
                   />
                 </svg>
-                <span>Continue with Google</span>
+                <span>Sign in with Google</span>
               </>
             )}
           </button>
+
+          {onContinueGuest && (
+            <button
+              type="button"
+              onClick={onContinueGuest}
+              disabled={busy}
+              className={`w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm border transition-colors cursor-pointer disabled:opacity-70 ${
+                isNight
+                  ? 'bg-[#070705] border-[#332E26] text-[#E8DFCE] hover:border-[#D4AF37]'
+                  : 'bg-[#F8F3E9] border-[#D5CCBC] text-[#3B352E] hover:border-[#7F5E10] hover:text-[#1C1917]'
+              }`}
+            >
+              <UserRound className="w-4 h-4 shrink-0" />
+              <span>Continue as Guest</span>
+            </button>
+          )}
         </>
       )}
     </div>
