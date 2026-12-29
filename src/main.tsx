@@ -12,15 +12,27 @@ if (
   !Capacitor.isNativePlatform() &&
   'serviceWorker' in navigator
 ) {
-  registerSW({
+  const updateSW = registerSW({
     immediate: true,
+    onNeedRefresh() {
+      void updateSW(true);
+    },
     onRegisteredSW(_swUrl, registration) {
       if (!registration) return;
-      window.setInterval(() => {
+      const checkNow = () => {
         if (navigator.onLine) {
           void registration.update();
         }
-      }, 60 * 60 * 1000);
+      };
+      // Check immediately and whenever user returns or reconnects
+      checkNow();
+      window.addEventListener('online', checkNow);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          checkNow();
+        }
+      });
+      window.setInterval(checkNow, 5 * 60 * 1000);
     },
   });
 }

@@ -373,8 +373,22 @@ export async function checkIsCurrentUserAdmin(user: User | null): Promise<boolea
     const snap = await getDoc(doc(db, ADMINS_COLLECTION, email));
     return snap.exists();
   } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
     const msg = error instanceof Error ? error.message.toLowerCase() : '';
-    if (msg.includes('missing or insufficient permissions') || msg.includes('permission-denied')) {
+    if (code === 'permission-denied' || msg.includes('missing or insufficient permissions') || msg.includes('permission-denied')) {
+      return false;
+    }
+    if (
+      code === 'unavailable' ||
+      msg.includes('client is offline') ||
+      msg.includes('unavailable') ||
+      msg.includes('could not reach cloud firestore') ||
+      msg.includes('network')
+    ) {
+      console.warn('Firestore is temporarily offline while checking account role; treating as regular member session.');
       return false;
     }
     handleFirestoreError(error, OperationType.GET, `${ADMINS_COLLECTION}/${email}`);

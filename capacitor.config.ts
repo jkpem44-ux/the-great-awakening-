@@ -17,6 +17,10 @@ const config: CapacitorConfig = {
       skipNativeAuth: true,
       providers: ['google.com'],
     },
+    LocalNotifications: {
+      iconColor: '#D4AF37',
+      presentationOptions: ['badge', 'sound', 'banner', 'list'],
+    },
   },
 };
 

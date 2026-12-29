@@ -46,11 +46,17 @@ import { TestimoniesSection } from './TestimoniesSection';
 import { SeasonalGreetingStrip } from './SeasonalGreeting';
 import { ShareButton } from './ShareButton';
 import { AppUpdateBanner } from './AppUpdateBanner';
+import { NotificationSettingsCard } from './NotificationSettingsCard';
 import {
   checkForApkUpdate,
   CURRENT_APP_VERSION,
   type AppUpdateInfo,
 } from '../utils/appUpdates';
+import {
+  attachNotificationTapListener,
+  startWebForegroundReminderLoop,
+  syncNotificationsIfEnabled,
+} from '../utils/fellowshipNotifications';
 
 export type AppSheetId = 'fellowship' | 'schedule' | 'testimonies' | 'message' | null;
 
@@ -189,13 +195,58 @@ export function AppHomeView({
     }
   };
 
-  // Gently check GitHub Releases once on open so APK members get notified of new updates
+  // Check GitHub Releases immediately on open, focus, return to app, or reconnect so updates show right away
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    let lastCheckedAt = 0;
+    const maybeCheck = () => {
+      const nowMs = Date.now();
+      if (nowMs - lastCheckedAt < 30_000) return;
+      lastCheckedAt = nowMs;
       void runUpdateCheck(false);
-    }, 1800);
-    return () => window.clearTimeout(timer);
+    };
+
+    maybeCheck();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') maybeCheck();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', maybeCheck);
+    window.addEventListener('online', maybeCheck);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', maybeCheck);
+      window.removeEventListener('online', maybeCheck);
+    };
   }, []);
+
+  // Refresh upcoming phone reminders on launch & open the right section when a notification is tapped
+  useEffect(() => {
+    void syncNotificationsIfEnabled();
+    const stopWebLoop = startWebForegroundReminderLoop();
+    let removeTapListener: (() => void) | null = null;
+    let active = true;
+
+    void attachNotificationTapListener((hash) => {
+      if (hash === '#schedule') {
+        onChangeSheet('schedule');
+      } else {
+        onNavigateHash(hash);
+      }
+    }).then((cleanup) => {
+      if (active) {
+        removeTapListener = cleanup;
+      } else {
+        cleanup();
+      }
+    });
+
+    return () => {
+      active = false;
+      stopWebLoop();
+      removeTapListener?.();
+    };
+  }, [onChangeSheet, onNavigateHash]);
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 60_000);
@@ -683,6 +734,9 @@ export function AppHomeView({
             )}
           </div>
         </section>
+
+        {/* 5b. Phone & Browser Reminders (Daily Scripture + Fellowship in 30 Mins) */}
+        <NotificationSettingsCard />
 
         {/* 6. Admin Quick Shortcuts (only shown to signed-in admins) */}
         {isAdmin && (

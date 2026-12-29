@@ -12,6 +12,9 @@ export const db = initializeFirestore(
   app,
   {
     experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: {
+      timeoutSeconds: 30,
+    },
   },
   firebaseConfig.firestoreDatabaseId
 );
@@ -65,6 +68,9 @@ export const PRIMARY_OWNER_EMAIL = 'jkpem44@gmail.com';
 export const FIREBASE_CONSOLE_DB_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -79,7 +85,13 @@ async function testConnection() {
       return;
     }
 
-    if (code === 'unavailable' || message.includes('the client is offline')) {
+    if (
+      code === 'unavailable' ||
+      message.includes('the client is offline') ||
+      message.includes('client is offline') ||
+      message.includes('could not reach cloud firestore') ||
+      message.includes('unavailable')
+    ) {
       console.warn(
         'Firestore is temporarily unreachable from this browser network. Community testimonies will appear once reconnected.'
       );
@@ -91,3 +103,12 @@ async function testConnection() {
 }
 
 void testConnection();
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'online',
+    () => {
+      void testConnection();
+    },
+    { once: true }
+  );
+}
