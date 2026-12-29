@@ -428,6 +428,7 @@ export default function App() {
       <>
         <Navbar
           hideHeader
+          isAppMode
           onOpenBooklet={() => setPdfOpen(true)}
           isAdmin={isAdmin}
           onOpenAdmin={() => setAdminOpen(true)}
@@ -489,6 +490,7 @@ export default function App() {
         <MobileBottomNav
           activeHash={activeHash}
           drawerOpen={drawerOpen}
+          isAppMode
           onNavigateHome={() => {
             setAppSheet(null);
             navigateHome();
@@ -640,38 +642,8 @@ export default function App() {
               </span>
             </a>
 
-            {/* 4 Clean Quick-Access App Tiles (2x2 on mobile, 4-col on desktop) */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <a
-                href="#bible"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateToHash('#bible');
-                }}
-                className="group bg-white border border-[#E4DDD0] hover:border-[#C59F2B] p-4 transition-colors shadow-xs"
-              >
-                <BookMarked className="w-5 h-5 text-[#9A7418]" />
-                <h3 className="mt-2.5 font-display text-[15px] tracking-[0.02em] text-[#1C1917] group-hover:text-[#8A6510] transition-colors">
-                  Bible &amp; Study
-                </h3>
-                <p className="mt-0.5 text-xs text-[#6B6257]">32 free versions &amp; notes</p>
-              </a>
-
-              <a
-                href="#prayer-request"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateToHash('#prayer-request');
-                }}
-                className="group bg-white border border-[#E4DDD0] hover:border-[#C59F2B] p-4 transition-colors shadow-xs"
-              >
-                <HeartHandshake className="w-5 h-5 text-[#9A7418]" />
-                <h3 className="mt-2.5 font-display text-[15px] tracking-[0.02em] text-[#1C1917] group-hover:text-[#8A6510] transition-colors">
-                  Prayer Request
-                </h3>
-                <p className="mt-0.5 text-xs text-[#6B6257]">Private &amp; confidential</p>
-              </a>
-
+            {/* Website Quick-Access Tiles (Bible & Prayer live exclusively inside the GA Fellowship App!) */}
+            <div className="grid grid-cols-2 gap-3">
               <a
                 href="#schedule"
                 className="group bg-white border border-[#E4DDD0] hover:border-[#C59F2B] p-4 transition-colors shadow-xs"
@@ -695,26 +667,58 @@ export default function App() {
               </a>
             </div>
 
-            {/* Compact Download Web App Strip (auto-hides once installed) */}
+            {/* Exclusive Inside the GA Fellowship App Showcase */}
             {!isInstalled && (
-              <div className="bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <img
-                    src="/pwa-192x192.png"
-                    alt={`${FELLOWSHIP_META.appShortName} app icon`}
-                    className="w-11 h-11 rounded-xl border border-[#D4AF37]/50 bg-[#070705] shrink-0 object-cover"
-                  />
-                  <div className="min-w-0">
-                    <h3 className="font-display text-base tracking-[0.03em] text-[#FAF5E9]">
-                      Get the <span className="text-[#EED486]">{FELLOWSHIP_META.appShortName}</span> App
-                    </h3>
-                    <p className="text-xs text-[#CFC7B6]">
-                      Free web app · Works offline · Auto-updates
-                    </p>
+              <div className="bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/45 p-5 sm:p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <img
+                      src="/pwa-192x192.png"
+                      alt={`${FELLOWSHIP_META.appShortName} app icon`}
+                      className="w-12 h-12 rounded-xl border border-[#D4AF37]/55 bg-[#070705] shrink-0 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[11px] tracking-[0.14em] uppercase text-[#D4AF37]">
+                        Exclusive in the App · Free
+                      </p>
+                      <h3 className="font-display text-lg tracking-[0.03em] text-[#FAF5E9]">
+                        Get the <span className="text-[#EED486]">{FELLOWSHIP_META.appShortName}</span> App
+                      </h3>
+                      <p className="text-xs text-[#CFC7B6]">
+                        Android APK download · Free iPhone Safari App · Update alerts
+                      </p>
+                    </div>
+                  </div>
+                  <div className="w-full sm:w-auto sm:min-w-[200px] shrink-0">
+                    <PWAInstallButton
+                      variant="card"
+                      label={`Download ${FELLOWSHIP_META.appShortName}`}
+                    />
                   </div>
                 </div>
-                <div className="w-full sm:w-auto sm:min-w-[180px] shrink-0">
-                  <PWAInstallButton variant="card" label={`Download ${FELLOWSHIP_META.appShortName}`} />
+
+                <div className="pt-3 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="flex items-start gap-2.5 text-[#E6DFD2]">
+                    <BookMarked className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-medium text-white">32-Version Offline Bible</p>
+                      <p className="text-[#BFB5A3]">Highlights, notes &amp; study bookmarks</p>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-2.5 text-[#E6DFD2]">
+                    <HeartHandshake className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-medium text-white">Private Prayer Journal</p>
+                      <p className="text-[#BFB5A3]">Track requests &amp; answered prayers</p>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-2.5 text-[#E6DFD2]">
+                    <Sun className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-medium text-white">Decorative Daily Home</p>
+                      <p className="text-[#BFB5A3]">Clean daily dashboard &amp; live updates</p>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
@@ -962,38 +966,6 @@ export default function App() {
             >
               Daily Scripture
             </a>
-            <a
-              href="#bible"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateToHash('#bible');
-              }}
-              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
-            >
-              Read Bible
-            </a>
-            <a
-              href="#prayer-request"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateToHash('#prayer-request');
-              }}
-              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
-            >
-              Prayer Request
-            </a>
-            {isAdmin && (
-              <a
-                href="#devotions"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateToHash('#devotions');
-                }}
-                className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap"
-              >
-                Devotions
-              </a>
-            )}
             <button
               type="button"
               onClick={() => setPdfOpen(true)}
@@ -1019,16 +991,6 @@ export default function App() {
               className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer"
             >
               {isAdmin ? 'Admin Desk' : authUser ? 'Account' : 'Sign In'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setViewOverride('app');
-                window.scrollTo({ top: 0, behavior: 'auto' });
-              }}
-              className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap cursor-pointer"
-            >
-              App Home View
             </button>
           </div>
         </div>

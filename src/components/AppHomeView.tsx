@@ -24,6 +24,7 @@ import {
   MessageSquare,
   MessageSquareQuote,
   Phone,
+  RefreshCw,
   ShieldCheck,
   Sun,
   Users,
@@ -44,6 +45,12 @@ import { ScheduleSection } from './ScheduleSection';
 import { TestimoniesSection } from './TestimoniesSection';
 import { SeasonalGreetingStrip } from './SeasonalGreeting';
 import { ShareButton } from './ShareButton';
+import { AppUpdateBanner } from './AppUpdateBanner';
+import {
+  checkForApkUpdate,
+  CURRENT_APP_VERSION,
+  type AppUpdateInfo,
+} from '../utils/appUpdates';
 
 export type AppSheetId = 'fellowship' | 'schedule' | 'testimonies' | 'message' | null;
 
@@ -156,6 +163,39 @@ export function AppHomeView({
   const [now, setNow] = useState<Date>(() => new Date());
   const [featuredIndex, setFeaturedIndex] = useState(0);
   const [crestFailed, setCrestFailed] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'error'>('idle');
+
+  const runUpdateCheck = async (manual: boolean) => {
+    setUpdateStatus('checking');
+    try {
+      const info = await checkForApkUpdate();
+      setUpdateInfo(info);
+      if (info.hasUpdate) {
+        setUpdateBannerDismissed(false);
+        setUpdateStatus('available');
+      } else {
+        setUpdateStatus('latest');
+        if (manual) {
+          window.setTimeout(() => setUpdateStatus('idle'), 3500);
+        }
+      }
+    } catch {
+      setUpdateStatus(manual ? 'error' : 'idle');
+      if (manual) {
+        window.setTimeout(() => setUpdateStatus('idle'), 3500);
+      }
+    }
+  };
+
+  // Gently check GitHub Releases once on open so APK members get notified of new updates
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void runUpdateCheck(false);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 60_000);
@@ -371,6 +411,14 @@ export function AppHomeView({
             </div>
           </div>
         </section>
+
+        {/* Live Update Notification Banner (appears when a newer GA-Fellowship.apk is published) */}
+        {updateInfo?.hasUpdate && !updateBannerDismissed && (
+          <AppUpdateBanner
+            updateInfo={updateInfo}
+            onDismiss={() => setUpdateBannerDismissed(true)}
+          />
+        )}
 
         {/* 3. Primary 2×2 Decorative App Hub Tiles */}
         <section aria-label="Main fellowship tools" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -735,6 +783,25 @@ export function AppHomeView({
           <a href="/terms.html" className="hover:text-[#7F5E10] transition-colors">
             Terms
           </a>
+          <button
+            type="button"
+            onClick={() => void runUpdateCheck(true)}
+            disabled={updateStatus === 'checking'}
+            className="inline-flex items-center gap-1 hover:text-[#7F5E10] transition-colors cursor-pointer tabular-nums disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${updateStatus === 'checking' ? 'animate-spin' : ''}`} />
+            <span>
+              {updateStatus === 'checking'
+                ? 'Checking...'
+                : updateStatus === 'latest'
+                  ? `v${CURRENT_APP_VERSION} · Up to date`
+                  : updateStatus === 'available' && updateInfo?.latestVersion
+                    ? `Update v${updateInfo.latestVersion} Ready`
+                    : updateStatus === 'error'
+                      ? 'Could not check (offline?)'
+                      : `v${CURRENT_APP_VERSION} · Check Updates`}
+            </span>
+          </button>
           <button
             type="button"
             onClick={onSwitchToWebsiteView}

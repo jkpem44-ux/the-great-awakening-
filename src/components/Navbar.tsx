@@ -30,6 +30,7 @@ interface NavbarProps {
   onDrawerOpenChange?: (open: boolean) => void;
   onSelectOverviewTab?: (tab: 'about' | 'story' | 'leadership' | 'video') => void;
   hideHeader?: boolean;
+  isAppMode?: boolean;
   onOpenSheet?: (sheet: 'schedule' | 'testimonies' | 'message') => void;
 }
 
@@ -51,6 +52,7 @@ export function Navbar({
   onDrawerOpenChange,
   onSelectOverviewTab,
   hideHeader = false,
+  isAppMode = false,
   onOpenSheet,
 }: NavbarProps) {
   const [scrollProgress, setScrollProgress] = useState(0);
@@ -216,21 +218,25 @@ export function Navbar({
               <span className="hidden xl:inline">Daily Scripture</span>
             </a>
 
-            <a
-              href="#bible"
-              className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
-            >
-              <span className="lg:hidden">Bible</span>
-              <span className="hidden lg:inline">Read Bible</span>
-            </a>
+            {isAppMode && (
+              <>
+                <a
+                  href="#bible"
+                  className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+                >
+                  <span className="lg:hidden">Bible</span>
+                  <span className="hidden lg:inline">Read Bible</span>
+                </a>
 
-            <a
-              href="#prayer-request"
-              className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
-            >
-              <span className="xl:hidden">Prayer</span>
-              <span className="hidden xl:inline">Prayer Request</span>
-            </a>
+                <a
+                  href="#prayer-request"
+                  className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+                >
+                  <span className="xl:hidden">Prayer</span>
+                  <span className="hidden xl:inline">Prayer Request</span>
+                </a>
+              </>
+            )}
 
             {isAdmin && (
               <a
@@ -337,22 +343,26 @@ export function Navbar({
                     <Sun className="w-5 h-5 text-[#9A7418] shrink-0" />
                     <span>Daily Scripture</span>
                   </a>
-                  <a
-                    href="#bible"
-                    onClick={() => setDrawerOpen(false)}
-                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
-                  >
-                    <BookMarked className="w-5 h-5 text-[#9A7418] shrink-0" />
-                    <span>Bible &amp; Study</span>
-                  </a>
-                  <a
-                    href="#prayer-request"
-                    onClick={() => setDrawerOpen(false)}
-                    className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
-                  >
-                    <HeartHandshake className="w-5 h-5 text-[#9A7418] shrink-0" />
-                    <span>Prayer Request</span>
-                  </a>
+                  {isAppMode && (
+                    <>
+                      <a
+                        href="#bible"
+                        onClick={() => setDrawerOpen(false)}
+                        className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                      >
+                        <BookMarked className="w-5 h-5 text-[#9A7418] shrink-0" />
+                        <span>Bible &amp; Study</span>
+                      </a>
+                      <a
+                        href="#prayer-request"
+                        onClick={() => setDrawerOpen(false)}
+                        className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
+                      >
+                        <HeartHandshake className="w-5 h-5 text-[#9A7418] shrink-0" />
+                        <span>Prayer Request</span>
+                      </a>
+                    </>
+                  )}
                   <a
                     href="#video"
                     onClick={() => handleOverviewNav('video')}

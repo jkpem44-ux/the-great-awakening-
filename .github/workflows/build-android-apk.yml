@@ -51,6 +51,8 @@ jobs:
         run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Build web assets into dist/
+        env:
+          VITE_APP_VERSION: 1.${{ github.run_number }}
         run: npm run build
 
       - name: Scaffold & sync Capacitor Android project
@@ -125,6 +127,16 @@ jobs:
                   if node.attrib.get("name") in ("app_name", "title_activity_main"):
                       node.text = "GA Fellowship"
               tree.write(strings_path, encoding="utf-8", xml_declaration=True)
+
+          # Stamp versionCode & versionName so Android treats each new APK as an upgrade
+          run_num = os.environ.get("GITHUB_RUN_NUMBER", "1")
+          gradle_path = "android/app/build.gradle"
+          if os.path.exists(gradle_path):
+              import re
+              txt = open(gradle_path, "r", encoding="utf-8").read()
+              txt = re.sub(r"versionCode\s+\d+", f"versionCode {run_num}", txt, count=1)
+              txt = re.sub(r'versionName\s+"[^"]+"', f'versionName "1.{run_num}"', txt, count=1)
+              open(gradle_path, "w", encoding="utf-8").write(txt)
           PY
 
       - name: Build Android APK (Release when keystore secrets exist, else installable Debug APK)
@@ -164,7 +176,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: GA Fellowship Android App (Latest)
+          name: GA Fellowship Android App v1.${{ github.run_number }}
           body: |
             Official standalone Android app for **The Great Awakening Fellowship** (`GA Fellowship`).
 

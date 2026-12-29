@@ -302,13 +302,17 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
                 </div>
               )}
 
-              {/* Tab 2: iPhone & iPad (Safari Home Screen — preserved!) */}
+              {/* Tab 2: iPhone & iPad (Safari Home Screen — 100% free!) */}
               {guideTab === 'ios' && (
                 <div className="space-y-3 text-sm text-[#E6DFD2] leading-relaxed">
+                  <p className="text-xs text-[#EED486] font-medium">
+                    100% Free Full-Screen App · Automatic Live Updates
+                  </p>
                   <p className="text-xs text-[#BFB5A3]">
-                    iPhones do not support `.apk` files outside the App Store, so Safari adds{' '}
-                    <strong>{APP_SHORT_NAME}</strong> directly to your Home Screen as a full-screen
-                    app:
+                    Apple only allows `.apk`-style installs through the paid App Store, so Safari
+                    gives iPhone members the exact same exclusive <strong>{APP_SHORT_NAME}</strong>{' '}
+                    App Home, 32-version Bible &amp; Prayer Journal directly on your Home Screen —
+                    completely free, and it auto-updates every time we publish changes:
                   </p>
                   <ol className="space-y-2 list-decimal list-inside text-[13.5px]">
                     <li>
