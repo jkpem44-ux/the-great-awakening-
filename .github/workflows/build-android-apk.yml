@@ -72,12 +72,12 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          FOUND_GS="$(find . -maxdepth 4 -name 'google-services.json' ! -path './node_modules/*' ! -path './dist/*' ! -path './android/*' | head -n 1 || true)"
+          FOUND_GS="$(find . -maxdepth 4 \( -name 'google-services.json' -o -name 'google-services (*).json' \) ! -path './node_modules/*' ! -path './dist/*' ! -path './android/*' | head -n 1 || true)"
           if [ -f "config/google-services.json" ]; then
-            cp config/google-services.json android/app/google-services.json
+            cp "config/google-services.json" android/app/google-services.json
             echo "Copied config/google-services.json -> android/app/google-services.json"
           elif [ -f "google-services.json" ]; then
-            cp google-services.json android/app/google-services.json
+            cp "google-services.json" android/app/google-services.json
             echo "Copied google-services.json -> android/app/google-services.json"
           elif [ -n "$FOUND_GS" ] && [ -f "$FOUND_GS" ]; then
             cp "$FOUND_GS" android/app/google-services.json
@@ -89,30 +89,65 @@ jobs:
             echo "Using existing android/app/google-services.json"
           elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             python3 - <<'PY'
-          import base64, os, re
+          import base64, os, re, sys
           raw = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "").lstrip("\ufeff").strip().strip('"').strip("'")
           raw = re.sub(r"-----[^-]+-----", "", raw)
           cleaned = re.sub(r"\s+", "", raw).replace("-", "+").replace("_", "/")
           pad = len(cleaned) % 4
           if pad:
               cleaned += "=" * (4 - pad)
+          try:
+              data = base64.b64decode(cleaned, validate=True)
+          except Exception as exc:
+              print(f"::warning::GOOGLE_SERVICES_JSON_BASE64 could not be decoded ({exc}). Falling back to firebase-applet-config.json.")
+              sys.exit(0)
           with open("android/app/google-services.json", "wb") as f:
-              f.write(base64.b64decode(cleaned))
+              f.write(data)
+          print("Decoded google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret")
           PY
-            echo "Decoded google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret"
           else
             echo "::warning::google-services.json not found in repo (config/google-services.json or root) or GOOGLE_SERVICES_JSON_BASE64 secret. Falling back to firebase-applet-config.json."
           fi
+
           if [ -f "android/app/google-services.json" ]; then
             python3 - <<'PY'
-          import json
-          with open("android/app/google-services.json", "r", encoding="utf-8-sig") as f:
-              data = json.load(f)
-          with open("android/app/google-services.json", "w", encoding="utf-8") as f:
+          import json, os
+
+          target_pkg = "org.greatawakeningfellowship.app"
+          path = "android/app/google-services.json"
+          try:
+              with open(path, "r", encoding="utf-8-sig") as f:
+                  data = json.load(f)
+          except Exception as exc:
+              print(f"::warning::Invalid google-services.json ({exc}). Removing it and falling back to firebase-applet-config.json.")
+              os.remove(path)
+              raise SystemExit(0)
+
+          clients = data.get("client") or []
+          matched = None
+          for c in clients:
+              pkg = c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
+              if pkg == target_pkg:
+                  matched = c
+                  break
+
+          if not matched:
+              found_pkgs = [
+                  c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
+                  for c in clients
+              ]
+              print(f"::warning::google-services.json does not contain package '{target_pkg}' (found: {found_pkgs}). Removing it and falling back to firebase-applet-config.json so the build still succeeds.")
+              os.remove(path)
+              raise SystemExit(0)
+
+          with open(path, "w", encoding="utf-8") as f:
               json.dump(data, f, indent=2)
+
+          oauth_types = sorted({int(o.get("client_type", 0)) for o in (matched.get("oauth_client") or []) if o.get("client_type") is not None})
           project_id = data.get("project_info", {}).get("project_id", "")
-          clients = data.get("client", [])
-          print(f"Verified google-services.json for project '{project_id}' with {len(clients)} client entry(ies)")
+          print(f"Verified google-services.json for '{project_id}' / '{target_pkg}' (oauth client_types: {oauth_types})")
+          if 1 not in oauth_types or 3 not in oauth_types:
+              print(f"::warning::google-services.json is missing expected OAuth client_type 1 or 3 (found: {oauth_types}). Ensure SHA-1/SHA-256 are saved in Firebase Console.")
           PY
           fi
 
@@ -174,28 +209,47 @@ jobs:
           with open(bg_path, "w", encoding="utf-8") as f:
               f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#070705</color>\n</resources>\n')
 
-          # Set Android launcher name; let google-services plugin supply default_web_client_id without duplicates
+          # Check if valid google-services.json provides client_type 3 (default_web_client_id)
+          gs_path = "android/app/google-services.json"
+          has_google_services = os.path.exists(gs_path)
+          gs_has_web_client = False
+          if has_google_services:
+              try:
+                  gs_data = json.load(open(gs_path, "r", encoding="utf-8"))
+                  for c in gs_data.get("client") or []:
+                      if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "org.greatawakeningfellowship.app":
+                          gs_has_web_client = any(
+                              int(o.get("client_type", 0)) == 3 and str(o.get("client_id") or "").strip()
+                              for o in (c.get("oauth_client") or [])
+                          )
+              except Exception:
+                  gs_has_web_client = False
+
+          # Set Android launcher name; avoid duplicate default_web_client_id when google-services supplies it
           strings_path = os.path.join(res_dir, "values", "strings.xml")
           if os.path.exists(strings_path):
               tree = ET.parse(strings_path)
               root = tree.getroot()
-              has_google_services = os.path.exists("android/app/google-services.json")
               for node in list(root.findall("string")):
                   name = node.attrib.get("name")
                   if name in ("app_name", "title_activity_main"):
                       node.text = "GA Fellowship"
-                  elif name == "default_web_client_id" and has_google_services:
+                  elif name == "default_web_client_id" and gs_has_web_client:
                       root.remove(node)
-              if not has_google_services and os.path.exists("firebase-applet-config.json"):
+
+              if os.path.exists("firebase-applet-config.json"):
                   cfg = json.load(open("firebase-applet-config.json", "r", encoding="utf-8"))
-                  fallback_strings = {
-                      "default_web_client_id": str(cfg.get("oAuthClientId") or "").strip(),
-                      "google_api_key": str(cfg.get("apiKey") or "").strip(),
-                      "google_app_id": str(cfg.get("appId") or "").strip(),
-                      "gcm_defaultSenderId": str(cfg.get("messagingSenderId") or "").strip(),
-                      "google_storage_bucket": str(cfg.get("storageBucket") or "").strip(),
-                      "project_id": str(cfg.get("projectId") or "").strip(),
-                  }
+                  fallback_strings = {}
+                  if not gs_has_web_client:
+                      fallback_strings["default_web_client_id"] = str(cfg.get("oAuthClientId") or "").strip()
+                  if not has_google_services:
+                      fallback_strings.update({
+                          "google_api_key": str(cfg.get("apiKey") or "").strip(),
+                          "google_app_id": str(cfg.get("appId") or "").strip(),
+                          "gcm_defaultSenderId": str(cfg.get("messagingSenderId") or "").strip(),
+                          "google_storage_bucket": str(cfg.get("storageBucket") or "").strip(),
+                          "project_id": str(cfg.get("projectId") or "").strip(),
+                      })
                   for key, val in fallback_strings.items():
                       if not val:
                           continue
@@ -231,9 +285,9 @@ jobs:
                       def ksPath = System.getenv("CI_KEYSTORE_PATH")
                       if (ksPath) {
                           storeFile file(ksPath)
-                          storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                          storePassword System.getenv("CI_KEYSTORE_PASSWORD")
                           keyAlias System.getenv("CI_KEY_ALIAS")
-                          keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                          keyPassword System.getenv("CI_KEY_PASSWORD")
                       }
                   }
               }
@@ -275,7 +329,8 @@ jobs:
           fi
 
           cd android
-          trap 'rm -f app/release.keystore' EXIT
+          KEYSTORE_FILE="$(pwd)/app/release.keystore"
+          trap 'rm -f "$KEYSTORE_FILE"' EXIT
           chmod +x gradlew
 
           echo "Decoding permanent release keystore..."
@@ -304,14 +359,19 @@ jobs:
           PY
 
           CLEAN_ALIAS="$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | xargs)"
-          if ! keytool -list -keystore app/release.keystore -alias "$CLEAN_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" >/dev/null 2>&1; then
-            echo "::error::Could not open app/release.keystore with ANDROID_KEYSTORE_PASSWORD or alias '$CLEAN_ALIAS' was not found. Keystore summary:"
-            keytool -list -keystore app/release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" 2>&1 | grep -iE 'Keystore|Alias|Entry type|error' || true
+          CLEAN_STORE_PASS="$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')"
+          CLEAN_KEY_PASS="$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n')"
+
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -alias "$CLEAN_ALIAS" -storepass "$CLEAN_STORE_PASS" >/dev/null 2>&1; then
+            echo "::error::Could not open release keystore with ANDROID_KEYSTORE_PASSWORD or alias '$CLEAN_ALIAS' was not found. Keystore summary:"
+            keytool -list -keystore "$KEYSTORE_FILE" -storepass "$CLEAN_STORE_PASS" 2>&1 | grep -iE 'Keystore|Alias|Entry type|error' || true
             exit 1
           fi
 
-          export CI_KEYSTORE_PATH="$(pwd)/app/release.keystore"
+          export CI_KEYSTORE_PATH="$KEYSTORE_FILE"
+          export CI_KEYSTORE_PASSWORD="$CLEAN_STORE_PASS"
           export CI_KEY_ALIAS="$CLEAN_ALIAS"
+          export CI_KEY_PASSWORD="$CLEAN_KEY_PASS"
 
           echo "Building signed Release APK (GA-Fellowship.apk)..."
           ./gradlew assembleRelease --no-daemon --stacktrace
@@ -337,9 +397,9 @@ jobs:
             fi
             "$APKSIGNER" sign \
               --ks "$CI_KEYSTORE_PATH" \
-              --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+              --ks-pass "env:CI_KEYSTORE_PASSWORD" \
               --ks-key-alias "$CLEAN_ALIAS" \
-              --key-pass "pass:$ANDROID_KEY_PASSWORD" \
+              --key-pass "env:CI_KEY_PASSWORD" \
               --out ../GA-Fellowship.apk \
               "$INPUT_APK"
           else
@@ -352,6 +412,10 @@ jobs:
 
       - name: Verify signature & print Release APK SHA-1 & SHA-256 Fingerprints
         run: |
+          if [ ! -f "GA-Fellowship.apk" ]; then
+            echo "::error::GA-Fellowship.apk not found."
+            exit 1
+          fi
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(command -v apksigner || ls "$SDK_DIR"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
           RAW_FP=""

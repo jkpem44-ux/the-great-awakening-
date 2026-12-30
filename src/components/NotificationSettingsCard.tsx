@@ -5,6 +5,7 @@ import {
   formatTime12Hour,
   isNativeNotificationPlatform,
   loadNotificationPrefs,
+  saveNotificationPrefs,
   sendTestNotification,
   subscribeNotificationPrefsChange,
   type NotificationPrefs,
@@ -57,7 +58,7 @@ export function NotificationSettingsCard() {
     setSyncing(true);
     setStatus(null);
     const result = await applyNotificationPrefs(next, requestPermission);
-    if (!result.ok && result.permission === 'denied') {
+    if (!result.ok) {
       setPrefs(loadNotificationPrefs());
     }
     setStatus({ ok: result.ok, text: result.message });
@@ -98,17 +99,12 @@ export function NotificationSettingsCard() {
       if (next.dailyVerseEnabled) {
         void commitPrefs(next, false);
       } else {
-        try {
-          const existing = loadNotificationPrefs();
-          const saved = { ...existing, dailyVerseTime: validTime };
-          window.localStorage.setItem('ga_notification_prefs_v1', JSON.stringify(saved));
-          setStatus({
-            ok: true,
-            text: `Daily time set to ${formatTime12Hour(validTime)}.`,
-          });
-        } catch {
-          // ignore
-        }
+        const existing = loadNotificationPrefs();
+        saveNotificationPrefs({ ...existing, dailyVerseTime: validTime });
+        setStatus({
+          ok: true,
+          text: `Daily time set to ${formatTime12Hour(validTime)}.`,
+        });
       }
     };
 
