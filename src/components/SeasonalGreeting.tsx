@@ -41,7 +41,7 @@ interface SeasonalGreetingModalProps {
 }
 
 function SeasonEmblem({ motif, size = 'md' }: { motif: SeasonMotif; size?: 'sm' | 'md' }) {
-  const cls = size === 'sm' ? 'w-4 h-4 text-[#EED486] shrink-0' : 'w-12 h-12 text-[#D4AF37]';
+  const cls = size === 'sm' ? 'w-4 h-4 text-[#EED486] shrink-0' : 'w-8 h-8 sm:w-9 sm:h-9 text-[#D4AF37]';
 
   if (motif === 'star') {
     return (
@@ -232,7 +232,7 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#070705]/85 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-[#070705]/85 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="seasonal-greeting-title"
@@ -240,7 +240,7 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/50 shadow-2xl">
+      <div className="relative w-full max-w-2xl max-h-[94dvh] overflow-y-auto bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/50 shadow-2xl">
         {/* Redesigned sacred background artwork for the 2027 theme */}
         {season.artworkImage && (
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -255,7 +255,7 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
         )}
 
         {/* Inner heirloom double-frame border */}
-        <div className="m-2 sm:m-3 border border-[#D4AF37]/30 relative px-6 sm:px-11 py-10 sm:py-12 text-center overflow-hidden">
+        <div className="m-1.5 sm:m-2.5 border border-[#D4AF37]/30 relative px-4 sm:px-8 py-5 sm:py-6 text-center overflow-hidden">
           {/* Gentle gold starlight glow */}
           <div
             aria-hidden="true"
@@ -301,65 +301,65 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
               <SeasonEmblem motif={season.motif} />
             </div>
 
-            <p className="mt-5 text-[11px] tracking-[0.2em] uppercase text-[#D4AF37]">
+            <p className="mt-2.5 text-[10px] tracking-[0.18em] uppercase text-[#D4AF37]">
               {season.eyebrow}
             </p>
 
             {season.displayYear && (
-              <p className="mt-2 font-display text-5xl sm:text-6xl font-semibold tracking-[0.12em] text-[#EED486] tabular-nums drop-shadow-[0_4px_20px_rgba(212,175,55,0.3)]">
+              <p className="mt-1 font-display text-3xl sm:text-5xl font-semibold tracking-[0.1em] text-[#EED486] tabular-nums drop-shadow-[0_4px_20px_rgba(212,175,55,0.3)] leading-none">
                 {season.displayYear}
               </p>
             )}
 
             <h2
               id="seasonal-greeting-title"
-              className="mt-2 font-display text-2xl sm:text-3xl md:text-[2.05rem] tracking-[0.04em] text-[#FAF5E9] leading-snug text-balance"
+              className="mt-1.5 font-display text-xl sm:text-[1.7rem] tracking-[0.04em] text-[#FAF5E9] leading-snug text-balance"
             >
               {season.headline}
             </h2>
 
-            <p className="mt-3 text-sm sm:text-[15px] italic text-[#EED486] max-w-md mx-auto">
+            <p className="mt-1.5 text-[13px] sm:text-sm italic text-[#EED486] max-w-lg mx-auto leading-snug">
               {season.greetingLine}
             </p>
 
-            <div className="my-7 flex items-center justify-center gap-3" aria-hidden="true">
-              <span className="h-px w-12 bg-[#D4AF37]/40" />
+            <div className="my-3.5 flex items-center justify-center gap-3" aria-hidden="true">
+              <span className="h-px w-10 bg-[#D4AF37]/40" />
               <span className="w-1.5 h-1.5 rotate-45 border border-[#D4AF37]/75" />
-              <span className="h-px w-12 bg-[#D4AF37]/40" />
+              <span className="h-px w-10 bg-[#D4AF37]/40" />
             </div>
 
-            <div className="space-y-4 text-[14.5px] sm:text-[15.5px] leading-[1.82] text-[#F1EAE0] max-w-xl mx-auto">
+            <div className="space-y-2 text-[13px] sm:text-[14px] leading-[1.52] text-[#F1EAE0] max-w-xl mx-auto">
               {season.message.map((paragraph, index) => (
                 <p key={index}>{paragraph}</p>
               ))}
             </div>
 
-            <blockquote className="mt-7 pt-6 border-t border-[#D4AF37]/30 max-w-lg mx-auto">
-              <p className="text-base sm:text-lg italic leading-relaxed text-[#EED486]">
+            <blockquote className="mt-3.5 pt-3 border-t border-[#D4AF37]/30 max-w-lg mx-auto">
+              <p className="text-[13.5px] sm:text-[15px] italic leading-snug text-[#EED486]">
                 “{season.scripture}”
               </p>
-              <footer className="mt-2 text-[11px] tracking-[0.16em] uppercase text-[#CFC7B6]">
+              <footer className="mt-1 text-[10px] tracking-[0.16em] uppercase text-[#CFC7B6]">
                 {season.scriptureRef}
               </footer>
             </blockquote>
 
-            <div className="mt-7 text-xs text-[#CFC7B6]">
+            <div className="mt-3 text-[11px] text-[#CFC7B6]">
               <p className="font-display tracking-[0.12em] text-[#FAF5E9] uppercase">
                 With Love · {FELLOWSHIP_META.leader}
               </p>
-              <p className="mt-1 tracking-[0.08em] text-[#B9B09E]">
+              <p className="mt-0.5 tracking-[0.08em] text-[#B9B09E]">
                 {FELLOWSHIP_META.fullTitle}
               </p>
             </div>
 
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               {season.artworkImage && (
                 <>
                   <button
                     type="button"
                     disabled={shareBusy || saveBusy}
                     onClick={() => void handleShareCard()}
-                    className="inline-flex items-center gap-2 px-5 py-3 text-xs uppercase tracking-[0.06em] border border-[#D4AF37]/70 bg-[#070705]/70 text-[#EED486] hover:border-[#EED486] hover:text-white transition-colors cursor-pointer disabled:opacity-65"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[11px] uppercase tracking-[0.06em] border border-[#D4AF37]/70 bg-[#070705]/70 text-[#EED486] hover:border-[#EED486] hover:text-white transition-colors cursor-pointer disabled:opacity-65"
                   >
                     {shareBusy ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -372,7 +372,7 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
                     type="button"
                     disabled={saveBusy || shareBusy}
                     onClick={() => void handleSaveCard()}
-                    className="inline-flex items-center gap-2 px-5 py-3 text-xs uppercase tracking-[0.06em] border border-white/30 bg-[#070705]/60 text-[#FAF5E9] hover:border-[#D4AF37] hover:text-[#EED486] transition-colors cursor-pointer disabled:opacity-65"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[11px] uppercase tracking-[0.06em] border border-white/30 bg-[#070705]/60 text-[#FAF5E9] hover:border-[#D4AF37] hover:text-[#EED486] transition-colors cursor-pointer disabled:opacity-65"
                   >
                     {saveBusy ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -386,7 +386,7 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex items-center justify-center px-8 py-3 text-sm font-medium tracking-[0.06em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center px-6 py-2 text-xs sm:text-sm font-medium tracking-[0.06em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
               >
                 Continue to Fellowship
               </button>
