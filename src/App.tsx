@@ -165,7 +165,7 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [appSheet, setAppSheet] = useState<AppSheetId>(null);
   const [webModal, setWebModal] = useState<AppSheetId>(null);
-  const [viewOverride, setViewOverride] = useState<'auto' | 'app' | 'web'>(() => {
+  const [viewOverride] = useState<'auto' | 'app' | 'web'>(() => {
     if (typeof window === 'undefined') return 'auto';
     const v = new URLSearchParams(window.location.search).get('view');
     if (v === 'app' || v === 'web') return v;
@@ -822,11 +822,6 @@ export default function App() {
           onOpenSeasonModal={() => setSeasonModalOpen(true)}
           onNavigateHash={navigateToHash}
           onOpenSubmitTestimony={openShareTestimonyPage}
-          onSwitchToWebsiteView={() => {
-            setAppSheet(null);
-            setViewOverride('web');
-            window.scrollTo({ top: 0, behavior: 'auto' });
-          }}
         />
         <AppSettingsModal
           open={settingsOpen}

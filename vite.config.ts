@@ -70,7 +70,7 @@ export default defineConfig(() => {
               urlPattern: ({ request }) => request.mode === 'navigate',
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'pages-network-first-v3',
+                cacheName: 'pages-network-first-v4',
                 networkTimeoutSeconds: 3,
                 cacheableResponse: {statuses: [0, 200]},
               },
@@ -109,7 +109,7 @@ export default defineConfig(() => {
               urlPattern: /\.(?:png|jpg|jpeg|webp)$/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'fellowship-images-cache-v3',
+                cacheName: 'fellowship-images-cache-v4',
                 expiration: {maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 30},
                 cacheableResponse: {statuses: [0, 200]},
               },
@@ -119,7 +119,7 @@ export default defineConfig(() => {
               urlPattern: /\.(?:wav|mp3)$/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'fellowship-sounds-cache-v3',
+                cacheName: 'fellowship-sounds-cache-v4',
                 expiration: {maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 365},
                 cacheableResponse: {statuses: [0, 200]},
               },

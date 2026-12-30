@@ -62,6 +62,7 @@ export interface LeaderQuoteRecord {
   createdAtIso: string;
   updatedAtIso: string;
   versions: QuoteVersionSnapshot[];
+  contentHash?: string;
   syncState: 'synced' | 'queued' | 'local';
 }
 
@@ -191,6 +192,72 @@ function timestampToIso(value: unknown): string {
   if (value instanceof Timestamp) return value.toDate().toISOString();
   if (typeof value === 'string' && value.length > 0) return value;
   return new Date().toISOString();
+}
+
+export function normalizeQuoteFingerprintText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function fallbackHashHex(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export async function computeQuoteContentHash(input: {
+  sourceType: QuoteSourceType;
+  quoteText?: string;
+  sourceDataUrl?: string;
+}): Promise<string> {
+  const normalizedText = normalizeQuoteFingerprintText(input.quoteText || '');
+  const src = input.sourceDataUrl || '';
+  const imageSig = src
+    ? `${src.length}:${src.slice(0, 2048)}:${src.slice(-2048)}`
+    : '';
+  const payload = `${input.sourceType}|${normalizedText}|${imageSig}`;
+
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    try {
+      const encoded = new TextEncoder().encode(payload);
+      const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .slice(0, 32);
+    } catch {
+      // fall through to deterministic hash
+    }
+  }
+  return fallbackHashHex(payload);
+}
+
+export function findDuplicateQuoteInVault(input: {
+  contentHash?: string;
+  quoteText?: string;
+  excludeId?: string;
+}): LeaderQuoteRecord | null {
+  const vault = loadLocalQuotesVault().filter((q) => !q.isDeleted && q.id !== input.excludeId);
+  if (input.contentHash) {
+    const byHash = vault.find((q) => q.contentHash && q.contentHash === input.contentHash);
+    if (byHash) return byHash;
+  }
+  const norm = normalizeQuoteFingerprintText(input.quoteText || '');
+  if (norm.length >= 8) {
+    const byText = vault.find((q) => normalizeQuoteFingerprintText(q.quoteText) === norm);
+    if (byText) return byText;
+  }
+  return null;
 }
 
 export function loadSampleGateState(): SampleGateState {
@@ -505,6 +572,79 @@ export async function permanentlyDeleteQuote(quoteId: string): Promise<void> {
   }
 }
 
+export async function revertQuoteToOriginal(quoteId: string): Promise<LeaderQuoteRecord | null> {
+  const vault = loadLocalQuotesVault();
+  const target = vault.find((q) => q.id === quoteId);
+  if (!target) return null;
+
+  const versions = target.versions || [];
+  const originalSnap =
+    versions.find((v) => v.version === 1) ||
+    versions[versions.length - 1] || {
+      quoteText: target.quoteText,
+      author: target.author,
+      reference: target.reference,
+      aspectRatio: target.aspectRatio,
+    };
+
+  if (target.isSample) {
+    return saveQuoteToVault(
+      {
+        ...target,
+        quoteText: DEFAULT_SAMPLE_QUOTE.quoteText,
+        author: DEFAULT_SAMPLE_QUOTE.author,
+        reference: DEFAULT_SAMPLE_QUOTE.reference,
+        aspectRatio: DEFAULT_SAMPLE_QUOTE.aspectRatio,
+        originalImageUrl: SAMPLE_QUOTE_IMAGE_PATH,
+        normalizedImageUrl: SAMPLE_QUOTE_IMAGE_PATH,
+      },
+      'Reverted Sample #1 to original archive'
+    );
+  }
+
+  let restoredNormalizedUrl = target.normalizedImageUrl;
+  let restoredBlob: Blob | null = null;
+
+  if (target.sourceType === 'photo' && target.originalImageUrl) {
+    try {
+      const norm = await normalizeQuotePhotoOnCanvas(target.originalImageUrl, {
+        aspectRatio: originalSnap.aspectRatio,
+        brightness: 1,
+        contrast: 1,
+        saturation: 1,
+        warmGoldTint: 0,
+      });
+      restoredNormalizedUrl = norm.dataUrl;
+      restoredBlob = norm.blob;
+    } catch {
+      restoredNormalizedUrl = target.originalImageUrl;
+    }
+  } else if (target.sourceType === 'text') {
+    const rendered = await renderTextQuoteCardOnCanvas({
+      quoteText: originalSnap.quoteText,
+      highlightWords: target.highlightWords,
+      author: originalSnap.author,
+      reference: originalSnap.reference,
+      aspectRatio: originalSnap.aspectRatio,
+    });
+    restoredNormalizedUrl = rendered.dataUrl;
+    restoredBlob = rendered.blob;
+  }
+
+  return saveQuoteToVault(
+    {
+      ...target,
+      quoteText: originalSnap.quoteText,
+      author: originalSnap.author,
+      reference: originalSnap.reference,
+      aspectRatio: originalSnap.aspectRatio,
+      normalizedImageUrl: restoredNormalizedUrl,
+    },
+    'Reverted to original v1 upload/design',
+    { normalizedBlob: restoredBlob }
+  );
+}
+
 export async function fetchAllAdminQuotes(): Promise<LeaderQuoteRecord[]> {
   const local = loadLocalQuotesVault();
   if (typeof navigator !== 'undefined' && !navigator.onLine) return local;
@@ -689,12 +829,13 @@ export async function normalizeQuotePhotoOnCanvas(
     contrast: number; // 0.85 - 1.30
     saturation: number; // 0.80 - 1.25
     warmGoldTint: number; // 0 - 0.14
+    targetWidth?: number;
   }
 ): Promise<NormalizedPhotoResult> {
   const img = await loadImageElement(sourceUrl);
   const spec = ASPECT_RATIO_DIMENSIONS[options.aspectRatio];
-  // Use compact 720-wide canvas for fast smooth mobile preview & Firestore-safe thumbnail
-  const targetW = 720;
+  // Use compact 720-wide canvas for fast smooth preview; presets can pass 1080
+  const targetW = options.targetWidth ?? 720;
   const targetH = Math.round((targetW * spec.height) / spec.width);
 
   const canvas = document.createElement('canvas');
@@ -966,4 +1107,42 @@ export async function renderTextQuoteCardOnCanvas(options: {
     canvas.toBlob((b) => resolve(b), 'image/webp', 0.9)
   );
   return { dataUrl, blob, width: W, height: H };
+}
+
+export type QuoteExportPreset = 'feed' | 'story' | 'wallpaper';
+
+export async function exportQuoteCardPreset(
+  record: LeaderQuoteRecord,
+  preset: QuoteExportPreset
+): Promise<{ dataUrl: string; filename: string; label: string }> {
+  const aspectMap: Record<QuoteExportPreset, { ratio: QuoteAspectRatio; label: string }> = {
+    feed: { ratio: '4:5', label: 'Feed 4:5 (1080×1350)' },
+    story: { ratio: '9:16', label: 'Story 9:16 (1080×1920)' },
+    wallpaper: { ratio: '9:16', label: 'Phone Wallpaper (1080×1920)' },
+  };
+  const cfg = aspectMap[preset];
+  const slug = record.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36) || 'quote';
+  const filename = `joel-mugalya-${slug}-${preset}.png`;
+
+  if (record.sourceType === 'text') {
+    const rendered = await renderTextQuoteCardOnCanvas({
+      quoteText: record.quoteText,
+      highlightWords: record.highlightWords,
+      author: record.author || 'Joel Mugalya',
+      reference: record.reference || '',
+      aspectRatio: cfg.ratio,
+    });
+    return { dataUrl: rendered.dataUrl, filename, label: cfg.label };
+  }
+
+  const src = record.originalImageUrl || record.normalizedImageUrl;
+  const normalized = await normalizeQuotePhotoOnCanvas(src, {
+    aspectRatio: cfg.ratio,
+    brightness: 1.03,
+    contrast: 1.05,
+    saturation: 1.04,
+    warmGoldTint: 0.04,
+    targetWidth: 1080,
+  });
+  return { dataUrl: normalized.dataUrl, filename, label: cfg.label };
 }

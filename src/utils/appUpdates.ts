@@ -82,6 +82,18 @@ export function triggerLiveContentRefresh(): void {
   }
 }
 
+export function getLastLiveSyncTimestamp(): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_LIVE_SYNC_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function subscribeLiveContentRefresh(cb: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
   const handler = () => cb();
@@ -207,6 +219,12 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
     // Graceful when offline or CORS-restricted
   } finally {
     window.clearTimeout(timeout);
+  }
+
+  try {
+    window.localStorage.setItem(LAST_LIVE_SYNC_KEY, String(Date.now()));
+  } catch {
+    // non-fatal
   }
 
   return {

@@ -25,8 +25,11 @@ import {
   approveSampleGate,
   ASPECT_RATIO_DIMENSIONS,
   buildQuotesBackupJson,
+  computeQuoteContentHash,
   DEFAULT_SAMPLE_QUOTE,
+  exportQuoteCardPreset,
   fetchAllAdminQuotes,
+  findDuplicateQuoteInVault,
   loadLocalQuotesVault,
   loadSampleGateState,
   makeQuoteId,
@@ -35,6 +38,7 @@ import {
   renderTextQuoteCardOnCanvas,
   resetSampleGate,
   restoreQuoteFromTrash,
+  revertQuoteToOriginal,
   SAMPLE_PRESERVATION_CHECKS,
   SAMPLE_QUOTE_IMAGE_PATH,
   saveQuoteToVault,
@@ -42,6 +46,7 @@ import {
   subscribeLeaderQuotes,
   type LeaderQuoteRecord,
   type QuoteAspectRatio,
+  type QuoteExportPreset,
   type QuoteStatus,
   type SampleGateState,
 } from '../lib/leaderQuotesService';
@@ -112,6 +117,9 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
   const [vaultFilter, setVaultFilter] = useState<VaultFilter>('all');
   const [expandedVersionId, setExpandedVersionId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [photoDuplicateNote, setPhotoDuplicateNote] = useState<string | null>(null);
+  const [textDuplicateNote, setTextDuplicateNote] = useState<string | null>(null);
+  const [exportingPresetKey, setExportingPresetKey] = useState<string | null>(null);
 
   const flash = (msg: string) => {
     setFeedback(msg);
@@ -277,6 +285,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
       flash('Batch upload is locked until Sample #1 is approved. Loaded first image only.');
     }
     setPhotoFiles(capped);
+    setPhotoDuplicateNote(null);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -286,7 +295,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
     reader.readAsDataURL(capped[0]);
   };
 
-  const handleSavePhoto = async () => {
+  const handleSavePhoto = async (allowDuplicate = false) => {
     if (!photoSourceUrl || !photoFiles[0]) {
       flash('Choose an image file first.');
       return;
@@ -295,6 +304,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
     try {
       const filesToProcess = isGateApproved ? photoFiles : photoFiles.slice(0, 1);
       let savedCount = 0;
+      let skippedDuplicates = 0;
       for (const file of filesToProcess) {
         const srcUrl =
           filesToProcess.length === 1
@@ -305,6 +315,30 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
                 r.onerror = () => reject(new Error('File read error'));
                 r.readAsDataURL(file);
               });
+        const caption =
+          photoQuoteText.trim() ||
+          file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 180) ||
+          'Joel Mugalya Photo Quote';
+        const contentHash = await computeQuoteContentHash({
+          sourceType: 'photo',
+          quoteText: photoQuoteText.trim(),
+          sourceDataUrl: srcUrl,
+        });
+        const duplicate = findDuplicateQuoteInVault({
+          contentHash,
+          quoteText: photoQuoteText.trim(),
+        });
+        if (duplicate && !allowDuplicate) {
+          if (filesToProcess.length === 1) {
+            setPhotoDuplicateNote(
+              `Matches an existing card in Vault (“${duplicate.quoteText.slice(0, 68)}”).`
+            );
+            setBusy(false);
+            return;
+          }
+          skippedDuplicates += 1;
+          continue;
+        }
         const norm = await normalizeQuotePhotoOnCanvas(srcUrl, {
           aspectRatio: photoAspect,
           brightness,
@@ -316,10 +350,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
         const record: LeaderQuoteRecord = {
           id,
           author: 'Joel Mugalya',
-          quoteText:
-            photoQuoteText.trim() ||
-            file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 180) ||
-            'Joel Mugalya Photo Quote',
+          quoteText: caption,
           highlightWords: '',
           reference: photoRef.trim(),
           dateLabel: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
@@ -337,6 +368,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
           createdAtIso: new Date().toISOString(),
           updatedAtIso: new Date().toISOString(),
           versions: [],
+          contentHash,
           syncState: 'local',
         };
         await saveQuoteToVault(record, 'Photo normalized with zero crop (archived original preserved)', {
@@ -351,9 +383,16 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
       setPhotoBlob(null);
       setPhotoQuoteText('');
       setPhotoRef('');
+      setPhotoDuplicateNote(null);
       setQuotes(loadLocalQuotesVault());
+      const skipMsg =
+        skippedDuplicates > 0
+          ? ` Skipped ${skippedDuplicates} duplicate${skippedDuplicates === 1 ? '' : 's'}.`
+          : '';
       flash(
-        `Saved ${savedCount} quote card${savedCount === 1 ? '' : 's'} to Admin-Only Vault (hidden from members).`
+        savedCount > 0
+          ? `Saved ${savedCount} quote card${savedCount === 1 ? '' : 's'} to Admin-Only Vault (hidden from members).${skipMsg}`
+          : `All selected images matched existing cards in the Vault (0 added).`
       );
       setTab('vault');
     } catch {
@@ -363,13 +402,28 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
     }
   };
 
-  const handleSaveTextCard = async () => {
+  const handleSaveTextCard = async (allowDuplicate = false) => {
     if (cardQuoteText.trim().length < 6) {
       flash('Please enter the quote text first.');
       return;
     }
     setBusy(true);
     try {
+      const contentHash = await computeQuoteContentHash({
+        sourceType: 'text',
+        quoteText: cardQuoteText.trim(),
+      });
+      const duplicate = findDuplicateQuoteInVault({
+        contentHash,
+        quoteText: cardQuoteText.trim(),
+      });
+      if (duplicate && !allowDuplicate) {
+        setTextDuplicateNote(
+          `A quote with matching wording is already in the Vault (${statusLabel(duplicate.status)} · v${duplicate.version}).`
+        );
+        setBusy(false);
+        return;
+      }
       const rendered = await renderTextQuoteCardOnCanvas({
         quoteText: cardQuoteText.trim(),
         highlightWords: cardHighlights,
@@ -399,11 +453,13 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
         createdAtIso: new Date().toISOString(),
         updatedAtIso: new Date().toISOString(),
         versions: [],
+        contentHash,
         syncState: 'local',
       };
       await saveQuoteToVault(record, `Created uniform ${cardAspect} obsidian-gold quote card`, {
         normalizedBlob: rendered.blob,
       });
+      setTextDuplicateNote(null);
       setQuotes(loadLocalQuotesVault());
       flash('Quote card saved to Admin-Only Vault (hidden until published).');
       setTab('vault');
@@ -447,6 +503,33 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
         ? 'Quote is now visible to members in Published gallery.'
         : `Quote set to ${statusLabel(nextStatus)} (hidden from members).`
     );
+  };
+
+  const handleRevertToOriginal = async (item: LeaderQuoteRecord) => {
+    setBusy(true);
+    try {
+      await revertQuoteToOriginal(item.id);
+      setQuotes(loadLocalQuotesVault());
+      flash('Reverted card to its original v1 framing and saved a new snapshot.');
+    } catch {
+      flash('Could not revert quote card right now.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportPreset = async (item: LeaderQuoteRecord, preset: QuoteExportPreset) => {
+    const key = `${item.id}:${preset}`;
+    setExportingPresetKey(key);
+    try {
+      const res = await exportQuoteCardPreset(item, preset);
+      handleDownloadDataUrl(res.dataUrl, res.filename);
+      flash(`Downloaded ${res.label}.`);
+    } catch {
+      flash('Could not export preset image right now.');
+    } finally {
+      setExportingPresetKey(null);
+    }
   };
 
   return createPortal(
@@ -800,10 +883,24 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
                     <SliderRow label="Warm Gold Tint" value={warmGoldTint} min={0} max={0.14} step={0.01} onChange={setWarmGoldTint} />
                   </div>
 
+                  {photoDuplicateNote && (
+                    <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-[11px] text-amber-900 space-y-2">
+                      <p className="font-medium">Duplicate Check: {photoDuplicateNote}</p>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSavePhoto(true)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-900 text-white text-[11px] font-medium cursor-pointer"
+                      >
+                        Save Duplicate Anyway
+                      </button>
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     disabled={busy || !photoSourceUrl}
-                    onClick={() => void handleSavePhoto()}
+                    onClick={() => void handleSavePhoto(false)}
                     className="w-full min-h-[42px] rounded-xl bg-[#D4AF37] hover:bg-[#EED486] text-[#0A0907] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-55 cursor-pointer"
                   >
                     {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
@@ -932,11 +1029,25 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
                   />
                 </label>
 
+                {textDuplicateNote && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-[11px] text-amber-900 space-y-2">
+                    <p className="font-medium">Duplicate Check: {textDuplicateNote}</p>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSaveTextCard(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-900 text-white text-[11px] font-medium cursor-pointer"
+                    >
+                      Save Duplicate Anyway
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-2 pt-1">
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleSaveTextCard()}
+                    onClick={() => void handleSaveTextCard(false)}
                     className="w-full min-h-[42px] rounded-xl bg-[#D4AF37] hover:bg-[#EED486] text-[#0A0907] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
@@ -1155,6 +1266,17 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
                               <History className="w-3 h-3" />
                               History ({item.versions?.length || 1})
                             </button>
+                            {item.version > 1 && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleRevertToOriginal(item)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#D9D1C2] text-[11px] text-[#575049] hover:border-[#9A7418] cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3 text-[#9A7418]" />
+                                Revert Original
+                              </button>
+                            )}
                             {!item.isSample && (
                               <button
                                 type="button"
@@ -1173,6 +1295,38 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
                           </>
                         )}
                       </div>
+
+                      {!item.isDeleted && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                          <span className="text-[#7A7063] font-medium">Export:</span>
+                          {(
+                            [
+                              { id: 'feed', label: 'Feed 4:5' },
+                              { id: 'story', label: 'Story 9:16' },
+                              { id: 'wallpaper', label: 'Wallpaper' },
+                            ] as Array<{ id: QuoteExportPreset; label: string }>
+                          ).map((preset) => {
+                            const key = `${item.id}:${preset.id}`;
+                            const isExporting = exportingPresetKey === key;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                disabled={Boolean(exportingPresetKey)}
+                                onClick={() => void handleExportPreset(item, preset.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#DFD6C5] bg-[#F8F3E9] hover:border-[#9A7418] text-[#4A443D] cursor-pointer disabled:opacity-55"
+                              >
+                                {isExporting ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Download className="w-3 h-3 text-[#9A7418]" />
+                                )}
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
 
                       {expandedVersionId === item.id && (
                         <div className="rounded-xl bg-[#F3EFE6] border border-[#DFD6C5] p-2.5 space-y-1.5 text-[10.5px]">

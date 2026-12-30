@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
+  Activity,
+  BatteryCharging,
   Bell,
   BookOpen,
   Check,
@@ -19,7 +21,13 @@ import {
   X,
 } from 'lucide-react';
 import { NotificationSettingsCard } from './NotificationSettingsCard';
-import { CURRENT_APP_VERSION, isApkUpdateSupported } from '../utils/appUpdates';
+import {
+  checkForApkUpdate,
+  CURRENT_APP_VERSION,
+  getLastLiveSyncTimestamp,
+  isApkUpdateSupported,
+  subscribeLiveContentRefresh,
+} from '../utils/appUpdates';
 import {
   enableAllRemindersWithPermission,
   getNotificationPermissionState,
@@ -115,18 +123,47 @@ export function AppSettingsModal({
   const [permBusy, setPermBusy] = useState(false);
   const [cacheBusy, setCacheBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [bgCheckBusy, setBgCheckBusy] = useState(false);
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(() => getLastLiveSyncTimestamp());
+  const [swState, setSwState] = useState<'native' | 'active' | 'updating' | 'online-only'>(() =>
+    isApkUpdateSupported() ? 'native' : 'online-only'
+  );
   const [queueCount, setQueueCount] = useState<number>(() => getSyncQueueCount());
   const [feedback, setFeedback] = useState<string | null>(null);
   const deviceInfo = detectDeviceContext();
+
+  const refreshBackgroundStatus = async () => {
+    setLastSyncAt(getLastLiveSyncTimestamp());
+    if (isApkUpdateSupported()) {
+      setSwState('native');
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (!reg) {
+        setSwState('online-only');
+      } else if (reg.waiting || reg.installing) {
+        setSwState('updating');
+      } else if (reg.active) {
+        setSwState('active');
+      } else {
+        setSwState('online-only');
+      }
+    } catch {
+      setSwState('online-only');
+    }
+  };
 
   useEffect(() => {
     const unsubPrefs = subscribeUserPreferences(setPrefs);
     const unsubVoices = subscribeVoicesChanged(() => setVoices(listEnglishVoices()));
     const unsubQueue = subscribeSyncQueueCount(setQueueCount);
+    const unsubLive = subscribeLiveContentRefresh(() => setLastSyncAt(getLastLiveSyncTimestamp()));
     return () => {
       unsubPrefs();
       unsubVoices();
       unsubQueue();
+      unsubLive();
     };
   }, []);
 
@@ -139,6 +176,7 @@ export function AppSettingsModal({
     setVoices(listEnglishVoices());
     setFeedback(null);
     void getNotificationPermissionState().then(setPermState);
+    void refreshBackgroundStatus();
 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -220,6 +258,49 @@ export function AppSettingsModal({
         : `${res.remaining} item${res.remaining === 1 ? '' : 's'} still waiting to sync (check internet).`
     );
     setSyncBusy(false);
+  };
+
+  const handleBackgroundCheckAndSync = async () => {
+    setBgCheckBusy(true);
+    try {
+      await checkForApkUpdate();
+      await syncNotificationsIfEnabled();
+      const user = auth.currentUser;
+      if (user) {
+        const res = await flushPendingSyncQueue(
+          user.uid,
+          loadUserPreferences(),
+          loadFaithGrowthState()
+        );
+        setQueueCount(res.remaining);
+      }
+      await refreshBackgroundStatus();
+      flashFeedback(
+        nativeApk
+          ? 'Live fellowship content & local notification schedules refreshed.'
+          : 'Live content synced and Service Worker checked.'
+      );
+    } catch {
+      flashFeedback('Could not reach live sync right now; offline mode remains active.');
+    } finally {
+      setBgCheckBusy(false);
+    }
+  };
+
+  const formatLastSync = (ts: number | null): string => {
+    if (!ts) return 'Not yet synced';
+    const diffMs = Date.now() - ts;
+    if (diffMs < 60_000) return 'Just now';
+    try {
+      return new Date(ts).toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+    } catch {
+      return 'Recently';
+    }
   };
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: typeof Bell }> = [
@@ -682,6 +763,71 @@ export function AppSettingsModal({
                     <span>{syncBusy ? 'Syncing...' : 'Sync Now'}</span>
                   </button>
                 )}
+              </div>
+
+              {/* Background Activity Status Card */}
+              <div className="rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm tracking-[0.03em] text-[#1C1917] inline-flex items-center gap-1.5">
+                      <Activity className="w-4 h-4 text-[#9A7418]" />
+                      <span>Background Activity</span>
+                    </h3>
+                    <p className="text-[11px] text-[#6B6257] mt-0.5">
+                      Last Live Sync:{' '}
+                      <span className="font-medium text-[#1C1917] tabular-nums">
+                        {formatLastSync(lastSyncAt)}
+                      </span>
+                    </p>
+                  </div>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap ${
+                      swState === 'native' || swState === 'active'
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        : swState === 'updating'
+                          ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                          : 'bg-[#F3EFE6] text-[#575049] border border-[#D9D1C2]'
+                    }`}
+                  >
+                    {swState === 'native'
+                      ? 'Native Alarms + Resume Sync'
+                      : swState === 'active'
+                        ? 'SW Active'
+                        : swState === 'updating'
+                          ? 'SW Updating'
+                          : 'Online Sync Only'}
+                  </span>
+                </div>
+
+                <div className="rounded-xl bg-[#F8F3E9] border border-[#E7DEC9] p-3 flex items-start gap-2.5">
+                  <BatteryCharging className="w-4 h-4 text-[#9A7418] shrink-0 mt-0.5" />
+                  <div className="text-[11px] text-[#4A443D] leading-relaxed">
+                    <p className="font-medium text-[#1C1917]">
+                      Android Battery &amp; Doze Note
+                    </p>
+                    <p className="mt-0.5">
+                      On Android phones (including Xiaomi MIUI/HyperOS, Samsung, TECNO, Infinix, and
+                      Oppo/Realme), strict battery savers can delay background reminders or sync.
+                      Setting this app to <strong>Autostart</strong> and{' '}
+                      <strong>Unrestricted / No restrictions</strong> under Battery Settings keeps
+                      your chimes on time.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleBackgroundCheckAndSync()}
+                  disabled={bgCheckBusy}
+                  className="w-full min-h-[40px] px-3.5 rounded-xl border border-[#D4AF37]/55 bg-[#FBF7EC] hover:bg-[#F3E9CF] text-xs font-medium text-[#7F5E10] inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {bgCheckBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>{bgCheckBusy ? 'Checking & Syncing...' : 'Check & Sync Now'}</span>
+                </button>
               </div>
 
               <div className="rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] p-4 space-y-3">

@@ -109,7 +109,6 @@ interface AppHomeViewProps {
   onOpenSeasonModal: () => void;
   onNavigateHash: (hash: string) => void;
   onOpenSubmitTestimony: () => void;
-  onSwitchToWebsiteView: () => void;
 }
 
 function getTimeGreeting(now: Date): string {
@@ -189,7 +188,6 @@ export function AppHomeView({
   onOpenSeasonModal,
   onNavigateHash,
   onOpenSubmitTestimony,
-  onSwitchToWebsiteView,
 }: AppHomeViewProps) {
   const [now, setNow] = useState<Date>(() => new Date());
   const [featuredIndex, setFeaturedIndex] = useState(0);
