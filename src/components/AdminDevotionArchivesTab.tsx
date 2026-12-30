@@ -26,7 +26,7 @@ import {
   TARGET_DEVOTION_DRIVE_EMAIL,
 } from '../lib/firebase';
 import { GoogleAuthProvider } from 'firebase/auth';
-import { formatMemberAuthError } from '../lib/memberSyncService';
+import { formatMemberAuthError, isNativeAndroidApp } from '../lib/memberSyncService';
 import type { DevotionRecord } from '../lib/devotionsService';
 import type { AdminMemberRecord } from '../lib/testimoniesService';
 import {
@@ -131,6 +131,12 @@ export function AdminDevotionArchivesTab({
   };
 
   const handleConnectDrive = async () => {
+    if (isNativeAndroidApp()) {
+      onError(
+        'Google Drive archive sync uses Google browser OAuth. Please open the Admin Desk in a desktop or mobile web browser to connect Google Drive.'
+      );
+      return;
+    }
     setDriveConnecting(true);
     onError(null);
     onNotice(null);
@@ -152,7 +158,11 @@ export function AdminDevotionArchivesTab({
           : `Connected Google Drive for ${signedEmail || 'your Google account'}. Note: your target fellowship Drive email is ${TARGET_DEVOTION_DRIVE_EMAIL}.`
       );
     } catch (err) {
-      onError(formatMemberAuthError(err, 'google'));
+      const msg =
+        err instanceof Error && !('code' in err)
+          ? err.message
+          : formatMemberAuthError(err, 'google');
+      onError(msg);
     } finally {
       setDriveConnecting(false);
     }

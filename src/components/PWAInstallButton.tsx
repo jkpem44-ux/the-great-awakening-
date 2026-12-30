@@ -21,18 +21,19 @@ interface PWAInstallButtonProps {
 const APP_SHORT_NAME = FELLOWSHIP_META.appShortName;
 const APP_ICON_URL = '/pwa-192x192.png';
 const APK_URL = FELLOWSHIP_META.androidApkUrl;
+let handledGetAppQuery = false;
 
 export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, isAndroid, isInAppBrowser, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Auto-open the direct install/download prompt when someone arrives via a shared ?getapp=1 link!
+  // Auto-open the direct install/download prompt once when someone arrives via a shared ?getapp=1 link.
   useEffect(() => {
-    if (isInstalled || typeof window === 'undefined') return;
-    if (variant !== 'hero') return; // Single global opener on arrival
+    if (isInstalled || handledGetAppQuery || typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     if (params.get('getapp') === '1' || params.get('download') === '1') {
+      handledGetAppQuery = true;
       setShowGuide(true);
       params.delete('getapp');
       params.delete('download');
@@ -40,7 +41,7 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
       const cleaned = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
       window.history.replaceState(null, '', cleaned);
     }
-  }, [isInstalled, variant]);
+  }, [isInstalled]);
 
   useEffect(() => {
     if (!showGuide) return;

@@ -88,13 +88,23 @@ jobs:
           elif [ -f "android/app/google-services.json" ]; then
             echo "Using existing android/app/google-services.json"
           elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/google-services.json
-            echo "Decoded google-services.json from GitHub secret"
+            python3 - <<'PY'
+          import base64, os, re
+          raw = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "").lstrip("\ufeff").strip().strip('"').strip("'")
+          raw = re.sub(r"-----[^-]+-----", "", raw)
+          cleaned = re.sub(r"\s+", "", raw).replace("-", "+").replace("_", "/")
+          pad = len(cleaned) % 4
+          if pad:
+              cleaned += "=" * (4 - pad)
+          with open("android/app/google-services.json", "wb") as f:
+              f.write(base64.b64decode(cleaned))
+          PY
+            echo "Decoded google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret"
           else
-            echo "::error::google-services.json not found. Place it at config/google-services.json (or google-services.json at repo root)."
-            exit 1
+            echo "::warning::google-services.json not found in repo (config/google-services.json or root) or GOOGLE_SERVICES_JSON_BASE64 secret. Falling back to firebase-applet-config.json."
           fi
-          python3 - <<'PY'
+          if [ -f "android/app/google-services.json" ]; then
+            python3 - <<'PY'
           import json
           with open("android/app/google-services.json", "r", encoding="utf-8-sig") as f:
               data = json.load(f)
@@ -104,6 +114,7 @@ jobs:
           clients = data.get("client", [])
           print(f"Verified google-services.json for project '{project_id}' with {len(clients)} client entry(ies)")
           PY
+          fi
 
       - name: Apply official GA Fellowship app name, icons & release build config
         run: |
@@ -177,14 +188,23 @@ jobs:
                       root.remove(node)
               if not has_google_services and os.path.exists("firebase-applet-config.json"):
                   cfg = json.load(open("firebase-applet-config.json", "r", encoding="utf-8"))
-                  web_client_id = str(cfg.get("oAuthClientId") or "").strip()
-                  if web_client_id:
-                      existing = next((n for n in root.findall("string") if n.attrib.get("name") == "default_web_client_id"), None)
+                  fallback_strings = {
+                      "default_web_client_id": str(cfg.get("oAuthClientId") or "").strip(),
+                      "google_api_key": str(cfg.get("apiKey") or "").strip(),
+                      "google_app_id": str(cfg.get("appId") or "").strip(),
+                      "gcm_defaultSenderId": str(cfg.get("messagingSenderId") or "").strip(),
+                      "google_storage_bucket": str(cfg.get("storageBucket") or "").strip(),
+                      "project_id": str(cfg.get("projectId") or "").strip(),
+                  }
+                  for key, val in fallback_strings.items():
+                      if not val:
+                          continue
+                      existing = next((n for n in root.findall("string") if n.attrib.get("name") == key), None)
                       if existing is not None:
-                          existing.text = web_client_id
+                          existing.text = val
                       else:
-                          el = ET.SubElement(root, "string", {"name": "default_web_client_id"})
-                          el.text = web_client_id
+                          el = ET.SubElement(root, "string", {"name": key, "translatable": "false"})
+                          el.text = val
               tree.write(strings_path, encoding="utf-8", xml_declaration=True)
 
           # Enable Google Credential Manager / Play Services Auth inside @capacitor-firebase/authentication
@@ -260,18 +280,24 @@ jobs:
 
           echo "Decoding permanent release keystore..."
           python3 - <<'PY'
-          import base64, os, re
+          import base64, os, re, sys
 
           raw = os.environ.get("ANDROID_KEYSTORE_BASE64", "")
           raw = raw.lstrip("\ufeff").strip().strip('"').strip("'")
           raw = re.sub(r"-----[^-]+-----", "", raw)
           cleaned = re.sub(r"\s+", "", raw)
-          # Normalize URL-safe Base64 or missing '=' padding if any
           cleaned = cleaned.replace("-", "+").replace("_", "/")
           pad = len(cleaned) % 4
           if pad:
               cleaned += "=" * (4 - pad)
-          data = base64.b64decode(cleaned, validate=True)
+          try:
+              data = base64.b64decode(cleaned, validate=True)
+          except Exception as exc:
+              print(f"::error::ANDROID_KEYSTORE_BASE64 is not valid Base64 ({exc}). Re-encode ga-fellowship.keystore cleanly and update the secret.")
+              sys.exit(1)
+          if not data:
+              print("::error::ANDROID_KEYSTORE_BASE64 decoded to an empty file.")
+              sys.exit(1)
           with open("app/release.keystore", "wb") as f:
               f.write(data)
           print(f"Decoded release.keystore ({len(data)} bytes)")
