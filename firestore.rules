@@ -366,6 +366,208 @@ service cloud.firestore {
              data.updatedAt == request.time;
     }
 
+    function isValidNotificationSound(sound) {
+      return sound in ['daily_scripture.wav', 'fellowship_schedule.wav', 'gentle_bell.wav'];
+    }
+
+    function isValidUserAppPrefs(data) {
+      return data.keys().hasAll([
+               'narrationEnabled',
+               'preferredVoiceURI',
+               'speechRate',
+               'musicEnabled',
+               'musicVolume',
+               'autoDucking',
+               'dailySound',
+               'fellowshipSound',
+               'lineSpacing',
+               'reducedMotion',
+               'lessPopups',
+               'gamesEnabled',
+               'backgroundSync',
+               'wifiOnlyAudio',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'narrationEnabled',
+               'preferredVoiceURI',
+               'speechRate',
+               'musicEnabled',
+               'musicVolume',
+               'autoDucking',
+               'dailySound',
+               'fellowshipSound',
+               'lineSpacing',
+               'reducedMotion',
+               'lessPopups',
+               'gamesEnabled',
+               'backgroundSync',
+               'wifiOnlyAudio',
+               'updatedAt'
+             ]) &&
+             data.narrationEnabled is bool &&
+             data.preferredVoiceURI is string && data.preferredVoiceURI.size() <= 180 &&
+             data.speechRate is number && data.speechRate >= 0.75 && data.speechRate <= 1.3 &&
+             data.musicEnabled is bool &&
+             data.musicVolume is number && data.musicVolume >= 0 && data.musicVolume <= 1 &&
+             data.autoDucking is bool &&
+             isValidNotificationSound(data.dailySound) &&
+             isValidNotificationSound(data.fellowshipSound) &&
+             data.lineSpacing in ['compact', 'comfortable', 'relaxed'] &&
+             data.reducedMotion is bool &&
+             data.lessPopups is bool &&
+             data.gamesEnabled is bool &&
+             data.backgroundSync is bool &&
+             data.wifiOnlyAudio is bool &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidUserFaithGrowth(data) {
+      return data.keys().hasAll([
+               'tokens',
+               'unlockedCardIds',
+               'quizBestScore',
+               'quizCompletedIds',
+               'completedPlansCount',
+               'unlockedBadgeIds',
+               'notesMilestoneMax',
+               'highlightsMilestoneMax',
+               'verseOrderCompletedIds',
+               'memoryBestMoves',
+               'memoryWins',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'tokens',
+               'unlockedCardIds',
+               'quizBestScore',
+               'quizCompletedIds',
+               'completedPlansCount',
+               'unlockedBadgeIds',
+               'notesMilestoneMax',
+               'highlightsMilestoneMax',
+               'verseOrderCompletedIds',
+               'memoryBestMoves',
+               'memoryWins',
+               'updatedAt'
+             ]) &&
+             data.tokens is int && data.tokens >= 0 && data.tokens <= 1000000 &&
+             data.unlockedCardIds is list && data.unlockedCardIds.size() <= 100 &&
+             data.quizBestScore is int && data.quizBestScore >= 0 && data.quizBestScore <= 100 &&
+             data.quizCompletedIds is list && data.quizCompletedIds.size() <= 200 &&
+             data.completedPlansCount is int && data.completedPlansCount >= 0 && data.completedPlansCount <= 500 &&
+             data.unlockedBadgeIds is list && data.unlockedBadgeIds.size() <= 100 &&
+             data.notesMilestoneMax is int && data.notesMilestoneMax >= 0 && data.notesMilestoneMax <= 50000 &&
+             data.highlightsMilestoneMax is int && data.highlightsMilestoneMax >= 0 && data.highlightsMilestoneMax <= 50000 &&
+             data.verseOrderCompletedIds is list && data.verseOrderCompletedIds.size() <= 100 &&
+             data.memoryBestMoves is int && data.memoryBestMoves >= 0 && data.memoryBestMoves <= 500 &&
+             data.memoryWins is int && data.memoryWins >= 0 && data.memoryWins <= 10000 &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidQuoteThumbUrl(url) {
+      return url is string && (
+        url.size() == 0 ||
+        (url.size() <= 160000 && (
+          url.matches('^/assets/[A-Za-z0-9._/\\-]+$') ||
+          url.matches('^https://[A-Za-z0-9._\\-/?=&%]+$') ||
+          url.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        ))
+      );
+    }
+
+    function isValidLeaderQuote(data) {
+      return data.keys().hasAll([
+               'author',
+               'quoteText',
+               'highlightWords',
+               'reference',
+               'dateLabel',
+               'tags',
+               'aspectRatio',
+               'status',
+               'sourceType',
+               'version',
+               'isDeleted',
+               'deletedAtIso',
+               'storageOriginalPath',
+               'storageNormalizedPath',
+               'thumbnailUrl',
+               'createdBy',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'author',
+               'quoteText',
+               'highlightWords',
+               'reference',
+               'dateLabel',
+               'tags',
+               'aspectRatio',
+               'status',
+               'sourceType',
+               'version',
+               'isDeleted',
+               'deletedAtIso',
+               'storageOriginalPath',
+               'storageNormalizedPath',
+               'thumbnailUrl',
+               'createdBy',
+               'updatedAt'
+             ]) &&
+             data.author is string && data.author.size() >= 2 && data.author.size() <= 80 &&
+             data.quoteText is string && data.quoteText.size() >= 2 && data.quoteText.size() <= 1200 &&
+             data.highlightWords is string && data.highlightWords.size() <= 160 &&
+             data.reference is string && data.reference.size() <= 120 &&
+             data.dateLabel is string && data.dateLabel.size() <= 60 &&
+             data.tags is list && data.tags.size() <= 12 &&
+             data.aspectRatio in ['2:3', '4:5', '1:1', '9:16'] &&
+             data.status in ['draft', 'admin_only', 'published'] &&
+             data.sourceType in ['photo', 'text'] &&
+             data.version is int && data.version >= 1 && data.version <= 10000 &&
+             data.isDeleted is bool &&
+             data.deletedAtIso is string && data.deletedAtIso.size() <= 40 &&
+             data.storageOriginalPath is string && data.storageOriginalPath.size() <= 240 &&
+             data.storageNormalizedPath is string && data.storageNormalizedPath.size() <= 240 &&
+             isValidQuoteThumbUrl(data.thumbnailUrl) &&
+             data.createdBy is string && data.createdBy.size() <= 254 &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidLeaderQuoteVersion(data) {
+      return data.keys().hasAll([
+               'version',
+               'quoteText',
+               'author',
+               'reference',
+               'status',
+               'aspectRatio',
+               'changeNote',
+               'savedBy',
+               'savedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'version',
+               'quoteText',
+               'author',
+               'reference',
+               'status',
+               'aspectRatio',
+               'changeNote',
+               'savedBy',
+               'savedAt'
+             ]) &&
+             data.version is int && data.version >= 1 && data.version <= 10000 &&
+             data.quoteText is string && data.quoteText.size() >= 2 && data.quoteText.size() <= 1200 &&
+             data.author is string && data.author.size() >= 2 && data.author.size() <= 80 &&
+             data.reference is string && data.reference.size() <= 120 &&
+             data.status in ['draft', 'admin_only', 'published'] &&
+             data.aspectRatio in ['2:3', '4:5', '1:1', '9:16'] &&
+             data.changeNote is string && data.changeNote.size() <= 280 &&
+             data.savedBy is string && data.savedBy.size() <= 254 &&
+             data.savedAt == request.time;
+    }
+
     // ---------- /testimonies/{testimonyId} ----------
     // Public visitors may submit new 'pending' testimonies and read ONLY 'approved' ones.
     // Verified admins can read all testimonies, edit, approve/unpublish/reject, and delete.
@@ -647,6 +849,99 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'updatedAt']) &&
         isOwner(userId);
       allow delete: if isValidId(userId) && profileId == 'main' && isOwner(userId);
+    }
+
+    match /users/{userId}/appPrefs/{prefsId} {
+      allow get: if isValidId(userId) && prefsId == 'main' && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && prefsId == 'main' && isValidUserAppPrefs(incoming()) && isOwner(userId);
+      allow update: if isValidId(userId) && prefsId == 'main' && isValidUserAppPrefs(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'narrationEnabled',
+          'preferredVoiceURI',
+          'speechRate',
+          'musicEnabled',
+          'musicVolume',
+          'autoDucking',
+          'dailySound',
+          'fellowshipSound',
+          'lineSpacing',
+          'reducedMotion',
+          'lessPopups',
+          'gamesEnabled',
+          'backgroundSync',
+          'wifiOnlyAudio',
+          'updatedAt'
+        ]) &&
+        isOwner(userId);
+      allow delete: if isValidId(userId) && prefsId == 'main' && isOwner(userId);
+    }
+
+    match /users/{userId}/faithGrowth/{growthId} {
+      allow get: if isValidId(userId) && growthId == 'main' && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && growthId == 'main' && isValidUserFaithGrowth(incoming()) && isOwner(userId);
+      allow update: if isValidId(userId) && growthId == 'main' && isValidUserFaithGrowth(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'tokens',
+          'unlockedCardIds',
+          'quizBestScore',
+          'quizCompletedIds',
+          'completedPlansCount',
+          'unlockedBadgeIds',
+          'notesMilestoneMax',
+          'highlightsMilestoneMax',
+          'verseOrderCompletedIds',
+          'memoryBestMoves',
+          'memoryWins',
+          'updatedAt'
+        ]) &&
+        isOwner(userId);
+      allow delete: if isValidId(userId) && growthId == 'main' && isOwner(userId);
+    }
+
+    // ---------- /leaderQuotes/{quoteId} ----------
+    // Quotes by Joel Mugalya Vault — drafts, admin_only records, and trashed items are strictly admin-only.
+    // Non-admins can read ONLY records explicitly toggled to status == 'published' && isDeleted == false.
+    match /leaderQuotes/{quoteId} {
+      allow get: if isValidId(quoteId) && (
+        (existing().status == 'published' && existing().isDeleted == false) ||
+        isAdmin()
+      );
+      allow list: if (resource.data.status == 'published' && resource.data.isDeleted == false) || isAdmin();
+      allow create: if isSignedIn() && isValidId(quoteId) && isValidLeaderQuote(incoming()) && isAdmin();
+      allow update: if isSignedIn() &&
+        isValidId(quoteId) &&
+        isValidLeaderQuote(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'author',
+          'quoteText',
+          'highlightWords',
+          'reference',
+          'dateLabel',
+          'tags',
+          'aspectRatio',
+          'status',
+          'sourceType',
+          'version',
+          'isDeleted',
+          'deletedAtIso',
+          'storageOriginalPath',
+          'storageNormalizedPath',
+          'thumbnailUrl',
+          'createdBy',
+          'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isSignedIn() && isValidId(quoteId) && isAdmin();
+
+      match /versions/{versionId} {
+        allow get: if isSignedIn() && isValidId(quoteId) && isValidId(versionId) && isAdmin();
+        allow list: if isSignedIn() && isValidId(quoteId) && isAdmin();
+        allow create: if isSignedIn() && isValidId(quoteId) && isValidId(versionId) && isValidLeaderQuoteVersion(incoming()) && isAdmin();
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(quoteId) && isValidId(versionId) && isAdmin();
+      }
     }
   }
 }

@@ -20,6 +20,9 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { AudioNarrationBar } from './AudioNarrationBar';
+import { BackgroundAudioPill } from './BackgroundAudioPill';
+import { StudyTipBanner } from './StudyTipBanner';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import {
   BIBLE_VERSIONS as EXTERNAL_VERSIONS,
@@ -43,7 +46,9 @@ import {
   shareOrDownloadScriptureImage,
 } from '../utils/renderScriptureImage';
 import {
+  pauseNaturalSpeech,
   preloadBibleVoices,
+  resumeNaturalSpeech,
   speakNaturalText,
   stopNaturalSpeech,
 } from '../utils/bibleVoice';
@@ -55,6 +60,7 @@ import {
   WEEKLY_BACKDROPS,
 } from '../data/scriptureDesigns';
 import { copyTextWithFallback, isMobileOrNativeDevice } from '../utils/deviceAndClipboard';
+import { loadUserPreferences, subscribeUserPreferences } from '../utils/userPreferences';
 
 interface DailyScripturePageProps {
   isAdmin: boolean;
@@ -101,6 +107,11 @@ export function DailyScripturePage({
   const isMobileDevice = useMemo(() => isMobileOrNativeDevice(), []);
   const saveButtonLabel = isMobileDevice ? 'Save to Phone' : 'Save to Computer';
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [audioBarOpen, setAudioBarOpen] = useState(false);
+  const [narrationEnabled, setNarrationEnabled] = useState<boolean>(
+    () => loadUserPreferences().narrationEnabled
+  );
   const speechSupported =
     typeof window !== 'undefined' &&
     'speechSynthesis' in window &&
@@ -111,17 +122,32 @@ export function DailyScripturePage({
     [selectedVersionId]
   );
 
-  // Stay synced if changed in another tab
+  // Stay synced if changed in another tab or in App Settings
   useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === 'ga_bible_ui_prefs_v2') {
-        setSelectedVersionId(
-          getBibleVersion(loadBibleLocalUiPrefs().preferredVersion || DEFAULT_BIBLE_VERSION_ID).id
-        );
-      }
+    const syncVersion = () => {
+      setSelectedVersionId(
+        getBibleVersion(loadBibleLocalUiPrefs().preferredVersion || DEFAULT_BIBLE_VERSION_ID).id
+      );
     };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'ga_bible_ui_prefs_v2') syncVersion();
+    };
+    const unsubPrefs = subscribeUserPreferences((p) => {
+      setNarrationEnabled(p.narrationEnabled);
+      if (!p.narrationEnabled) {
+        stopNaturalSpeech();
+        setIsSpeaking(false);
+        setIsPaused(false);
+        setAudioBarOpen(false);
+      }
+    });
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    window.addEventListener('ga-bible-prefs-sync', syncVersion);
+    return () => {
+      unsubPrefs();
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('ga-bible-prefs-sync', syncVersion);
+    };
   }, []);
 
   useEffect(() => {
@@ -183,6 +209,7 @@ export function DailyScripturePage({
     if (!speechSupported) return;
     stopNaturalSpeech();
     setIsSpeaking(false);
+    setIsPaused(false);
     return () => {
       stopNaturalSpeech();
     };
@@ -487,7 +514,8 @@ export function DailyScripturePage({
             Back to Home
           </button>
 
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <BackgroundAudioPill compact tone="dark" />
             {onOpenBible && (
               <button
                 type="button"
@@ -541,19 +569,32 @@ export function DailyScripturePage({
                 <span className="text-[#8B8174]">· Change Version</span>
                 <ChevronDown className="w-3.5 h-3.5 text-[#8B8174]" />
               </button>
-              {speechSupported && (
+              {speechSupported && narrationEnabled && (
                 <button
                   type="button"
                   onClick={() => {
                     if (isSpeaking) {
                       stopNaturalSpeech();
                       setIsSpeaking(false);
+                      setIsPaused(false);
                       return;
                     }
+                    setAudioBarOpen(true);
                     speakNaturalText(`Daily Scripture, ${verse.ref}. ${displayText}`, {
-                      onStart: () => setIsSpeaking(true),
-                      onEnd: () => setIsSpeaking(false),
-                      onError: () => setIsSpeaking(false),
+                      onStart: () => {
+                        setIsSpeaking(true);
+                        setIsPaused(false);
+                      },
+                      onPause: () => setIsPaused(true),
+                      onResume: () => setIsPaused(false),
+                      onEnd: () => {
+                        setIsSpeaking(false);
+                        setIsPaused(false);
+                      },
+                      onError: () => {
+                        setIsSpeaking(false);
+                        setIsPaused(false);
+                      },
                     });
                   }}
                   aria-pressed={isSpeaking}
@@ -582,6 +623,72 @@ export function DailyScripturePage({
                   Loading {selectedVersion.shortName}...
                 </span>
               )}
+            </div>
+
+            {speechSupported && narrationEnabled && audioBarOpen && (
+              <div className="max-w-xl mx-auto pt-3 text-left">
+                <AudioNarrationBar
+                  title={`Daily Scripture · ${verse.ref}`}
+                  isPlaying={isSpeaking}
+                  isPaused={isPaused}
+                  onPlayOrResume={() => {
+                    if (isSpeaking && isPaused) {
+                      resumeNaturalSpeech();
+                      return;
+                    }
+                    speakNaturalText(`Daily Scripture, ${verse.ref}. ${displayText}`, {
+                      onStart: () => {
+                        setIsSpeaking(true);
+                        setIsPaused(false);
+                      },
+                      onPause: () => setIsPaused(true),
+                      onResume: () => setIsPaused(false),
+                      onEnd: () => {
+                        setIsSpeaking(false);
+                        setIsPaused(false);
+                      },
+                      onError: () => {
+                        setIsSpeaking(false);
+                        setIsPaused(false);
+                      },
+                    });
+                  }}
+                  onPause={() => pauseNaturalSpeech()}
+                  onStop={() => {
+                    stopNaturalSpeech();
+                    setIsSpeaking(false);
+                    setIsPaused(false);
+                  }}
+                  onVoiceOrRateChanged={() => {
+                    if (isSpeaking && !isPaused) {
+                      speakNaturalText(`Daily Scripture, ${verse.ref}. ${displayText}`, {
+                        onStart: () => {
+                          setIsSpeaking(true);
+                          setIsPaused(false);
+                        },
+                        onPause: () => setIsPaused(true),
+                        onResume: () => setIsPaused(false),
+                        onEnd: () => {
+                          setIsSpeaking(false);
+                          setIsPaused(false);
+                        },
+                        onError: () => {
+                          setIsSpeaking(false);
+                          setIsPaused(false);
+                        },
+                      });
+                    }
+                  }}
+                />
+              </div>
+            )}
+
+            <div className="max-w-xl mx-auto pt-2 text-left">
+              <StudyTipBanner
+                tipId="daily_scripture_share"
+                title="Daily Devotion Tip"
+                text="Tap Listen for spoken narration with optional gentle instrumental music, or tap the artwork card to view and save it cleanly."
+              />
             </div>
 
             {showFallbackNotice && (

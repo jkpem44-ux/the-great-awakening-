@@ -23,6 +23,7 @@ import {
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ShareButton } from './ShareButton';
+import { BackgroundAudioPill } from './BackgroundAudioPill';
 
 interface NavbarProps {
   onOpenBooklet: () => void;
@@ -288,8 +289,9 @@ export function Navbar({
             )}
           </nav>
 
-          {/* Zone 3: Share + Always-visible Download App + primary Booklet button on desktop */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Zone 3: One-tap audio mute + Share + Always-visible Download App + primary Booklet button on desktop */}
+          <div className="flex items-center gap-2 shrink-0">
+            <BackgroundAudioPill compact tone="dark" />
             <ShareButton variant="hero" className="hidden sm:inline-flex" />
             <div className="lg:hidden">
               <PWAInstallButton variant="compact" label="Get App" />

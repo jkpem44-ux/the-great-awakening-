@@ -42,6 +42,20 @@ import {
   type PrayerStatus,
   type SavedPrayerReceipt,
 } from './prayerRequestsService';
+import {
+  sanitizePreferences,
+  type UserPreferences,
+} from '../utils/userPreferences';
+import {
+  mergeCloudFaithGrowth,
+  sanitizeFaithGrowth,
+  type FaithGrowthState,
+} from '../utils/faithGrowthStorage';
+import {
+  clearSyncItem,
+  enqueueSyncItem,
+  loadSyncQueue,
+} from '../utils/syncQueue';
 
 const GUEST_PREF_KEY = 'ga_member_guest_mode_v1';
 
@@ -837,4 +851,181 @@ export async function saveMemberProfile(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+// ---------- App Preferences Cloud Sync (/users/{uid}/appPrefs/main) ----------
+function toAppPrefsPayload(prefs: UserPreferences) {
+  const clean = sanitizePreferences(prefs);
+  return {
+    narrationEnabled: clean.narrationEnabled,
+    preferredVoiceURI: clean.preferredVoiceURI.slice(0, 180),
+    speechRate: Number(clean.speechRate.toFixed(2)),
+    musicEnabled: clean.musicEnabled,
+    musicVolume: Number(clean.musicVolume.toFixed(2)),
+    autoDucking: clean.autoDucking,
+    dailySound: clean.dailySound,
+    fellowshipSound: clean.fellowshipSound,
+    lineSpacing: clean.lineSpacing,
+    reducedMotion: clean.reducedMotion,
+    lessPopups: clean.lessPopups,
+    gamesEnabled: clean.gamesEnabled,
+    backgroundSync: clean.backgroundSync,
+    wifiOnlyAudio: clean.wifiOnlyAudio,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function loadAndMergeCloudAppPrefs(
+  uid: string,
+  localPrefs: UserPreferences
+): Promise<UserPreferences> {
+  const path = `users/${uid}/appPrefs/main`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'appPrefs', 'main'));
+    if (!snap.exists()) {
+      await saveCloudAppPrefs(uid, localPrefs);
+      return localPrefs;
+    }
+    const data = snap.data() as Record<string, unknown>;
+    const cloudUpdatedAt = timestampToIso(data.updatedAt);
+    const cloudPrefs = sanitizePreferences({
+      ...(data as Partial<UserPreferences>),
+      updatedAt: cloudUpdatedAt,
+    });
+    const localTs = localPrefs.updatedAt ? Date.parse(localPrefs.updatedAt) : 0;
+    const cloudTs = Date.parse(cloudUpdatedAt) || 0;
+    if (localTs > cloudTs + 1500) {
+      await saveCloudAppPrefs(uid, localPrefs);
+      return localPrefs;
+    }
+    clearSyncItem('appPrefs:main');
+    return cloudPrefs;
+  } catch (error) {
+    console.warn('Could not load cloud app preferences; using local copy.', error);
+    return localPrefs;
+  }
+}
+
+export async function saveCloudAppPrefs(
+  uid: string,
+  prefs: UserPreferences
+): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    enqueueSyncItem('appPrefs', 'appPrefs:main');
+    return false;
+  }
+  const path = `users/${uid}/appPrefs/main`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'appPrefs', 'main'), toAppPrefsPayload(prefs));
+    clearSyncItem('appPrefs:main');
+    return true;
+  } catch (error) {
+    enqueueSyncItem('appPrefs', 'appPrefs:main');
+    console.warn(`Queued ${path} for sync when reconnected.`, error);
+    return false;
+  }
+}
+
+// ---------- Faith Growth Cloud Sync (/users/{uid}/faithGrowth/main) ----------
+function toFaithGrowthPayload(state: FaithGrowthState) {
+  const clean = sanitizeFaithGrowth(state);
+  return {
+    tokens: clean.tokens,
+    unlockedCardIds: clean.unlockedCardIds.slice(0, 100),
+    quizBestScore: clean.quizBestScore,
+    quizCompletedIds: clean.quizCompletedIds.slice(0, 200),
+    completedPlansCount: clean.completedPlansCount,
+    unlockedBadgeIds: clean.unlockedBadgeIds.slice(0, 100),
+    notesMilestoneMax: clean.notesMilestoneMax,
+    highlightsMilestoneMax: clean.highlightsMilestoneMax,
+    verseOrderCompletedIds: clean.verseOrderCompletedIds.slice(0, 100),
+    memoryBestMoves: clean.memoryBestMoves,
+    memoryWins: clean.memoryWins,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function loadAndMergeCloudFaithGrowth(
+  uid: string,
+  localState: FaithGrowthState
+): Promise<FaithGrowthState> {
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'faithGrowth', 'main'));
+    if (!snap.exists()) {
+      await saveCloudFaithGrowth(uid, localState);
+      return localState;
+    }
+    const data = snap.data() as Record<string, unknown>;
+    const cloudState = sanitizeFaithGrowth({
+      ...(data as Partial<FaithGrowthState>),
+      updatedAt: timestampToIso(data.updatedAt),
+    });
+    const merged = mergeCloudFaithGrowth(localState, cloudState);
+    const shouldUpload =
+      merged.tokens !== cloudState.tokens ||
+      merged.unlockedCardIds.length !== cloudState.unlockedCardIds.length ||
+      merged.quizBestScore !== cloudState.quizBestScore ||
+      merged.quizCompletedIds.length !== cloudState.quizCompletedIds.length ||
+      merged.completedPlansCount !== cloudState.completedPlansCount ||
+      merged.unlockedBadgeIds.length !== cloudState.unlockedBadgeIds.length ||
+      merged.notesMilestoneMax !== cloudState.notesMilestoneMax ||
+      merged.highlightsMilestoneMax !== cloudState.highlightsMilestoneMax;
+    if (shouldUpload) {
+      await saveCloudFaithGrowth(uid, merged);
+    } else {
+      clearSyncItem('faithGrowth:main');
+    }
+    return merged;
+  } catch (error) {
+    console.warn('Could not load cloud faith-growth progress; using local copy.', error);
+    return localState;
+  }
+}
+
+export async function saveCloudFaithGrowth(
+  uid: string,
+  state: FaithGrowthState
+): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    enqueueSyncItem('faithGrowth', 'faithGrowth:main');
+    return false;
+  }
+  const path = `users/${uid}/faithGrowth/main`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'faithGrowth', 'main'), toFaithGrowthPayload(state));
+    clearSyncItem('faithGrowth:main');
+    return true;
+  } catch (error) {
+    enqueueSyncItem('faithGrowth', 'faithGrowth:main');
+    console.warn(`Queued ${path} for sync when reconnected.`, error);
+    return false;
+  }
+}
+
+// ---------- Offline Sync Queue Flush ----------
+export async function flushPendingSyncQueue(
+  uid: string,
+  localPrefs: UserPreferences,
+  localGrowth: FaithGrowthState
+): Promise<{ flushed: number; remaining: number }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { flushed: 0, remaining: loadSyncQueue().length };
+  }
+  const items = loadSyncQueue();
+  let flushed = 0;
+  for (const item of items) {
+    if (item.kind === 'appPrefs') {
+      const ok = await saveCloudAppPrefs(uid, localPrefs);
+      if (ok) flushed += 1;
+    } else if (item.kind === 'faithGrowth') {
+      const ok = await saveCloudFaithGrowth(uid, localGrowth);
+      if (ok) flushed += 1;
+    } else {
+      // Bible study entries are persisted via Firestore's built-in persistentLocalCache queue;
+      // clear marker once online handshake succeeds.
+      clearSyncItem(item.id);
+      flushed += 1;
+    }
+  }
+  return { flushed, remaining: loadSyncQueue().length };
 }

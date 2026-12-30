@@ -3,7 +3,9 @@ import { Capacitor } from '@capacitor/core';
 const LIVE_VERSION_URL = 'https://the-great-awakening.fellowship-c.workers.dev/version.json';
 const DISMISSED_VERSION_KEY = 'ga_dismissed_apk_version_v1';
 const LAST_LIVE_SYNC_KEY = 'ga_last_live_sync_at_v1';
+const LAST_APPLIED_VERSION_KEY = 'ga_last_applied_version_v1';
 export const LIVE_CONTENT_REFRESH_EVENT = 'ga-live-content-refresh';
+export const UPDATE_APPLIED_EVENT = 'ga-update-applied';
 
 // Populated automatically by Vite / GitHub Actions as "1.<run_number>".
 export const CURRENT_APP_VERSION =
@@ -85,6 +87,44 @@ export function subscribeLiveContentRefresh(cb: () => void): () => void {
   const handler = () => cb();
   window.addEventListener(LIVE_CONTENT_REFRESH_EVENT, handler);
   return () => window.removeEventListener(LIVE_CONTENT_REFRESH_EVENT, handler);
+}
+
+/**
+ * Checks whether a newer app version has just taken effect since the user's previous session.
+ * Emits UPDATE_APPLIED_EVENT once per genuinely new version so the UI shows a brief toast
+ * ONLY when an update actually applied.
+ */
+export function detectAndAnnounceAppliedUpdate(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const prev = window.localStorage.getItem(LAST_APPLIED_VERSION_KEY);
+    if (!prev) {
+      window.localStorage.setItem(LAST_APPLIED_VERSION_KEY, CURRENT_APP_VERSION);
+      return null;
+    }
+    if (prev !== CURRENT_APP_VERSION && isVersionNewer(CURRENT_APP_VERSION, prev)) {
+      window.localStorage.setItem(LAST_APPLIED_VERSION_KEY, CURRENT_APP_VERSION);
+      window.dispatchEvent(
+        new CustomEvent<{ version: string }>(UPDATE_APPLIED_EVENT, {
+          detail: { version: CURRENT_APP_VERSION },
+        })
+      );
+      return CURRENT_APP_VERSION;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+export function subscribeUpdateApplied(cb: (version: string) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = (ev: Event) => {
+    const detail = (ev as CustomEvent<{ version?: string }>).detail;
+    if (detail?.version) cb(detail.version);
+  };
+  window.addEventListener(UPDATE_APPLIED_EVENT, handler);
+  return () => window.removeEventListener(UPDATE_APPLIED_EVENT, handler);
 }
 
 /**

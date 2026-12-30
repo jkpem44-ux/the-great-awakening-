@@ -1,27 +1,92 @@
 import { Capacitor } from '@capacitor/core';
 
+export type DeviceOs = 'android' | 'ios' | 'desktop';
+
+export interface DeviceContext {
+  os: DeviceOs;
+  isNativeApp: boolean;
+  isStandalonePwa: boolean;
+  isAppMode: boolean;
+  isMobile: boolean;
+  saveLabel: string;
+  platformLabel: string;
+}
+
+/**
+ * Detects OS (Android, iPhone/iOS, laptop/desktop) and runtime context
+ * (Capacitor native APK vs installed PWA vs browser tab) across all views.
+ */
+export function detectDeviceContext(): DeviceContext {
+  let isNativeApp = false;
+  try {
+    isNativeApp = Capacitor.isNativePlatform();
+  } catch {
+    isNativeApp = false;
+  }
+
+  let isStandalonePwa = false;
+  if (typeof window !== 'undefined') {
+    try {
+      const standaloneMatch = window.matchMedia?.('(display-mode: standalone)').matches;
+      const iosStandalone = Boolean((window.navigator as { standalone?: boolean }).standalone);
+      const viewParam = new URLSearchParams(window.location.search).get('view');
+      isStandalonePwa = Boolean(standaloneMatch || iosStandalone || viewParam === 'app');
+    } catch {
+      isStandalonePwa = false;
+    }
+  }
+
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  let os: DeviceOs = 'desktop';
+  if (/iPhone|iPad|iPod/i.test(ua)) {
+    os = 'ios';
+  } else if (/Macintosh/i.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1) {
+    os = 'ios';
+  } else if (/Android/i.test(ua) || (isNativeApp && os === 'desktop')) {
+    os = 'android';
+  } else if (
+    typeof window !== 'undefined' &&
+    /Mobile|Opera Mini|IEMobile/i.test(ua)
+  ) {
+    os = 'android';
+  }
+
+  const isMobile = isNativeApp || os !== 'desktop' || (typeof window !== 'undefined' && navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
+  const isAppMode = isNativeApp || isStandalonePwa;
+
+  const saveLabel = isMobile ? 'Save to Phone' : 'Save to Computer';
+  const platformLabel = isNativeApp
+    ? 'Android App'
+    : os === 'ios'
+      ? isStandalonePwa
+        ? 'iPhone Web App'
+        : 'iPhone / iPad'
+      : os === 'android'
+        ? isStandalonePwa
+          ? 'Android Web App'
+          : 'Android Browser'
+        : isStandalonePwa
+          ? 'Desktop Web App'
+          : 'Desktop / Laptop';
+
+  return {
+    os,
+    isNativeApp,
+    isStandalonePwa,
+    isAppMode,
+    isMobile,
+    saveLabel,
+    platformLabel,
+  };
+}
+
 /**
  * Returns true on native Capacitor builds (Android/iOS), phones/tablets,
  * or narrow touch-first screens. Used to show accurate device-aware labels
  * such as "Save to Phone" vs "Save to Computer".
  */
 export function isMobileOrNativeDevice(): boolean {
-  try {
-    if (Capacitor.isNativePlatform()) return true;
-  } catch {
-    // ignore
-  }
-  if (typeof navigator === 'undefined') return true;
-  const ua = navigator.userAgent || '';
-  if (/Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(ua)) return true;
-  if (
-    typeof window !== 'undefined' &&
-    navigator.maxTouchPoints > 1 &&
-    window.innerWidth < 1024
-  ) {
-    return true;
-  }
-  return false;
+  return detectDeviceContext().isMobile;
 }
 
 /**

@@ -63,10 +63,20 @@ import {
 } from '../utils/renderScriptureImage';
 import { copyTextWithFallback, isMobileOrNativeDevice } from '../utils/deviceAndClipboard';
 import {
+  pauseNaturalSpeech,
   preloadBibleVoices,
+  resumeNaturalSpeech,
   speakNaturalVerses,
   stopNaturalSpeech,
 } from '../utils/bibleVoice';
+import {
+  loadUserPreferences,
+  subscribeUserPreferences,
+  type UserPreferences,
+} from '../utils/userPreferences';
+import { AudioNarrationBar } from './AudioNarrationBar';
+import { BackgroundAudioPill } from './BackgroundAudioPill';
+import { StudyTipBanner } from './StudyTipBanner';
 import { recordFellowshipActivity } from '../utils/fellowshipStreak';
 import { rescheduleStreakReminder } from '../utils/fellowshipNotifications';
 import {
@@ -106,9 +116,11 @@ import {
 import { MemberAccountButton, MemberChoiceBanner } from './MemberAuthPanel';
 import {
   FONT_SIZE_CLASSES,
+  FONT_SIZE_ONLY_CLASSES,
   FONT_SIZE_ORDER,
   getHighlightMeta,
   HIGHLIGHT_OPTIONS,
+  LINE_SPACING_CLASSES,
   OFFICIAL_LOGO_URL,
 } from './bible/BibleConstants';
 import {
@@ -208,6 +220,10 @@ export function BibleReaderPage({
   const [iosPreview, setIosPreview] = useState<{ url: string; filename: string } | null>(null);
   const [compareModalOpen, setCompareModalOpen] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [audioBarOpen, setAudioBarOpen] = useState(false);
+  const [activeSpokenVerseIdx, setActiveSpokenVerseIdx] = useState<number | null>(null);
+  const [userPrefs, setUserPrefs] = useState<UserPreferences>(() => loadUserPreferences());
   const speechSupported =
     typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 
@@ -267,11 +283,36 @@ export function BibleReaderPage({
     void rescheduleStreakReminder();
   }, [location.book, location.chapter]);
 
+  // Stay synced with App Settings (audio, line spacing, font size, translation)
+  useEffect(() => {
+    const unsub = subscribeUserPreferences((p) => {
+      setUserPrefs(p);
+      if (!p.narrationEnabled) {
+        stopNaturalSpeech();
+        setIsSpeaking(false);
+        setIsPaused(false);
+        setActiveSpokenVerseIdx(null);
+        setAudioBarOpen(false);
+      }
+    });
+    const syncBiblePrefs = () => {
+      setStore(loadBibleStudyStore());
+      setUiPrefs(loadBibleLocalUiPrefs());
+    };
+    window.addEventListener('ga-bible-prefs-sync', syncBiblePrefs);
+    return () => {
+      unsub();
+      window.removeEventListener('ga-bible-prefs-sync', syncBiblePrefs);
+    };
+  }, []);
+
   // Cancel any ongoing Audio Bible narration when chapter, version, or page changes
   useEffect(() => {
     if (!speechSupported) return;
     stopNaturalSpeech();
     setIsSpeaking(false);
+    setIsPaused(false);
+    setActiveSpokenVerseIdx(null);
     return () => {
       stopNaturalSpeech();
     };
@@ -968,6 +1009,48 @@ export function BibleReaderPage({
     showToast(!showHighlights ? 'Highlights visible in chapter' : 'Highlights hidden for clean reading');
   };
 
+  const startChapterNarration = (startIndex = 0) => {
+    if (!speechSupported) {
+      showToast('Audio reading is not supported in this browser.');
+      return;
+    }
+    if (!chapterData || chapterData.verses.length === 0) return;
+    const clampedIdx = Math.max(0, Math.min(chapterData.verses.length - 1, startIndex));
+    setAudioBarOpen(true);
+    speakNaturalVerses(
+      `${location.book}, chapter ${location.chapter}.`,
+      chapterData.verses,
+      {
+        onStart: () => {
+          setIsSpeaking(true);
+          setIsPaused(false);
+          setActiveSpokenVerseIdx(clampedIdx);
+        },
+        onPause: () => setIsPaused(true),
+        onResume: () => setIsPaused(false),
+        onVerseChange: (idx, verseNumber) => {
+          setActiveSpokenVerseIdx(idx);
+          if (verseNumber) {
+            const el = verseRefs.current[verseNumber];
+            el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        },
+        onEnd: () => {
+          setIsSpeaking(false);
+          setIsPaused(false);
+          setActiveSpokenVerseIdx(null);
+        },
+        onError: () => {
+          setIsSpeaking(false);
+          setIsPaused(false);
+          setActiveSpokenVerseIdx(null);
+          showToast('Could not play audio reading on this device right now.');
+        },
+      },
+      { startVerseIndex: clampedIdx }
+    );
+  };
+
   const toggleListenChapter = () => {
     if (!speechSupported) {
       showToast('Audio reading is not supported in this browser.');
@@ -976,18 +1059,18 @@ export function BibleReaderPage({
     if (isSpeaking) {
       stopNaturalSpeech();
       setIsSpeaking(false);
+      setIsPaused(false);
+      setActiveSpokenVerseIdx(null);
       return;
     }
-    if (!chapterData || chapterData.verses.length === 0) return;
-
-    speakNaturalVerses(`${location.book}, chapter ${location.chapter}.`, chapterData.verses, {
-      onStart: () => setIsSpeaking(true),
-      onEnd: () => setIsSpeaking(false),
-      onError: () => {
-        setIsSpeaking(false);
-        showToast('Could not play audio reading on this device right now.');
-      },
-    });
+    const startIdx =
+      selectedVerses.length > 0 && chapterData
+        ? Math.max(
+            0,
+            chapterData.verses.findIndex((v) => v.verse === selectedVerses[0])
+          )
+        : 0;
+    startChapterNarration(startIdx);
   };
 
   const totalHighlights = Object.keys(store.highlights).length;
@@ -1239,8 +1322,9 @@ export function BibleReaderPage({
               </button>
             </div>
 
-            {/* Right: Version pill, Highlights toggle, Explore toggle, Theme/Font, Account */}
+            {/* Right: Audio pill, Version pill, Highlights toggle, Explore toggle, Theme/Font, Account */}
             <div className="flex items-center gap-1.5 shrink-0">
+              <BackgroundAudioPill compact tone="dark" />
               <button
                 type="button"
                 onClick={() => setVersionModalOpen(true)}
@@ -1599,7 +1683,7 @@ export function BibleReaderPage({
                     )}
                     <div className={`mt-3 flex flex-wrap items-center justify-center gap-3 text-[11px] ${muted}`}>
                       <span>Tap one or more verses to highlight, note, or share</span>
-                      {speechSupported && chapterData && chapterData.verses.length > 0 && (
+                      {speechSupported && userPrefs.narrationEnabled && chapterData && chapterData.verses.length > 0 && (
                         <button
                           type="button"
                           onClick={toggleListenChapter}
@@ -1646,6 +1730,62 @@ export function BibleReaderPage({
                         </button>
                       </div>
                     </div>
+
+                    {speechSupported && userPrefs.narrationEnabled && audioBarOpen && chapterData && chapterData.verses.length > 0 && (
+                      <div className="mt-4 max-w-2xl mx-auto text-left">
+                        <AudioNarrationBar
+                          title={`${location.book} ${location.chapter}`}
+                          isPlaying={isSpeaking}
+                          isPaused={isPaused}
+                          isNight={isNight}
+                          canStepVerses
+                          activeVerseLabel={
+                            activeSpokenVerseIdx !== null && chapterData.verses[activeSpokenVerseIdx]
+                              ? `Verse ${chapterData.verses[activeSpokenVerseIdx].verse}`
+                              : null
+                          }
+                          onPlayOrResume={() => {
+                            if (isSpeaking && isPaused) {
+                              resumeNaturalSpeech();
+                              return;
+                            }
+                            startChapterNarration(activeSpokenVerseIdx ?? 0);
+                          }}
+                          onPause={() => pauseNaturalSpeech()}
+                          onStop={() => {
+                            stopNaturalSpeech();
+                            setIsSpeaking(false);
+                            setIsPaused(false);
+                            setActiveSpokenVerseIdx(null);
+                          }}
+                          onPrevVerse={() => {
+                            const nextIdx = Math.max(0, (activeSpokenVerseIdx ?? 0) - 1);
+                            startChapterNarration(nextIdx);
+                          }}
+                          onNextVerse={() => {
+                            const nextIdx = Math.min(
+                              chapterData.verses.length - 1,
+                              (activeSpokenVerseIdx ?? 0) + 1
+                            );
+                            startChapterNarration(nextIdx);
+                          }}
+                          onVoiceOrRateChanged={() => {
+                            if (isSpeaking && !isPaused) {
+                              startChapterNarration(activeSpokenVerseIdx ?? 0);
+                            }
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    <div className="mt-4 max-w-2xl mx-auto text-left">
+                      <StudyTipBanner
+                        tipId="bible_reader_audio"
+                        title="Reading Tip"
+                        text="Chapters cache automatically for offline reading. Tap Listen for verse-by-verse narration with optional background instrumental music, and adjust spacing anytime in App Settings."
+                        isNight={isNight}
+                      />
+                    </div>
                   </div>
 
                   {/* Verses */}
@@ -1688,26 +1828,31 @@ export function BibleReaderPage({
                       </div>
                     ) : chapterData ? (
                       <div className="space-y-0.5">
-                        {chapterData.verses.map((v) => {
+                        {chapterData.verses.map((v, verseIdx) => {
                           const key = makeVerseKey(location.book, location.chapter, v.verse);
                           const hl = store.highlights[key];
                           const hlMeta = showHighlights ? getHighlightMeta(hl?.color) : null;
                           const note = store.notes[key];
                           const isSelected = selectedVerses.includes(v.verse);
+                          const isSpokenVerse = isSpeaking && activeSpokenVerseIdx === verseIdx;
                           const isLastSelected =
                             isSelected &&
                             selectedVerses[selectedVerses.length - 1] === v.verse;
                           const isTarget = targetVerse === v.verse;
 
-                          const bgClass = hlMeta
+                          const bgClass = isSpokenVerse
                             ? isNight
-                              ? hlMeta.nightBg
-                              : hlMeta.parchmentBg
-                            : isSelected
+                              ? 'bg-[#2C2412] ring-1 ring-[#D4AF37]/70'
+                              : 'bg-[#F8ECC8] ring-1 ring-[#D4AF37]/70'
+                            : hlMeta
                               ? isNight
-                                ? 'bg-[#262016]'
-                                : 'bg-[#F0E8D5]'
-                              : '';
+                                ? hlMeta.nightBg
+                                : hlMeta.parchmentBg
+                              : isSelected
+                                ? isNight
+                                  ? 'bg-[#262016]'
+                                  : 'bg-[#F0E8D5]'
+                                : '';
 
                           const inlineNotes = isLastSelected
                             ? selectedVerses
@@ -1729,8 +1874,8 @@ export function BibleReaderPage({
                                 aria-pressed={isSelected}
                                 onClick={() => toggleVerseSelection(v.verse)}
                                 className={`w-full text-left px-2.5 sm:px-3 py-1.5 rounded-xs font-serif transition-colors cursor-pointer touch-manipulation ${
-                                  FONT_SIZE_CLASSES[store.fontSize]
-                                } ${bgClass} ${
+                                  FONT_SIZE_ONLY_CLASSES[store.fontSize]
+                                } ${LINE_SPACING_CLASSES[userPrefs.lineSpacing]} ${bgClass} ${
                                   isSelected
                                     ? 'underline decoration-[#D4AF37] decoration-dotted underline-offset-[5px]'
                                     : ''
@@ -1739,7 +1884,7 @@ export function BibleReaderPage({
                                     ? 'ring-1 ring-[#D4AF37]/55'
                                     : ''
                                 } ${
-                                  !hlMeta && !isSelected
+                                  !hlMeta && !isSelected && !isSpokenVerse
                                     ? isNight
                                       ? 'hover:bg-[#14120D]'
                                       : 'hover:bg-[#F3EFE6]/70'

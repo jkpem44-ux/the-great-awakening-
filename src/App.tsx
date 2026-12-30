@@ -34,14 +34,40 @@ import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { FellowshipOverviewTabs, type OverviewTabId } from './components/FellowshipOverviewTabs';
 import { AppHomeView, type AppSheetId } from './components/AppHomeView';
-import { AppSettingsModal } from './components/AppSettingsModal';
+import { AppSettingsModal, OPEN_SETTINGS_EVENT } from './components/AppSettingsModal';
+import { AppTourModal } from './components/AppTourModal';
 import { WebsiteEditorialModal } from './components/WebsiteEditorialModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   checkForApkUpdate,
+  detectAndAnnounceAppliedUpdate,
   subscribeLiveContentRefresh,
+  subscribeUpdateApplied,
   type AppUpdateInfo,
 } from './utils/appUpdates';
+import {
+  applyReducedMotionPreference,
+  loadUserPreferences,
+  OPEN_TOUR_EVENT,
+  RESET_TIPS_EVENT,
+  saveUserPreferences,
+  SEASON_LAST_SHOWN_KEY,
+  subscribeUserPreferences,
+  TOUR_DISMISSED_KEY,
+} from './utils/userPreferences';
+import {
+  loadFaithGrowthState,
+  saveFaithGrowthState,
+  subscribeFaithGrowth,
+} from './utils/faithGrowthStorage';
+import { initAutoStartBackgroundMusic } from './utils/backgroundMusic';
+import {
+  flushPendingSyncQueue,
+  loadAndMergeCloudAppPrefs,
+  loadAndMergeCloudFaithGrowth,
+  saveCloudAppPrefs,
+  saveCloudFaithGrowth,
+} from './lib/memberSyncService';
 import { getNextFellowshipStatus } from './utils/timezone';
 import { auth } from './lib/firebase';
 import {
@@ -123,6 +149,17 @@ export default function App() {
   const [videoError, setVideoError] = useState<string | null>(null);
   const activeSeason = useMemo(() => getActiveChristianSeason(), []);
   const [seasonModalOpen, setSeasonModalOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourDismissed, setTourDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem(TOUR_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [lessPopups, setLessPopups] = useState<boolean>(() => loadUserPreferences().lessPopups);
+  const [appliedVersionToast, setAppliedVersionToast] = useState<string | null>(null);
   const [testimonyPrefill, setTestimonyPrefill] = useState<TestimonyPrefill | null>(null);
   const [overviewTab, setOverviewTab] = useState<OverviewTabId>('about');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -185,32 +222,90 @@ export default function App() {
     return `${y}-${m}-${day}`;
   };
 
+  // Apply reduced motion, listen for tour events & announce newly applied app versions
   useEffect(() => {
-    if (!activeSeason || isSubPage) return;
+    const initialPrefs = loadUserPreferences();
+    applyReducedMotionPreference(initialPrefs.reducedMotion);
+    setLessPopups(initialPrefs.lessPopups);
+
+    const unsubPrefs = subscribeUserPreferences((p) => {
+      applyReducedMotionPreference(p.reducedMotion);
+      setLessPopups(p.lessPopups);
+    });
+
+    const onOpenTour = () => setTourOpen(true);
+    const onOpenSettings = () => setSettingsOpen(true);
+    const onResetTips = () => {
+      try {
+        setTourDismissed(window.localStorage.getItem(TOUR_DISMISSED_KEY) === '1');
+      } catch {
+        setTourDismissed(false);
+      }
+    };
+    window.addEventListener(OPEN_TOUR_EVENT, onOpenTour);
+    window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
+    window.addEventListener(RESET_TIPS_EVENT, onResetTips);
+
+    const stopAutoMusic = initAutoStartBackgroundMusic();
+
+    let toastTimer: number | null = null;
+    const showApplied = (ver: string) => {
+      setAppliedVersionToast(ver);
+      if (toastTimer !== null) window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(() => setAppliedVersionToast(null), 5500);
+    };
+    const unsubApplied = subscribeUpdateApplied(showApplied);
+    detectAndAnnounceAppliedUpdate();
+
+    return () => {
+      unsubPrefs();
+      unsubApplied();
+      stopAutoMusic();
+      window.removeEventListener(OPEN_TOUR_EVENT, onOpenTour);
+      window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
+      window.removeEventListener(RESET_TIPS_EVENT, onResetTips);
+      if (toastTimer !== null) window.clearTimeout(toastTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!activeSeason || isSubPage || lessPopups) return;
     const todayKey = getTodayDateKey();
-    const storageKey = 'ga_season_last_shown_date_v1';
     try {
-      if (window.localStorage.getItem(storageKey) === todayKey) return;
+      if (window.localStorage.getItem(SEASON_LAST_SHOWN_KEY) === todayKey) return;
     } catch {
       // ignore storage read error
     }
     const timer = window.setTimeout(() => {
       try {
-        window.localStorage.setItem(storageKey, todayKey);
+        window.localStorage.setItem(SEASON_LAST_SHOWN_KEY, todayKey);
       } catch {
         // ignore storage write error
       }
       setSeasonModalOpen(true);
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [activeSeason, isSubPage]);
+  }, [activeSeason, isSubPage, lessPopups]);
 
   const handleCloseSeasonModal = useCallback(() => {
     setSeasonModalOpen(false);
     try {
-      window.localStorage.setItem('ga_season_last_shown_date_v1', getTodayDateKey());
+      window.localStorage.setItem(SEASON_LAST_SHOWN_KEY, getTodayDateKey());
     } catch {
       // ignore storage errors
+    }
+    // Queue compact guided tour sequentially right after the daily seasonal card closes
+    // (never overlapping two modals, and respecting lessPopups & prior dismissal).
+    let dismissed = false;
+    try {
+      dismissed = window.localStorage.getItem(TOUR_DISMISSED_KEY) === '1';
+    } catch {
+      dismissed = false;
+    }
+    if (!dismissed && !loadUserPreferences().lessPopups) {
+      window.setTimeout(() => {
+        setTourOpen(true);
+      }, 280);
     }
   }, []);
 
@@ -258,10 +353,57 @@ export default function App() {
         .catch(() => {
           if (active) setIsAdmin(false);
         });
+
+      // Restore & merge preferences + faith-growth rewards and flush pending offline queue
+      const uid = nextUser.uid;
+      void (async () => {
+        await flushPendingSyncQueue(uid, loadUserPreferences(), loadFaithGrowthState());
+        const [mergedPrefs, mergedGrowth] = await Promise.all([
+          loadAndMergeCloudAppPrefs(uid, loadUserPreferences()),
+          loadAndMergeCloudFaithGrowth(uid, loadFaithGrowthState()),
+        ]);
+        if (!active) return;
+        saveUserPreferences(mergedPrefs, false);
+        saveFaithGrowthState(mergedGrowth, false);
+      })();
     });
+
+    let prefsDebounce: number | null = null;
+    let growthDebounce: number | null = null;
+
+    const unsubPrefsBackup = subscribeUserPreferences((nextPrefs) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid) return;
+      if (prefsDebounce !== null) window.clearTimeout(prefsDebounce);
+      prefsDebounce = window.setTimeout(() => {
+        void saveCloudAppPrefs(uid, nextPrefs);
+      }, 1200);
+    });
+
+    const unsubGrowthBackup = subscribeFaithGrowth((nextGrowth) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid) return;
+      if (growthDebounce !== null) window.clearTimeout(growthDebounce);
+      growthDebounce = window.setTimeout(() => {
+        void saveCloudFaithGrowth(uid, nextGrowth);
+      }, 1200);
+    });
+
+    const onOnlineFlush = () => {
+      const uid = auth.currentUser?.uid;
+      if (!uid) return;
+      void flushPendingSyncQueue(uid, loadUserPreferences(), loadFaithGrowthState());
+    };
+    window.addEventListener('online', onOnlineFlush);
+
     return () => {
       active = false;
       unsubscribe();
+      unsubPrefsBackup();
+      unsubGrowthBackup();
+      window.removeEventListener('online', onOnlineFlush);
+      if (prefsDebounce !== null) window.clearTimeout(prefsDebounce);
+      if (growthDebounce !== null) window.clearTimeout(growthDebounce);
     };
   }, []);
 
@@ -327,6 +469,7 @@ export default function App() {
   const backStateRef = useRef({
     adminOpen,
     settingsOpen,
+    tourOpen,
     pdfOpen,
     seasonModalOpen,
     drawerOpen,
@@ -340,6 +483,7 @@ export default function App() {
   backStateRef.current = {
     adminOpen,
     settingsOpen,
+    tourOpen,
     pdfOpen,
     seasonModalOpen,
     drawerOpen,
@@ -367,6 +511,10 @@ export default function App() {
           }
           if (s.settingsOpen) {
             setSettingsOpen(false);
+            return;
+          }
+          if (s.tourOpen) {
+            setTourOpen(false);
             return;
           }
           if (s.pdfOpen) {
@@ -697,6 +845,61 @@ export default function App() {
             open={seasonModalOpen}
             onClose={handleCloseSeasonModal}
           />
+        )}
+        <AppTourModal
+          open={tourOpen}
+          onClose={() => {
+            setTourOpen(false);
+            setTourDismissed(true);
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+        {!seasonModalOpen && !tourOpen && !lessPopups && !tourDismissed && !settingsOpen && !adminOpen && (
+          <div
+            role="region"
+            aria-label="Guided app tour prompt"
+            className="fixed bottom-20 left-3 right-3 sm:left-auto sm:right-5 sm:max-w-sm z-40 rounded-2xl bg-[#0D0B07]/95 border border-[#D4AF37]/55 text-[#FAF5E9] px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#EED486]">Quick App Tour</p>
+              <p className="text-[11px] text-[#CFC7B6] leading-snug">
+                Learn offline Bible, audio, alerts &amp; live updates.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTourOpen(true)}
+                className="px-3 py-1.5 rounded-lg bg-[#D4AF37] text-[#0A0907] text-[11px] font-semibold cursor-pointer"
+              >
+                Start
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTourDismissed(true);
+                  try {
+                    window.localStorage.setItem(TOUR_DISMISSED_KEY, '1');
+                  } catch {
+                    // ignore
+                  }
+                }}
+                aria-label="Dismiss tour prompt"
+                className="px-2 py-1.5 text-[11px] text-[#B9B09E] hover:text-white cursor-pointer"
+              >
+                Skip
+              </button>
+            </div>
+          </div>
+        )}
+        {appliedVersionToast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed top-4 left-1/2 -translate-x-1/2 z-[75] px-4 py-2 rounded-full bg-[#0B0A08]/95 border border-[#D4AF37]/55 text-[#FAF5E9] text-xs shadow-xl whitespace-nowrap"
+          >
+            Updated to v{appliedVersionToast} seamlessly
+          </div>
         )}
         <Suspense fallback={null}>
           <AdminModal
@@ -1397,6 +1600,23 @@ export default function App() {
         isSignedIn={Boolean(authUser)}
         isAdmin={isAdmin}
       />
+      <AppTourModal
+        open={tourOpen}
+        onClose={() => {
+          setTourOpen(false);
+          setTourDismissed(true);
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+      {appliedVersionToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[75] px-4 py-2 rounded-full bg-[#0B0A08]/95 border border-[#D4AF37]/55 text-[#FAF5E9] text-xs shadow-xl whitespace-nowrap"
+        >
+          Updated to v{appliedVersionToast} seamlessly
+        </div>
+      )}
       <Suspense fallback={null}>
         <AdminModal
           open={adminOpen}

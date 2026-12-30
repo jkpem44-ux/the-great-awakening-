@@ -1,25 +1,53 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth';
-import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+export const firebaseApp = initializeApp(firebaseConfig);
 
 // CRITICAL: Explicit Enterprise database ID from firebase-applet-config.json.
 // experimentalForceLongPolling prevents WebChannel streaming handshake failures
 // and "unavailable" timeouts inside sandboxed iframes, mobile carriers, and proxies.
-export const db = initializeFirestore(
-  app,
-  {
-    experimentalForceLongPolling: true,
-    experimentalLongPollingOptions: {
-      timeoutSeconds: 30,
-    },
-  },
-  firebaseConfig.firestoreDatabaseId
-);
+// persistentLocalCache enables full offline-first reads/writes & automatic sync on reconnect.
+function createDbInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      firebaseApp,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: {
+          timeoutSeconds: 30,
+        },
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return initializeFirestore(
+      firebaseApp,
+      {
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: {
+          timeoutSeconds: 30,
+        },
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  }
+}
 
-export const auth = getAuth(app);
+export const db = createDbInstance();
+
+export const auth = getAuth(firebaseApp);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

@@ -20,6 +20,13 @@ import {
   getVisitorTimezoneShort,
   isVisitorInEastAfricaTime,
 } from '../utils/timezone';
+import {
+  cancelAllFiveDaysReminders,
+  getFiveDayScheduleStatus,
+  isNativeNotificationPlatform,
+  scheduleAllFiveDaysLocally,
+} from '../utils/fellowshipNotifications';
+import { OPEN_SETTINGS_EVENT } from './AppSettingsModal';
 
 type ScheduleFilter = 'all' | 'revival' | 'fasting' | 'clinic';
 
@@ -35,6 +42,10 @@ export function ScheduleSection() {
   const [now, setNow] = useState<Date>(() => new Date());
   const [inviteOpen, setInviteOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [fiveDayBusy, setFiveDayBusy] = useState(false);
+  const [fiveDayStatus, setFiveDayStatus] = useState(() => getFiveDayScheduleStatus());
+  const [fiveDayFeedback, setFiveDayFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const isNativeApk = useMemo(() => isNativeNotificationPlatform(), []);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
@@ -130,18 +141,41 @@ export function ScheduleSection() {
               </span>
             </div>
 
-            {/* Direct system calendar app launch */}
+            {/* Native Android APK: local 5-day reminders (never opens Calendar app) · Web: Calendar links */}
             <div className="mt-4 space-y-2.5">
               <div className="flex flex-wrap items-center gap-3">
-                <a
-                  href={primaryAllUrl}
-                  target={primaryOpensSameTab ? undefined : '_blank'}
-                  rel={primaryOpensSameTab ? undefined : 'noopener noreferrer'}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors whitespace-nowrap"
-                >
-                  <CalendarCheck className="w-4 h-4 shrink-0" />
-                  Add All 5 Nights
-                </a>
+                {isNativeApk ? (
+                  <button
+                    type="button"
+                    disabled={fiveDayBusy}
+                    onClick={async () => {
+                      setFiveDayBusy(true);
+                      setFiveDayFeedback(null);
+                      const res = await scheduleAllFiveDaysLocally();
+                      setFiveDayStatus(getFiveDayScheduleStatus());
+                      setFiveDayFeedback({ ok: res.ok, text: res.message });
+                      setFiveDayBusy(false);
+                    }}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <CalendarCheck className="w-4 h-4 shrink-0" />
+                    {fiveDayBusy
+                      ? 'Scheduling...'
+                      : fiveDayStatus.active
+                        ? '5-Day Alerts Active'
+                        : 'Add All 5 Nights'}
+                  </button>
+                ) : (
+                  <a
+                    href={primaryAllUrl}
+                    target={primaryOpensSameTab ? undefined : '_blank'}
+                    rel={primaryOpensSameTab ? undefined : 'noopener noreferrer'}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors whitespace-nowrap"
+                  >
+                    <CalendarCheck className="w-4 h-4 shrink-0" />
+                    Add All 5 Nights
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={() => setInviteOpen(true)}
@@ -152,26 +186,71 @@ export function ScheduleSection() {
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <a
-                  href={secondaryAllUrl}
-                  target={secondaryOpensSameTab ? undefined : '_blank'}
-                  rel={secondaryOpensSameTab ? undefined : 'noopener noreferrer'}
-                  className="inline-flex items-center gap-1 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] underline underline-offset-4 decoration-[#D4AF37]/40 hover:decoration-[#D4AF37] transition-colors"
-                >
-                  <ExternalLink className="w-3 h-3 shrink-0" />
-                  {secondaryAllLabel}
-                </a>
-              </div>
+              {isNativeApk && (fiveDayStatus.active || fiveDayFeedback) && (
+                <div className="p-3 bg-[#14120E] border border-[#D4AF37]/35 space-y-2">
+                  <p
+                    className={`text-xs leading-snug ${
+                      fiveDayFeedback && !fiveDayFeedback.ok
+                        ? 'text-amber-200'
+                        : 'text-[#F5E7BA]'
+                    }`}
+                  >
+                    {fiveDayFeedback
+                      ? fiveDayFeedback.text
+                      : `All ${fiveDayStatus.scheduledCount || 5} weekly fellowship reminders are scheduled right inside GA Fellowship.`}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT))}
+                      className="text-[11px] font-medium text-[#D4AF37] hover:text-[#F5E7BA] underline underline-offset-4 cursor-pointer"
+                    >
+                      Manage Alerts
+                    </button>
+                    {fiveDayStatus.active && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await cancelAllFiveDaysReminders();
+                          setFiveDayStatus(getFiveDayScheduleStatus());
+                          setFiveDayFeedback({
+                            ok: true,
+                            text: 'All 5-day local reminders were cancelled.',
+                          });
+                        }}
+                        className="text-[11px] text-[#CFC7B6] hover:text-white underline underline-offset-4 cursor-pointer"
+                      >
+                        Cancel 5-Day Alerts
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {!isNativeApk && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <a
+                    href={secondaryAllUrl}
+                    target={secondaryOpensSameTab ? undefined : '_blank'}
+                    rel={secondaryOpensSameTab ? undefined : 'noopener noreferrer'}
+                    className="inline-flex items-center gap-1 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] underline underline-offset-4 decoration-[#D4AF37]/40 hover:decoration-[#D4AF37] transition-colors"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    {secondaryAllLabel}
+                  </a>
+                </div>
+              )}
 
               <p className="flex items-start gap-1.5 text-[11px] leading-snug text-[#A99F8D]">
                 <Bell className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0 mt-0.5" />
                 <span>
-                  {isAndroid
-                    ? 'Opens Google Calendar directly — tap Save for reminders. (Inside WhatsApp, tap ⋮ → Open in Chrome first.)'
-                    : isApple
-                      ? 'Subscribes all 5 nights in Apple Calendar with reminders.'
-                      : 'Pre-fills all 5 weekly nights in your calendar for automatic reminders.'}
+                  {isNativeApk
+                    ? 'Schedules gentle weekly phone alerts 30 minutes before all 5 nights directly inside the app — no Calendar app redirect.'
+                    : isAndroid
+                      ? 'Opens Google Calendar directly — tap Save for reminders. (Inside WhatsApp, tap ⋮ → Open in Chrome first.)'
+                      : isApple
+                        ? 'Subscribes all 5 nights in Apple Calendar with reminders.'
+                        : 'Pre-fills all 5 weekly nights in your calendar for automatic reminders.'}
                 </span>
               </p>
             </div>

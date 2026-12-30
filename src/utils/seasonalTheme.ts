@@ -72,8 +72,7 @@ export function getActiveChristianSeason(now: Date = new Date()): ActiveSeason |
       headline: `Happy Anniversary & Merry Christmas`,
       greetingLine: `Thank you for walking this journey of faith with us — we love you dearly.`,
       message: [
-        `On 20th December 2025, a small group of hungry young people chose prayer over distraction and gathered for our very first night fellowship. Today we celebrate ${yearWord.toLowerCase()} of God’s faithfulness, answered prayers, transformed lives, and undeniable presence.`,
-        `We love you and thank God for bringing you into this family. As we also step into the Christmas season, may His peace fill your home and may the year ${year + 1} overflow with fresh awakening.`,
+        `Since 20th December 2025, we celebrate ${yearWord.toLowerCase()} of God’s faithfulness, answered prayer, and fellowship. We love you dearly — may His peace fill your home and ${year + 1} overflow with fresh awakening.`,
       ],
       scripture:
         'I will pour out my Spirit on all people. Your sons and daughters will prophesy, your old men will dream dreams, your young men will see visions.',
@@ -94,8 +93,7 @@ export function getActiveChristianSeason(now: Date = new Date()): ActiveSeason |
       headline: `Merry Christmas & a Happy New Year`,
       greetingLine: `From our hearts to yours — we love you and celebrate Christ with you.`,
       message: [
-        `Beloved friend and family member, we want you to know how deeply loved, cherished, and valued you are by The Great Awakening Fellowship. As we celebrate the birth of our Lord and Saviour Jesus Christ, may His light fill every corner of your life and bring peace where there has been burden.`,
-        `We wish you a joyful, grace-filled Merry Christmas and a blessed, triumphant New Year ${nextYear}. Thank you for standing with us in prayer — distance can never limit the love of Christ or what God is about to do in your life.`,
+        `Beloved, you are deeply cherished by The Great Awakening Fellowship. As we celebrate Christ’s birth, may His light fill your life and bring you a joyful Christmas and blessed ${nextYear}.`,
       ],
       scripture:
         'Do not be afraid. I bring you good news that will cause great joy for all the people. Today in the town of David a Savior has been born to you; he is the Messiah, the Lord.',
@@ -118,8 +116,7 @@ export function getActiveChristianSeason(now: Date = new Date()): ActiveSeason |
       artworkImage: newYear2027Art,
       greetingLine: `Happy New Year ${upcomingYear} — may God bless you indeed and enlarge your territory.`,
       message: [
-        `As one season closes and ${upcomingYear} unfolds, The Great Awakening Fellowship celebrates you with deep gratitude and love. Every prayer lifted and every step of faith has brought us into a brand-new horizon.`,
-        `Stepping into ${upcomingYear}, we declare together our fellowship theme — The Year of Enlargement of Territory. May the Lord bless you indeed, expand every godly vision in your hands, keep His mighty hand upon you, and turn every quiet prayer into undeniable testimony.`,
+        `Stepping into ${upcomingYear}, we celebrate you with gratitude and declare our fellowship theme — The Year of Enlargement of Territory. May God expand every godly vision in your hands and turn every quiet prayer into testimony.`,
       ],
       scripture: 'Oh, that you would bless me and enlarge my territory!',
       scriptureRef: '1 Chronicles 4:10 (NIV)',
@@ -142,8 +139,7 @@ export function getActiveChristianSeason(now: Date = new Date()): ActiveSeason |
       headline: `Blessed Holy Week`,
       greetingLine: `We love you and walk with you in reflection and prayer this week.`,
       message: [
-        `As we remember Jesus’s humble entry into Jerusalem and the week leading to the cross, The Great Awakening Fellowship sends our warmest love to you. May this sacred week draw your heart closer to the Father and quiet every anxious thought.`,
-        `Wherever you are, know that you are prayed for, valued, and part of a family that carries one another’s burdens in Christ.`,
+        `As we walk through Holy Week toward the cross, may the Lord quiet every anxious thought and draw your heart closer to Him. You are prayed for and deeply loved.`,
       ],
       scripture:
         'Hosanna! Blessed is he who comes in the name of the Lord! Blessed is the King of Israel!',
@@ -163,8 +159,7 @@ export function getActiveChristianSeason(now: Date = new Date()): ActiveSeason |
       headline: `Remembering His Unfailing Love`,
       greetingLine: `By His wounds we are healed — sending love and peace to you today.`,
       message: [
-        `On this solemn day we pause to honour the greatest act of love history has ever known — Jesus laying down His life so that we could be forgiven, restored, and made alive in Him.`,
-        `We love you dearly and pray that the peace of the cross fills your heart as we wait in hope for Resurrection morning.`,
+        `Today we honour Jesus laying down His life so we could be forgiven and restored. May the peace of the cross fill your heart as we await Resurrection morning.`,
       ],
       scripture:
         'But he was pierced for our transgressions, he was crushed for our iniquities; the punishment that brought us peace was on him, and by his wounds we are healed.',
@@ -184,8 +179,7 @@ export function getActiveChristianSeason(now: Date = new Date()): ActiveSeason |
       headline: `He Is Risen · Happy Easter`,
       greetingLine: `Sending our love and resurrection joy from the entire fellowship family.`,
       message: [
-        `Christ is risen — He is risen indeed! The Great Awakening Fellowship loves you and celebrates the victory of the empty tomb with you today. No darkness, burden, or past mistake can overcome the power that raised Jesus from the dead.`,
-        `We wish you a joyful, faith-filled Easter surrounded by the love of God. May resurrection life awaken your spirit anew!`,
+        `Christ is risen indeed! We celebrate the victory of the empty tomb with you today — may resurrection life awaken your spirit anew with joy and peace.`,
       ],
       scripture:
         'Do not be afraid, for I know that you are looking for Jesus, who was crucified. He is not here; he has risen, just as he said.',
@@ -205,8 +199,7 @@ export function getActiveChristianSeason(now: Date = new Date()): ActiveSeason |
       headline: `Happy Pentecost · Fresh Outpouring`,
       greetingLine: `Our fellowship’s promise — sending love and prayer for a fresh fire in your life.`,
       message: [
-        `Pentecost carries a special place in the heart of The Great Awakening Fellowship, anchored in Joel 2:28. We love you and thank God for your hunger for His Spirit.`,
-        `May this Pentecost mark a fresh outpouring of power, wisdom, healing, and revival over your life, your family, and our generation.`,
+        `Anchored in Joel 2:28, we thank God for your hunger for His Spirit. May this Pentecost bring a fresh outpouring of power, wisdom, and revival over your life.`,
       ],
       scripture:
         'And afterward, I will pour out my Spirit on all people. Your sons and daughters will prophesy, your old men will dream dreams, your young men will see visions.',

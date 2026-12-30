@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Download, Link2, MessageCircle, Share2 } from 'lucide-react';
-import { FELLOWSHIP_META } from '../data/fellowshipData';
-import { copyTextWithFallback } from '../utils/deviceAndClipboard';
+import { Check, Download, FileJson, Link2, MessageCircle, QrCode, Share2 } from 'lucide-react';
+import { FELLOWSHIP_META, FELLOWSHIP_SCHEDULE } from '../data/fellowshipData';
+import { DAILY_VERSES } from '../data/dailyVerses';
+import { BIBLE_QUIZ_QUESTIONS, SCRIPTURE_CARDS } from '../data/faithGrowthData';
+import { copyTextWithFallback, detectDeviceContext } from '../utils/deviceAndClipboard';
+import { FellowshipInviteModal } from './FellowshipInviteModal';
 
 interface ShareButtonProps {
   variant?: 'hero' | 'closing';
@@ -35,22 +38,54 @@ function getDirectAppInstallShareUrl(): string {
   }
 }
 
+function downloadOfflineFellowshipBundle(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const payload = {
+    app: FELLOWSHIP_META.fullTitle,
+    shortName: FELLOWSHIP_META.appShortName,
+    tagline: FELLOWSHIP_META.motto.join(' · '),
+    websiteUrl: FELLOWSHIP_META.websiteUrl,
+    androidApkUrl: FELLOWSHIP_META.androidApkUrl,
+    exportedAt: new Date().toISOString(),
+    quickStart: {
+      android: 'Install GA-Fellowship.apk directly or open the link in Chrome and tap Install.',
+      iphone: 'Open the link in Safari, tap Share, then Add to Home Screen (PWA — no signed .ipa required).',
+      desktop: 'Share the link, QR code, or APK file with fellowship members.',
+    },
+    schedule: FELLOWSHIP_SCHEDULE,
+    dailyVersesSample: DAILY_VERSES.slice(0, 30),
+    scriptureCards: SCRIPTURE_CARDS,
+    quizQuestions: BIBLE_QUIZ_QUESTIONS,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'GA-Fellowship-Offline-Bundle.json';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export function ShareButton({ variant = 'hero', className = '' }: ShareButtonProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [copiedMode, setCopiedMode] = useState<'app' | 'apk' | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [copiedMode, setCopiedMode] = useState<'app' | 'apk' | 'bundle' | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; left?: number; right?: number }>({});
+  const device = useMemo(() => detectDeviceContext(), []);
 
   const updateMenuPos = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (!rect || typeof window === 'undefined') return;
-    const menuWidth = 236;
+    const menuWidth = 264;
     const margin = 12;
     const spaceRight = window.innerWidth - rect.left - margin;
     const alignLeft = variant !== 'hero' && spaceRight >= menuWidth;
     const nextPos: { top?: number; bottom?: number; left?: number; right?: number } = {};
-    if (variant === 'hero' || rect.top < 170) {
-      nextPos.top = Math.min(window.innerHeight - 160, rect.bottom + 8);
+    if (variant === 'hero' || rect.top < 220) {
+      nextPos.top = Math.min(window.innerHeight - 280, rect.bottom + 8);
     } else {
       nextPos.bottom = Math.max(margin, window.innerHeight - rect.top + 8);
     }
@@ -82,8 +117,8 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
   const directAppUrl = getDirectAppInstallShareUrl();
   const directApkUrl = FELLOWSHIP_META.androidApkUrl;
 
-  const inviteText = `Download ${FELLOWSHIP_META.appShortName} (${FELLOWSHIP_META.fullTitle} — Arise · Revive · Impact):`;
-  const fullWhatsAppText = `${inviteText}\n\nGet App: ${directAppUrl}\nAndroid APK Direct File: ${directApkUrl}`;
+  const inviteText = `Join ${FELLOWSHIP_META.appShortName} (${FELLOWSHIP_META.fullTitle} — Arise · Revive · Impact):`;
+  const fullWhatsAppText = `${inviteText}\n\nOpen / Install App: ${directAppUrl}\nAndroid APK File: ${directApkUrl}`;
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(fullWhatsAppText)}`;
 
   const copyText = async (value: string, mode: 'app' | 'apk') => {
@@ -93,21 +128,25 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
     window.setTimeout(() => {
       setCopiedMode(null);
       setMenuOpen(false);
-    }, 2200);
+    }, 1800);
   };
 
   const handlePrimaryClick = async () => {
+    // On desktop/laptop always open our tailored menu so downloadable APK + offline bundle are visible
+    if (device.os === 'desktop') {
+      setMenuOpen((prev) => !prev);
+      return;
+    }
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: `Download ${FELLOWSHIP_META.appShortName}`,
-          text: `${inviteText}\n\nDirect Android APK: ${directApkUrl}\nOpen Install Prompt:`,
+          title: FELLOWSHIP_META.appShortName,
+          text: `${inviteText}\n\nOpen App: ${directAppUrl}`,
           url: directAppUrl,
         });
         return;
       } catch (err) {
         if ((err as DOMException)?.name === 'AbortError') return;
-        // Fall through to inline share options
       }
     }
     setMenuOpen((prev) => !prev);
@@ -131,7 +170,7 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
         {copiedMode ? (
           <>
             <Check className="w-3.5 h-3.5 text-[#EED486]" />
-            <span>Copied</span>
+            <span>{copiedMode === 'bundle' ? 'Saved' : 'Copied'}</span>
           </>
         ) : (
           <>
@@ -153,7 +192,7 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
             <div
               role="menu"
               style={menuPos}
-              className="fixed z-[90] min-w-[232px] bg-[#14120E] border border-[#D4AF37]/40 py-1.5 shadow-2xl rounded-xl overflow-hidden"
+              className="fixed z-[90] w-[264px] bg-[#14120E] border border-[#D4AF37]/40 py-1.5 shadow-2xl rounded-xl overflow-hidden"
             >
               <a
                 href={whatsappShareUrl}
@@ -163,9 +202,21 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
                 onClick={() => setMenuOpen(false)}
                 className="flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#FAF5E9] hover:bg-[#D4AF37]/15 hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
               >
-                <MessageCircle className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <MessageCircle className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
                 <span>Share via WhatsApp</span>
               </a>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setInviteOpen(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#FAF5E9] hover:bg-[#D4AF37]/15 hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer text-left"
+              >
+                <QrCode className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                <span>Show Invite QR Code</span>
+              </button>
               <button
                 type="button"
                 role="menuitem"
@@ -174,38 +225,82 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
               >
                 {copiedMode === 'app' ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    <span>App download link copied!</span>
+                    <Check className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                    <span>App link copied!</span>
                   </>
                 ) : (
                   <>
-                    <Link2 className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    <span>Copy direct download link</span>
+                    <Link2 className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                    <span>Copy app link</span>
                   </>
                 )}
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => void copyText(directApkUrl, 'apk')}
-                className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#FAF5E9] hover:bg-[#D4AF37]/15 hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer text-left"
-              >
-                {copiedMode === 'apk' ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    <span>APK file link copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    <span>Copy Android APK file link</span>
-                  </>
-                )}
-              </button>
+
+              {device.os === 'desktop' && (
+                <>
+                  <div className="my-1 border-t border-white/10" />
+                  <a
+                    href={directApkUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    role="menuitem"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#F5E7BA] hover:bg-[#D4AF37]/15 transition-colors whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                    <span>Download Android APK File</span>
+                  </a>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      downloadOfflineFellowshipBundle();
+                      setCopiedMode('bundle');
+                      window.setTimeout(() => {
+                        setCopiedMode(null);
+                        setMenuOpen(false);
+                      }, 1500);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#FAF5E9] hover:bg-[#D4AF37]/15 hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer text-left"
+                  >
+                    <FileJson className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                    <span>Download Offline Bundle (.json)</span>
+                  </button>
+                </>
+              )}
+
+              {device.os === 'ios' && (
+                <div className="px-4 py-2 border-t border-white/10 text-[10px] leading-snug text-[#CFC7B6]">
+                  iPhones use Link, QR code, or Safari → Add to Home Screen (no signed .ipa download).
+                </div>
+              )}
+
+              {device.os === 'android' && !device.isNativeApp && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void copyText(directApkUrl, 'apk')}
+                  className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#FAF5E9] hover:bg-[#D4AF37]/15 hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer text-left"
+                >
+                  {copiedMode === 'apk' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                      <span>APK link copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                      <span>Copy Android APK link</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </>,
           document.body
         )}
+
+      <FellowshipInviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
     </div>
   );
 }

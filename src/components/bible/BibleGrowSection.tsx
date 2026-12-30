@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
+  Award,
   BookOpen,
   CalendarCheck,
   Check,
@@ -13,6 +14,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { BibleQuizAndBadgesPanel } from './BibleQuizAndBadgesPanel';
 import {
   READING_PLANS,
   STARTER_MEMORY_VERSES,
@@ -30,7 +32,7 @@ import {
   type PersonalPrayerItem,
 } from '../../utils/growthStorage';
 
-export type GrowSubTab = 'plans' | 'memory' | 'prayers' | 'guides';
+export type GrowSubTab = 'plans' | 'quiz' | 'memory' | 'prayers' | 'guides';
 
 interface BibleGrowSectionProps {
   studyStore: BibleStudyStore;
@@ -103,6 +105,21 @@ export function BibleGrowSection({
   const completedForActive = growth.completedDays[activePlan.id] ?? [];
   const pctComplete = Math.round((completedForActive.length / activePlan.days.length) * 100);
   const nextUnreadDay = activePlan.days.find((d) => !completedForActive.includes(d.day));
+  const notesCount = useMemo(
+    () => Object.values(studyStore.notes).filter((n) => n.note && n.note.trim().length > 0).length,
+    [studyStore.notes]
+  );
+  const highlightsCount = useMemo(
+    () => Object.keys(studyStore.highlights).length,
+    [studyStore.highlights]
+  );
+  const plansCompletedCount = useMemo(
+    () =>
+      READING_PLANS.filter(
+        (plan) => (growth.completedDays[plan.id] ?? []).length >= plan.days.length
+      ).length,
+    [growth.completedDays]
+  );
 
   // Scripture Memory deck = user's highlighted verses + starter fellowship verses
   const memoryDeck = useMemo(() => {
@@ -210,6 +227,7 @@ export function BibleGrowSection({
 
   const tabs: Array<{ id: GrowSubTab; label: string; icon: typeof CalendarCheck }> = [
     { id: 'plans', label: 'Reading Plans', icon: CalendarCheck },
+    { id: 'quiz', label: 'Quiz & Badges', icon: Award },
     { id: 'memory', label: 'Memory Cards', icon: Sparkles },
     { id: 'prayers', label: 'My Prayers', icon: HeartHandshake },
     { id: 'guides', label: 'Study Guides', icon: BookOpen },
@@ -264,6 +282,16 @@ export function BibleGrowSection({
           );
         })}
       </div>
+
+      {/* BIBLE-ONLY QUIZ, TOKENS, CARDS & PROGRESSIVE BADGES */}
+      {subTab === 'quiz' && (
+        <BibleQuizAndBadgesPanel
+          isNight={isNight}
+          notesCount={notesCount}
+          highlightsCount={highlightsCount}
+          plansCompletedCount={plansCompletedCount}
+        />
+      )}
 
       {/* 1. READING PLANS */}
       {subTab === 'plans' && (

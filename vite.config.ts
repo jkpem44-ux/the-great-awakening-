@@ -20,6 +20,8 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
           'daily_scripture.wav',
           'fellowship_schedule.wav',
+          'gentle_bell.wav',
+          'instrumental_peace.wav',
         ],
         manifest: {
           id: '/',
@@ -68,7 +70,7 @@ export default defineConfig(() => {
               urlPattern: ({ request }) => request.mode === 'navigate',
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'pages-network-first',
+                cacheName: 'pages-network-first-v3',
                 networkTimeoutSeconds: 3,
                 cacheableResponse: {statuses: [0, 200]},
               },
@@ -107,18 +109,18 @@ export default defineConfig(() => {
               urlPattern: /\.(?:png|jpg|jpeg|webp)$/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'fellowship-images-cache',
+                cacheName: 'fellowship-images-cache-v3',
                 expiration: {maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 30},
                 cacheableResponse: {statuses: [0, 200]},
               },
             },
             {
-              // Keep custom gentle notification chimes available offline
+              // Keep custom gentle notification chimes & instrumental loop available offline
               urlPattern: /\.(?:wav|mp3)$/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'fellowship-sounds-cache',
-                expiration: {maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365},
+                cacheName: 'fellowship-sounds-cache-v3',
+                expiration: {maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 365},
                 cacheableResponse: {statuses: [0, 200]},
               },
             },

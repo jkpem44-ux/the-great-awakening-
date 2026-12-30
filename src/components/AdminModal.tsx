@@ -40,6 +40,7 @@ import {
   setGuestModePreference,
   signOutMember,
 } from '../lib/memberSyncService';
+import { getSyncQueueCount } from '../utils/syncQueue';
 import { MemberAuthForm } from './MemberAuthForm';
 import {
   addAdminMember,
@@ -383,6 +384,13 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
   };
 
   const handleSignOut = async () => {
+    const pending = getSyncQueueCount();
+    if (pending > 0 && !notice?.includes('waiting to sync')) {
+      setNotice(
+        `${pending} item${pending === 1 ? '' : 's'} waiting to sync locally. Reconnect first, or tap Sign Out again to leave them safely on this device.`
+      );
+      return;
+    }
     setAuthActionLoading(true);
     setError(null);
     setNotice(null);
@@ -667,7 +675,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Top Sanctuary Bar */}
           <header className="sticky top-0 z-30 bg-[#070705] text-[#FAF5E9] border-b border-[#D4AF37]/25 shrink-0">
-            <div className="h-16 px-3 sm:px-6 flex items-center justify-between gap-3">
+            <div className="h-16 px-4 sm:px-7 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"

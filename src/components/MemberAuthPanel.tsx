@@ -7,6 +7,7 @@ import {
   signInMemberWithGoogle,
   signOutMember,
 } from '../lib/memberSyncService';
+import { getSyncQueueCount } from '../utils/syncQueue';
 import { MemberAuthForm } from './MemberAuthForm';
 
 interface MemberChoiceBannerProps {
@@ -192,9 +193,16 @@ export function MemberAccountButton({
   onSignedOut,
 }: MemberAccountButtonProps) {
   const [signingOut, setSigningOut] = useState(false);
+  const [confirmUnsyncedCount, setConfirmUnsyncedCount] = useState<number | null>(null);
 
-  const handleSignOut = async () => {
+  const handleSignOut = async (force = false) => {
     if (signingOut) return;
+    const pending = getSyncQueueCount();
+    if (!force && pending > 0) {
+      setConfirmUnsyncedCount(pending);
+      return;
+    }
+    setConfirmUnsyncedCount(null);
     setSigningOut(true);
     try {
       await signOutMember();
@@ -232,9 +240,35 @@ export function MemberAccountButton({
         )}
         <span className="truncate">{label}</span>
       </span>
+      {confirmUnsyncedCount !== null && (
+        <div className="fixed inset-0 z-[120] bg-black/70 flex items-center justify-center p-4">
+          <div className="max-w-sm w-full rounded-2xl border border-[#D4AF37]/45 bg-[#12100B] p-5 text-[#FAF5E9] space-y-3 shadow-2xl">
+            <h3 className="font-display text-base text-[#F5E7BA]">Items Waiting to Sync</h3>
+            <p className="text-xs text-[#CFC7B6] leading-relaxed">
+              {confirmUnsyncedCount} item{confirmUnsyncedCount === 1 ? '' : 's'} are saved locally on this device and have not finished backing up yet. They will remain on this device when you sign out.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmUnsyncedCount(null)}
+                className="px-3.5 py-2 rounded-lg border border-white/20 text-xs text-[#FAF5E9] cursor-pointer"
+              >
+                Stay Signed In
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSignOut(true)}
+                className="px-3.5 py-2 rounded-lg bg-[#D4AF37] text-[#0A0907] text-xs font-semibold cursor-pointer"
+              >
+                Sign Out Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <button
         type="button"
-        onClick={() => void handleSignOut()}
+        onClick={() => void handleSignOut(false)}
         disabled={signingOut}
         title="Sign out"
         className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] border border-white/20 text-[#E8DFCE] hover:border-[#D4AF37]/60 hover:text-white transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"

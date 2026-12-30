@@ -198,7 +198,7 @@ export function DevotionsPage({
         </div>
       </section>
 
-      <main className="flex-1 py-14 md:py-20 px-6 md:px-10">
+      <main className="flex-1 py-12 sm:py-16 md:py-20 pb-24 px-5 sm:px-8 md:px-10">
         {!isAdmin ? (
           <div className="max-w-xl mx-auto bg-white border border-[#D9D1C2] p-8 sm:p-12 text-center">
             <div className="mx-auto w-14 h-14 border border-[#7F5E10]/45 bg-[#FEF3C7]/45 flex items-center justify-center text-[#7F5E10]">

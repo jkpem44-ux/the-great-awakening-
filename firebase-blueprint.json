@@ -611,6 +611,177 @@
         }
       },
       "required": ["displayName", "email", "phone", "updatedAt"]
+    },
+    "UserAppPrefs": {
+      "title": "UserAppPrefs",
+      "description": "Private synced app preferences (audio, narration, reading spacing, reduced motion, games toggle, background sync, Wi-Fi-only audio) strictly owned by a single Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "narrationEnabled": { "type": "boolean" },
+        "preferredVoiceURI": { "type": "string", "maxLength": 180 },
+        "speechRate": { "type": "number", "minimum": 0.75, "maximum": 1.3 },
+        "musicEnabled": { "type": "boolean" },
+        "musicVolume": { "type": "number", "minimum": 0, "maximum": 1 },
+        "autoDucking": { "type": "boolean" },
+        "dailySound": {
+          "type": "string",
+          "enum": ["daily_scripture.wav", "fellowship_schedule.wav", "gentle_bell.wav"]
+        },
+        "fellowshipSound": {
+          "type": "string",
+          "enum": ["daily_scripture.wav", "fellowship_schedule.wav", "gentle_bell.wav"]
+        },
+        "lineSpacing": {
+          "type": "string",
+          "enum": ["compact", "comfortable", "relaxed"]
+        },
+        "reducedMotion": { "type": "boolean" },
+        "lessPopups": { "type": "boolean" },
+        "gamesEnabled": { "type": "boolean" },
+        "backgroundSync": { "type": "boolean" },
+        "wifiOnlyAudio": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "narrationEnabled",
+        "preferredVoiceURI",
+        "speechRate",
+        "musicEnabled",
+        "musicVolume",
+        "autoDucking",
+        "dailySound",
+        "fellowshipSound",
+        "lineSpacing",
+        "reducedMotion",
+        "lessPopups",
+        "gamesEnabled",
+        "backgroundSync",
+        "wifiOnlyAudio",
+        "updatedAt"
+      ]
+    },
+    "UserFaithGrowth": {
+      "title": "UserFaithGrowth",
+      "description": "Non-monetary faith-growth progress (study tokens, unlocked Scripture cards, randomized Bible quiz scores, and progressive milestone badges) strictly owned by a single Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "tokens": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "unlockedCardIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 60 },
+          "maxItems": 100
+        },
+        "quizBestScore": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "quizCompletedIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 60 },
+          "maxItems": 200
+        },
+        "completedPlansCount": { "type": "integer", "minimum": 0, "maximum": 500 },
+        "unlockedBadgeIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 60 },
+          "maxItems": 100
+        },
+        "notesMilestoneMax": { "type": "integer", "minimum": 0, "maximum": 50000 },
+        "highlightsMilestoneMax": { "type": "integer", "minimum": 0, "maximum": 50000 },
+        "verseOrderCompletedIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 60 },
+          "maxItems": 100
+        },
+        "memoryBestMoves": { "type": "integer", "minimum": 0, "maximum": 500 },
+        "memoryWins": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tokens",
+        "unlockedCardIds",
+        "quizBestScore",
+        "quizCompletedIds",
+        "completedPlansCount",
+        "unlockedBadgeIds",
+        "notesMilestoneMax",
+        "highlightsMilestoneMax",
+        "verseOrderCompletedIds",
+        "memoryBestMoves",
+        "memoryWins",
+        "updatedAt"
+      ]
+    },
+    "LeaderQuote": {
+      "title": "LeaderQuote",
+      "description": "Joel Mugalya visual quote card metadata managed strictly by admins. Defaults to 'admin_only' (hidden from members) until explicitly switched to 'published'.",
+      "type": "object",
+      "properties": {
+        "author": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "quoteText": { "type": "string", "minLength": 2, "maxLength": 1200 },
+        "highlightWords": { "type": "string", "maxLength": 160 },
+        "reference": { "type": "string", "maxLength": 120 },
+        "dateLabel": { "type": "string", "maxLength": 60 },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 32 },
+          "maxItems": 12
+        },
+        "aspectRatio": { "type": "string", "enum": ["2:3", "4:5", "1:1", "9:16"] },
+        "status": { "type": "string", "enum": ["draft", "admin_only", "published"] },
+        "sourceType": { "type": "string", "enum": ["photo", "text"] },
+        "version": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "isDeleted": { "type": "boolean" },
+        "deletedAtIso": { "type": "string", "maxLength": 40 },
+        "storageOriginalPath": { "type": "string", "maxLength": 240 },
+        "storageNormalizedPath": { "type": "string", "maxLength": 240 },
+        "thumbnailUrl": { "type": "string", "maxLength": 160000 },
+        "createdBy": { "type": "string", "maxLength": 254 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "author",
+        "quoteText",
+        "highlightWords",
+        "reference",
+        "dateLabel",
+        "tags",
+        "aspectRatio",
+        "status",
+        "sourceType",
+        "version",
+        "isDeleted",
+        "deletedAtIso",
+        "storageOriginalPath",
+        "storageNormalizedPath",
+        "thumbnailUrl",
+        "createdBy",
+        "updatedAt"
+      ]
+    },
+    "LeaderQuoteVersion": {
+      "title": "LeaderQuoteVersion",
+      "description": "Immutable admin-only version history snapshot for a LeaderQuote record.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "quoteText": { "type": "string", "minLength": 2, "maxLength": 1200 },
+        "author": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "reference": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["draft", "admin_only", "published"] },
+        "aspectRatio": { "type": "string", "enum": ["2:3", "4:5", "1:1", "9:16"] },
+        "changeNote": { "type": "string", "maxLength": 280 },
+        "savedBy": { "type": "string", "maxLength": 254 },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "version",
+        "quoteText",
+        "author",
+        "reference",
+        "status",
+        "aspectRatio",
+        "changeNote",
+        "savedBy",
+        "savedAt"
+      ]
     }
   },
   "firestore": {
@@ -679,6 +850,30 @@
         "$ref": "#/entities/UserProfile"
       },
       "description": "Private member profile info (display name, email, optional phone) strictly readable and writable only by the owning authenticated user."
+    },
+    "/users/{userId}/appPrefs/{prefsId}": {
+      "schema": {
+        "$ref": "#/entities/UserAppPrefs"
+      },
+      "description": "Private synced app preferences strictly readable and writable only by the owning authenticated user."
+    },
+    "/users/{userId}/faithGrowth/{growthId}": {
+      "schema": {
+        "$ref": "#/entities/UserFaithGrowth"
+      },
+      "description": "Private non-monetary faith-growth tokens, collectible Scripture cards, Bible-only quiz scores, and progressive study milestone badges strictly readable and writable only by the owning authenticated user."
+    },
+    "/leaderQuotes/{quoteId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderQuote"
+      },
+      "description": "Quotes by Joel Mugalya vault. All drafts, admin_only records, and soft-deleted items are strictly admin-only. Members may read ONLY items explicitly marked status='published' and isDeleted=false."
+    },
+    "/leaderQuotes/{quoteId}/versions/{versionId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderQuoteVersion"
+      },
+      "description": "Version snapshots for LeaderQuote edits. Strictly admin-only for all reads and writes."
     }
   }
 }

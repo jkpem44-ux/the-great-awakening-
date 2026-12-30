@@ -229,6 +229,19 @@ export const FONT_SIZE_CLASSES: Record<BibleFontSize, string> = {
   xl: 'text-[21.5px] leading-[1.92]',
 };
 
+export const FONT_SIZE_ONLY_CLASSES: Record<BibleFontSize, string> = {
+  sm: 'text-[15.5px]',
+  md: 'text-[17px]',
+  lg: 'text-[19px]',
+  xl: 'text-[21.5px]',
+};
+
+export const LINE_SPACING_CLASSES: Record<'compact' | 'comfortable' | 'relaxed', string> = {
+  compact: 'leading-[1.52]',
+  comfortable: 'leading-[1.85]',
+  relaxed: 'leading-[2.15]',
+};
+
 export function getHighlightMeta(color: HighlightColor | undefined): HighlightOption | null {
   return HIGHLIGHT_OPTIONS.find((item) => item.id === color) ?? null;
 }
