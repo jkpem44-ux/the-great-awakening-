@@ -1,11 +1,11 @@
 import { Capacitor } from '@capacitor/core';
-import { FELLOWSHIP_META } from '../data/fellowshipData';
 
-const GITHUB_LATEST_RELEASE_API =
-  'https://api.github.com/repos/jkpem44-ux/the-great-awakening-/releases/latest';
+const LIVE_VERSION_URL = 'https://the-great-awakening.fellowship-c.workers.dev/version.json';
 const DISMISSED_VERSION_KEY = 'ga_dismissed_apk_version_v1';
+const LAST_LIVE_SYNC_KEY = 'ga_last_live_sync_at_v1';
+export const LIVE_CONTENT_REFRESH_EVENT = 'ga-live-content-refresh';
 
-// Populated automatically by GitHub Actions as "1.<run_number>" inside every APK build.
+// Populated automatically by Vite / GitHub Actions as "1.<run_number>".
 export const CURRENT_APP_VERSION =
   String(
     (import.meta.env as Record<string, string | undefined>).VITE_APP_VERSION ?? ''
@@ -18,6 +18,7 @@ export interface AppUpdateInfo {
   downloadUrl: string;
   publishedAt: string | null;
   checkedAt: number;
+  mode?: 'live-refresh' | 'up-to-date';
 }
 
 export function isApkUpdateSupported(): boolean {
@@ -69,86 +70,112 @@ export function isVersionNewer(latest: string, current: string): boolean {
   return false;
 }
 
-function extractVersionFromReleaseText(...candidates: Array<string | undefined>): string | null {
-  for (const text of candidates) {
-    if (!text) continue;
-    const match = text.match(/\bv?(\d+\.\d+(?:\.\d+)?)\b/);
-    if (match) return match[1];
+export function triggerLiveContentRefresh(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_LIVE_SYNC_KEY, String(Date.now()));
+    window.dispatchEvent(new CustomEvent(LIVE_CONTENT_REFRESH_EVENT));
+  } catch {
+    // non-fatal
   }
-  return null;
 }
 
+export function subscribeLiveContentRefresh(cb: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => cb();
+  window.addEventListener(LIVE_CONTENT_REFRESH_EVENT, handler);
+  return () => window.removeEventListener(LIVE_CONTENT_REFRESH_EVENT, handler);
+}
+
+/**
+ * Checks for seamless in-app / web updates without ever prompting Android users
+ * to open a browser and re-download an APK.
+ * - On Web / PWA: checks service worker + /version.json and triggers silent auto-update.
+ * - On Native Android: refreshes live Fellowship content online and checks remote version.json.
+ */
 export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
-  // Website & iPhone Safari PWA auto-update via service worker — never nag them with an APK banner!
-  if (!isApkUpdateSupported()) {
-    // Proactively ask the service worker to check for a fresh web bundle instead
+  const now = Date.now();
+  const isNative = isApkUpdateSupported();
+
+  // Always signal live content refresh (e.g., approved testimonies & daily data) when online
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    triggerLiveContentRefresh();
+  }
+
+  // Web / PWA: let the Service Worker auto-update cleanly in the background
+  if (!isNative) {
+    let swHasWaiting = false;
     try {
       const reg = await navigator.serviceWorker?.getRegistration();
-      await reg?.update();
+      if (reg) {
+        await reg.update();
+        swHasWaiting = Boolean(reg.waiting);
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+      }
     } catch {
       // non-fatal
     }
+
+    let latestVersion: string | null = CURRENT_APP_VERSION;
+    let builtAt: string | null = null;
+    try {
+      const res = await fetch(`/version.json?t=${now}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { version?: string; builtAt?: string };
+        if (data.version) latestVersion = data.version;
+        if (data.builtAt) builtAt = data.builtAt;
+      }
+    } catch {
+      // Offline or dev server without version.json
+    }
+
+    const newer = Boolean(
+      latestVersion && isVersionNewer(latestVersion, CURRENT_APP_VERSION)
+    );
+
     return {
-      hasUpdate: false,
+      hasUpdate: swHasWaiting || newer,
       currentVersion: CURRENT_APP_VERSION,
-      latestVersion: CURRENT_APP_VERSION,
-      downloadUrl: FELLOWSHIP_META.androidApkUrl,
-      publishedAt: null,
-      checkedAt: Date.now(),
+      latestVersion,
+      downloadUrl: '',
+      publishedAt: builtAt,
+      checkedAt: now,
+      mode: swHasWaiting || newer ? 'live-refresh' : 'up-to-date',
     };
   }
 
+  // Native Android: NEVER prompt browser APK re-downloads!
+  // Silently check remote version manifest and sync live online content inside the app.
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 7000);
+  const timeout = window.setTimeout(() => controller.abort(), 5000);
+  let latestVersion: string | null = CURRENT_APP_VERSION;
+  let builtAt: string | null = null;
 
   try {
-    const response = await fetch(GITHUB_LATEST_RELEASE_API, {
-      headers: { Accept: 'application/vnd.github+json' },
+    const res = await fetch(`${LIVE_VERSION_URL}?t=${now}`, {
       cache: 'no-store',
       signal: controller.signal,
     });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+    if (res.ok) {
+      const data = (await res.json()) as { version?: string; builtAt?: string };
+      if (data.version) latestVersion = data.version;
+      if (data.builtAt) builtAt = data.builtAt;
     }
-
-    const data = (await response.json()) as {
-      name?: string;
-      tag_name?: string;
-      published_at?: string;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
-    };
-
-    const apkAsset = data.assets?.find((a) =>
-      (a.name ?? '').toLowerCase().endsWith('.apk')
-    );
-    const downloadUrl = apkAsset?.browser_download_url || FELLOWSHIP_META.androidApkUrl;
-    const latestVersion = extractVersionFromReleaseText(data.name, data.tag_name);
-    const dismissed = getDismissedApkVersion();
-
-    // Only notify if strictly newer than installed APK AND user hasn't already dismissed this exact release
-    const isActuallyNewer = latestVersion
-      ? isVersionNewer(latestVersion, CURRENT_APP_VERSION)
-      : false;
-    const notDismissed = !dismissed || (latestVersion ? isVersionNewer(latestVersion, dismissed) : false);
-
-    // If user is already on the latest or newer version, clear stale dismissal record cleanly
-    if (latestVersion && !isActuallyNewer && dismissed) {
-      try {
-        window.localStorage.removeItem(DISMISSED_VERSION_KEY);
-      } catch {
-        // ignore
-      }
-    }
-
-    return {
-      hasUpdate: isActuallyNewer && notDismissed,
-      currentVersion: CURRENT_APP_VERSION,
-      latestVersion,
-      downloadUrl,
-      publishedAt: data.published_at ?? null,
-      checkedAt: Date.now(),
-    };
+  } catch {
+    // Graceful when offline or CORS-restricted
   } finally {
     window.clearTimeout(timeout);
   }
+
+  return {
+    hasUpdate: false,
+    currentVersion: CURRENT_APP_VERSION,
+    latestVersion,
+    downloadUrl: '',
+    publishedAt: builtAt,
+    checkedAt: now,
+    mode: 'up-to-date',
+  };
 }

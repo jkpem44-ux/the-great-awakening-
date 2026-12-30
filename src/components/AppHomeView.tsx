@@ -210,7 +210,7 @@ export function AppHomeView({
     }
   };
 
-  // Check GitHub Releases immediately on open, focus, return to app, or reconnect so updates show right away
+  // Check live updates immediately on open, focus, return from background, or reconnect
   useEffect(() => {
     let lastCheckedAt = 0;
     const maybeCheck = () => {
@@ -228,12 +228,38 @@ export function AppHomeView({
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', maybeCheck);
     window.addEventListener('online', maybeCheck);
+
+    let removeResume: (() => void) | null = null;
+    let active = true;
+    if (nativeApk) {
+      void import('@capacitor/app')
+        .then(({ App: CapApp }) =>
+          CapApp.addListener('resume', () => {
+            maybeCheck();
+            void syncNotificationsIfEnabled();
+            void rescheduleStreakReminder();
+          })
+        )
+        .then((handle) => {
+          if (active) {
+            removeResume = () => void handle.remove();
+          } else {
+            void handle.remove();
+          }
+        })
+        .catch(() => {
+          // non-fatal
+        });
+    }
+
     return () => {
+      active = false;
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', maybeCheck);
       window.removeEventListener('online', maybeCheck);
+      removeResume?.();
     };
-  }, []);
+  }, [nativeApk]);
 
   // Prompt notification permission right away on launch, refresh reminders, and record visit
   useEffect(() => {
@@ -568,8 +594,8 @@ export function AppHomeView({
           </section>
         )}
 
-        {/* Live Update Notification Banner (native Android APK only; disappears once updated or dismissed) */}
-        {updateInfo?.hasUpdate && !updateBannerDismissed && (
+        {/* Live In-App Refresh Banner (web/PWA only; Android refreshes live content silently with no APK download) */}
+        {!nativeApk && updateInfo?.hasUpdate && !updateBannerDismissed && (
           <AppUpdateBanner
             updateInfo={updateInfo}
             onDismiss={() => {
@@ -860,74 +886,76 @@ export function AppHomeView({
           </div>
         </section>
 
-        {/* 5b. Quotes by Joel Mugalya (dedicated photo-card gallery shelf) */}
-        <section
-          aria-labelledby="leader-quotes-heading"
-          className="rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] p-5 space-y-3.5 shadow-[0_6px_18px_rgba(28,25,23,0.04)]"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-9 h-9 rounded-full bg-[#1C1917] text-[#EED486] border border-[#D4AF37]/50 flex items-center justify-center shrink-0">
-                <Quote className="w-4 h-4" />
-              </span>
-              <div className="min-w-0">
-                <h2
-                  id="leader-quotes-heading"
-                  className="font-display text-base tracking-[0.03em] text-[#1C1917] truncate"
-                >
-                  Quotes by Joel Mugalya
-                </h2>
-                <p className="text-[11px] text-[#6B6257]">Official visual quote cards</p>
+        {/* 5b. Quotes by Joel Mugalya (admin-only dedicated photo-card gallery shelf) */}
+        {isAdmin && (
+          <section
+            aria-labelledby="leader-quotes-heading"
+            className="rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] p-5 space-y-3.5 shadow-[0_6px_18px_rgba(28,25,23,0.04)]"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-full bg-[#1C1917] text-[#EED486] border border-[#D4AF37]/50 flex items-center justify-center shrink-0">
+                  <Quote className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <h2
+                    id="leader-quotes-heading"
+                    className="font-display text-base tracking-[0.03em] text-[#1C1917] truncate"
+                  >
+                    Quotes by Joel Mugalya
+                  </h2>
+                  <p className="text-[11px] text-[#6B6257]">Admin-only visual quote cards</p>
+                </div>
               </div>
+              {LEADER_QUOTES.length > 0 && (
+                <span className="text-xs font-medium text-[#7F5E10] tabular-nums shrink-0">
+                  {LEADER_QUOTES.length} {LEADER_QUOTES.length === 1 ? 'card' : 'cards'}
+                </span>
+              )}
             </div>
-            {LEADER_QUOTES.length > 0 && (
-              <span className="text-xs font-medium text-[#7F5E10] tabular-nums shrink-0">
-                {LEADER_QUOTES.length} {LEADER_QUOTES.length === 1 ? 'card' : 'cards'}
-              </span>
-            )}
-          </div>
 
-          {LEADER_QUOTES.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {LEADER_QUOTES.map((card) => (
-                <article
-                  key={card.id}
-                  className="relative rounded-xl overflow-hidden border border-[#D4AF37]/45 bg-[#0C0B08] text-[#FAF5E9] aspect-[4/5] flex flex-col justify-end p-4"
-                >
-                  <img
-                    src={card.imageUrl}
-                    alt={card.attribution}
-                    className="absolute inset-0 w-full h-full object-cover opacity-55"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-t from-[#070705] via-[#070705]/65 to-transparent"
-                  />
-                  <div className="relative space-y-2">
-                    <p className="font-serif italic text-sm leading-relaxed text-[#FAF5E9]">
-                      “{card.quote}”
-                    </p>
-                    <p className="text-[11px] tracking-[0.12em] uppercase text-[#EED486]">
-                      — {card.attribution}
-                    </p>
-                  </div>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-xl bg-[#F8F3E9] border border-dashed border-[#D4AF37]/50 px-4 py-4 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-[#1C1917]">
-                  Photo quote cards gallery ready
-                </p>
-                <p className="text-[11px] text-[#6B6257] leading-relaxed">
-                  Uploaded photos will appear here as framed “Quotes by Joel Mugalya” cards.
-                </p>
+            {LEADER_QUOTES.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {LEADER_QUOTES.map((card) => (
+                  <article
+                    key={card.id}
+                    className="relative rounded-xl overflow-hidden border border-[#D4AF37]/45 bg-[#0C0B08] text-[#FAF5E9] aspect-[4/5] flex flex-col justify-end p-4"
+                  >
+                    <img
+                      src={card.imageUrl}
+                      alt={card.attribution}
+                      className="absolute inset-0 w-full h-full object-cover opacity-55"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-[#070705] via-[#070705]/65 to-transparent"
+                    />
+                    <div className="relative space-y-2">
+                      <p className="font-serif italic text-sm leading-relaxed text-[#FAF5E9]">
+                        “{card.quote}”
+                      </p>
+                      <p className="text-[11px] tracking-[0.12em] uppercase text-[#EED486]">
+                        — {card.attribution}
+                      </p>
+                    </div>
+                  </article>
+                ))}
               </div>
-              <span className="shrink-0 text-[11px] font-medium text-[#8A6510]">Soon</span>
-            </div>
-          )}
-        </section>
+            ) : (
+              <div className="rounded-xl bg-[#F8F3E9] border border-dashed border-[#D4AF37]/50 px-4 py-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[#1C1917]">
+                    Photo quote cards gallery ready
+                  </p>
+                  <p className="text-[11px] text-[#6B6257] leading-relaxed">
+                    Uploaded photos will appear here as framed “Quotes by Joel Mugalya” cards.
+                  </p>
+                </div>
+                <span className="shrink-0 text-[11px] font-medium text-[#8A6510]">Soon</span>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* 6. Admin Quick Shortcuts (only shown to signed-in admins) */}
         {isAdmin && (
@@ -1058,14 +1086,16 @@ export function AppHomeView({
                         : 'Check Updates'}
             </span>
           </button>
-          <button
-            type="button"
-            onClick={onSwitchToWebsiteView}
-            className="inline-flex items-center gap-1 hover:text-[#7F5E10] transition-colors cursor-pointer"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            <span>Full Website View</span>
-          </button>
+          {!nativeApk && (
+            <button
+              type="button"
+              onClick={onSwitchToWebsiteView}
+              className="inline-flex items-center gap-1 hover:text-[#7F5E10] transition-colors cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>Full Website View</span>
+            </button>
+          )}
         </div>
       </footer>
 

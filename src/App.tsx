@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowRight,
@@ -36,7 +37,11 @@ import { AppHomeView, type AppSheetId } from './components/AppHomeView';
 import { AppSettingsModal } from './components/AppSettingsModal';
 import { WebsiteEditorialModal } from './components/WebsiteEditorialModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
-import { checkForApkUpdate, type AppUpdateInfo } from './utils/appUpdates';
+import {
+  checkForApkUpdate,
+  subscribeLiveContentRefresh,
+  type AppUpdateInfo,
+} from './utils/appUpdates';
 import { getNextFellowshipStatus } from './utils/timezone';
 import { auth } from './lib/firebase';
 import {
@@ -129,9 +134,21 @@ export default function App() {
     if (v === 'app' || v === 'web') return v;
     return 'auto';
   });
+  const isNativeAndroid = useMemo(() => {
+    try {
+      return Capacitor.isNativePlatform();
+    } catch {
+      return false;
+    }
+  }, []);
   const { isInstalled } = usePWAInstall();
-  const isAppExperience = viewOverride === 'app' || (viewOverride === 'auto' && isInstalled);
+  const isAppExperience =
+    isNativeAndroid || viewOverride === 'app' || (viewOverride === 'auto' && isInstalled);
   const [now, setNow] = useState<Date>(() => new Date());
+  const [exitHintVisible, setExitHintVisible] = useState(false);
+  const navStackRef = useRef<string[]>([]);
+  const lastBackExitRef = useRef<number>(0);
+  const exitHintTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
@@ -160,37 +177,59 @@ export default function App() {
     }
   }, []);
 
+  const getTodayDateKey = () => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
   useEffect(() => {
     if (!activeSeason || isSubPage) return;
-    const storageKey = `ga_season_seen_${activeSeason.yearKey}`;
+    const todayKey = getTodayDateKey();
+    const storageKey = 'ga_season_last_shown_date_v1';
     try {
-      if (window.sessionStorage.getItem(storageKey) === '1') return;
-      const timer = window.setTimeout(() => {
-        setSeasonModalOpen(true);
-      }, 450);
-      return () => window.clearTimeout(timer);
+      if (window.localStorage.getItem(storageKey) === todayKey) return;
     } catch {
-      const timer = window.setTimeout(() => {
-        setSeasonModalOpen(true);
-      }, 450);
-      return () => window.clearTimeout(timer);
+      // ignore storage read error
     }
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(storageKey, todayKey);
+      } catch {
+        // ignore storage write error
+      }
+      setSeasonModalOpen(true);
+    }, 450);
+    return () => window.clearTimeout(timer);
   }, [activeSeason, isSubPage]);
 
   const handleCloseSeasonModal = useCallback(() => {
     setSeasonModalOpen(false);
-    if (!activeSeason) return;
     try {
-      window.sessionStorage.setItem(`ga_season_seen_${activeSeason.yearKey}`, '1');
+      window.localStorage.setItem('ga_season_last_shown_date_v1', getTodayDateKey());
     } catch {
       // ignore storage errors
     }
-  }, [activeSeason]);
+  }, []);
+
+  const prevHashRef = useRef<string>(typeof window !== 'undefined' ? window.location.hash : '');
 
   useEffect(() => {
     const syncRoute = () => {
-      setActiveHash(window.location.hash);
-      if (window.location.hash === '#admin') {
+      const next = window.location.hash || '';
+      const prev = prevHashRef.current || '';
+      if (next !== prev && next !== '#admin' && prev !== '#admin') {
+        const stack = navStackRef.current;
+        if (stack[stack.length - 1] !== prev) {
+          stack.push(prev);
+          if (stack.length > 30) stack.shift();
+        }
+      }
+      prevHashRef.current = next;
+      setActiveHash(next);
+      if (next === '#admin') {
         setAdminOpen(true);
       }
     };
@@ -238,19 +277,152 @@ export default function App() {
     }
   }, []);
 
-  const navigateToHash = (hash: string) => {
-    window.location.hash = hash;
-    setActiveHash(hash.startsWith('#') ? hash : `#${hash}`);
+  const navigateToHash = useCallback((hash: string) => {
+    const normalized = hash.startsWith('#') ? hash : `#${hash}`;
+    const current = window.location.hash || '';
+    if (current !== normalized) {
+      const stack = navStackRef.current;
+      if (stack[stack.length - 1] !== current) {
+        stack.push(current);
+        if (stack.length > 30) stack.shift();
+      }
+    }
+    prevHashRef.current = normalized;
+    window.location.hash = normalized;
+    setActiveHash(normalized);
     window.scrollTo({ top: 0, behavior: 'auto' });
-  };
+  }, []);
 
-  const navigateHome = () => {
+  const navigateHome = useCallback(() => {
+    navStackRef.current = [];
+    prevHashRef.current = '';
     if (window.location.hash) {
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
     }
     setActiveHash('');
     window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const navigateBack = useCallback(() => {
+    const prev = navStackRef.current.pop();
+    if (prev !== undefined && prev !== '') {
+      prevHashRef.current = prev;
+      window.history.replaceState(null, '', prev);
+      setActiveHash(prev);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
+    prevHashRef.current = '';
+    if (window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    setActiveHash('');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const backStateRef = useRef({
+    adminOpen,
+    settingsOpen,
+    pdfOpen,
+    seasonModalOpen,
+    drawerOpen,
+    appSheet,
+    webModal,
+    activeHash,
+    closeAdminModal,
+    handleCloseSeasonModal,
+    navigateBack,
+  });
+  backStateRef.current = {
+    adminOpen,
+    settingsOpen,
+    pdfOpen,
+    seasonModalOpen,
+    drawerOpen,
+    appSheet,
+    webModal,
+    activeHash,
+    closeAdminModal,
+    handleCloseSeasonModal,
+    navigateBack,
   };
+
+  // Android hardware / system Back button: close overlays, walk history stack, exit only from root Home
+  useEffect(() => {
+    if (!isNativeAndroid) return;
+    let active = true;
+    let removeListener: (() => void) | null = null;
+
+    void import('@capacitor/app')
+      .then(({ App: CapApp }) =>
+        CapApp.addListener('backButton', () => {
+          const s = backStateRef.current;
+          if (s.adminOpen) {
+            s.closeAdminModal();
+            return;
+          }
+          if (s.settingsOpen) {
+            setSettingsOpen(false);
+            return;
+          }
+          if (s.pdfOpen) {
+            setPdfOpen(false);
+            return;
+          }
+          if (s.seasonModalOpen) {
+            s.handleCloseSeasonModal();
+            return;
+          }
+          if (s.drawerOpen) {
+            setDrawerOpen(false);
+            return;
+          }
+          if (s.appSheet) {
+            setAppSheet(null);
+            return;
+          }
+          if (s.webModal) {
+            setWebModal(null);
+            return;
+          }
+          if (navStackRef.current.length > 0 || (s.activeHash && s.activeHash !== '#top')) {
+            s.navigateBack();
+            return;
+          }
+
+          // Already at root Home with no open overlays or prior history
+          const nowMs = Date.now();
+          if (nowMs - lastBackExitRef.current < 2500) {
+            void CapApp.exitApp();
+            return;
+          }
+          lastBackExitRef.current = nowMs;
+          setExitHintVisible(true);
+          if (exitHintTimerRef.current !== null) {
+            window.clearTimeout(exitHintTimerRef.current);
+          }
+          exitHintTimerRef.current = window.setTimeout(() => setExitHintVisible(false), 2400);
+        })
+      )
+      .then((handle) => {
+        if (active) {
+          removeListener = () => void handle.remove();
+        } else {
+          void handle.remove();
+        }
+      })
+      .catch(() => {
+        // non-fatal
+      });
+
+    return () => {
+      active = false;
+      removeListener?.();
+      if (exitHintTimerRef.current !== null) {
+        window.clearTimeout(exitHintTimerRef.current);
+      }
+    };
+  }, [isNativeAndroid]);
 
   const openShareTestimonyPage = () => {
     setTestimonyPrefill(null);
@@ -259,6 +431,11 @@ export default function App() {
 
   const closeShareTestimonyPage = () => {
     setTestimonyPrefill(null);
+    if (navStackRef.current.length > 0) {
+      navigateBack();
+      return;
+    }
+    prevHashRef.current = '#testimonies';
     if (window.location.hash === '#share-testimony') {
       window.history.replaceState(null, '', '#testimonies');
     }
@@ -291,8 +468,14 @@ export default function App() {
     const handleOnline = () => {
       void loadApprovedTestimonies();
     };
+    const unsubscribeRefresh = subscribeLiveContentRefresh(() => {
+      void loadApprovedTestimonies();
+    });
     window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      unsubscribeRefresh();
+    };
   }, [loadApprovedTestimonies]);
 
   const handleDownloadPdf = async () => {
@@ -366,7 +549,7 @@ export default function App() {
       <Suspense fallback={<RouteLoadingFallback />}>
         <DailyScripturePage
           isAdmin={isAdmin}
-          onBack={navigateHome}
+          onBack={navigateBack}
           onOpenPrayerRequest={() => navigateToHash('#prayer-request')}
           onOpenBible={(ref) => navigateToHash(`#bible?ref=${encodeURIComponent(ref)}`)}
         />
@@ -386,7 +569,7 @@ export default function App() {
         <BibleReaderPage
           initialRef={bibleInitialRef}
           authUser={authUser}
-          onBack={navigateHome}
+          onBack={navigateBack}
           onShareAsTestimony={(prefill) => {
             setTestimonyPrefill(prefill);
             navigateToHash('#share-testimony');
@@ -407,7 +590,7 @@ export default function App() {
       <Suspense fallback={<RouteLoadingFallback />}>
         <PrayerRequestPage
           authUser={authUser}
-          onBack={navigateHome}
+          onBack={navigateBack}
           onOpenDailyScripture={() => navigateToHash('#daily-scripture')}
           onShareAsTestimony={(prefill) => {
             setTestimonyPrefill(prefill);
@@ -430,7 +613,7 @@ export default function App() {
         <DevotionsPage
           authUser={authUser}
           isAdmin={isAdmin}
-          onBack={navigateHome}
+          onBack={navigateBack}
           onOpenAdmin={() => setAdminOpen(true)}
         />
         <AdminModal
@@ -519,6 +702,15 @@ export default function App() {
           />
         </Suspense>
         <OfflineIndicator />
+        {exitHintVisible && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-[#0B0A08]/95 border border-[#D4AF37]/50 text-[#FAF5E9] text-xs tracking-[0.04em] shadow-xl pointer-events-none whitespace-nowrap"
+          >
+            Press back again to exit
+          </div>
+        )}
         <MobileBottomNav
           activeHash={activeHash}
           drawerOpen={drawerOpen}

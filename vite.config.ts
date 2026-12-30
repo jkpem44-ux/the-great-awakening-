@@ -18,6 +18,8 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'daily_scripture.wav',
+          'fellowship_schedule.wav',
         ],
         manifest: {
           id: '/',
@@ -110,6 +112,16 @@ export default defineConfig(() => {
                 cacheableResponse: {statuses: [0, 200]},
               },
             },
+            {
+              // Keep custom gentle notification chimes available offline
+              urlPattern: /\.(?:wav|mp3)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'fellowship-sounds-cache',
+                expiration: {maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365},
+                cacheableResponse: {statuses: [0, 200]},
+              },
+            },
           ],
         },
         devOptions: {
@@ -117,9 +129,8 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets into dist/ and writes dist/version.json for seamless
+      // live update detection without browser APK re-downloads.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -132,6 +143,14 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          if (fs.existsSync(distDir)) {
+            const appVersion = String(process.env.VITE_APP_VERSION || '').trim() || '1.0';
+            fs.writeFileSync(
+              path.join(distDir, 'version.json'),
+              JSON.stringify({version: appVersion, builtAt: new Date().toISOString()}),
+              'utf-8'
+            );
           }
         },
       },

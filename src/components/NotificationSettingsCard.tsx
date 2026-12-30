@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, BellRing, Check, Clock, Loader2, Minus, Plus } from 'lucide-react';
+import { Bell, BellRing, Check, Clock, Loader2, Minus, Plus, X } from 'lucide-react';
 import {
   applyNotificationPrefs,
   formatTime12Hour,
@@ -35,7 +35,9 @@ export function NotificationSettingsCard() {
   const [syncing, setSyncing] = useState(false);
   const [testing, setTesting] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [toastPreview, setToastPreview] = useState<{ title: string; body: string } | null>(null);
   const timeDebounceRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const prefsRef = useRef<NotificationPrefs>(prefs);
   prefsRef.current = prefs;
   const native = isNativeNotificationPlatform();
@@ -50,6 +52,9 @@ export function NotificationSettingsCard() {
     return () => {
       if (timeDebounceRef.current !== null) {
         window.clearTimeout(timeDebounceRef.current);
+      }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
       }
     };
   }, []);
@@ -115,11 +120,18 @@ export function NotificationSettingsCard() {
     }
   };
 
-  const handleTest = async () => {
+  const handleTest = async (kind: 'daily' | 'fellowship' = 'daily') => {
     setTesting(true);
     setStatus(null);
-    const result = await sendTestNotification();
+    const result = await sendTestNotification(kind);
     setStatus({ ok: result.ok, text: result.message });
+    if (result.previewTitle && result.previewBody && (result.mode === 'toast' || !result.ok)) {
+      setToastPreview({ title: result.previewTitle, body: result.previewBody });
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => setToastPreview(null), 5000);
+    }
     setTesting(false);
   };
 
@@ -293,6 +305,30 @@ export function NotificationSettingsCard() {
           </span>
         </button>
       </div>
+
+      {toastPreview && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl bg-[#0D0B07] border border-[#D4AF37]/55 text-[#FAF5E9] px-3.5 py-3 shadow-lg flex items-start gap-2.5"
+        >
+          <span className="w-8 h-8 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/50 flex items-center justify-center shrink-0 mt-0.5">
+            <BellRing className="w-4 h-4 text-[#EED486]" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-[#EED486] truncate">{toastPreview.title}</p>
+            <p className="mt-0.5 text-xs text-[#EAE2D3] leading-relaxed">{toastPreview.body}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToastPreview(null)}
+            aria-label="Dismiss notification preview"
+            className="p-1 text-[#B9B09E] hover:text-white cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {status && (
         <p

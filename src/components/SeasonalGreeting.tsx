@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Download, ImageDown, Loader2, X } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import type { ActiveSeason, SeasonMotif } from '../utils/seasonalTheme';
@@ -6,6 +7,25 @@ import {
   downloadNewYearCard,
   shareOrDownloadNewYearCard,
 } from '../utils/renderNewYearCard';
+
+function isMobileOrNativeDevice(): boolean {
+  try {
+    if (Capacitor.isNativePlatform()) return true;
+  } catch {
+    // ignore
+  }
+  if (typeof navigator === 'undefined') return true;
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(ua)) return true;
+  if (
+    typeof window !== 'undefined' &&
+    navigator.maxTouchPoints > 1 &&
+    window.innerWidth < 1024
+  ) {
+    return true;
+  }
+  return false;
+}
 
 const OFFICIAL_SITE_URL = 'https://the-great-awakening.fellowship-c.workers.dev/';
 
@@ -120,6 +140,8 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
   const [saveBusy, setSaveBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [iosPreview, setIosPreview] = useState<{ url: string; filename: string } | null>(null);
+  const isMobileDevice = useMemo(() => isMobileOrNativeDevice(), []);
+  const saveButtonLabel = isMobileDevice ? 'Save to Phone' : 'Save to Computer';
 
   const siteUrl = useMemo(() => {
     if (
@@ -193,7 +215,9 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
       if (result.mode === 'preview' && result.url) {
         setIosPreview({ url: result.url, filename: result.filename });
       } else {
-        setFeedback('Saved to your Gallery / Downloads');
+        setFeedback(
+          isMobileDevice ? 'Saved to your Gallery / Downloads' : 'Saved to your Downloads'
+        );
         window.setTimeout(() => setFeedback(null), 3000);
       }
     } catch {
@@ -355,7 +379,7 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
                     ) : (
                       <Download className="w-3.5 h-3.5" />
                     )}
-                    {saveBusy ? 'Saving...' : 'Save to Phone'}
+                    {saveBusy ? 'Saving...' : saveButtonLabel}
                   </button>
                 </>
               )}

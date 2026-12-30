@@ -7,7 +7,10 @@ import { getNextFellowshipOccurrence } from './timezone';
 const PREFS_KEY = 'ga_notification_prefs_v1';
 const AUTO_PROMPTED_KEY = 'ga_notif_auto_prompted_v1';
 const PREFS_EVENT = 'ga-notification-prefs-updated';
-const CHANNEL_ID = 'ga_fellowship_reminders';
+export const DAILY_SCRIPTURE_CHANNEL_ID = 'daily_scripture';
+export const FELLOWSHIP_SCHEDULE_CHANNEL_ID = 'fellowship_schedule';
+export const DAILY_SCRIPTURE_SOUND = 'daily_scripture.wav';
+export const FELLOWSHIP_SCHEDULE_SOUND = 'fellowship_schedule.wav';
 const DAILY_IDS = [1001, 1002, 1003, 1004, 1005, 1006, 1007];
 const GATHERING_IDS = [
   2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015,
@@ -15,6 +18,20 @@ const GATHERING_IDS = [
 const STREAK_ID = 3001;
 const TEST_ID = 9001;
 const TWENTY_HOURS_MS = 20 * 60 * 60 * 1000;
+
+export function playNotificationChime(kind: 'daily' | 'fellowship' = 'daily'): void {
+  if (typeof window === 'undefined' || isNativeNotificationPlatform()) return;
+  try {
+    const src = kind === 'fellowship' ? `/${FELLOWSHIP_SCHEDULE_SOUND}` : `/${DAILY_SCRIPTURE_SOUND}`;
+    const audio = new Audio(src);
+    audio.volume = 0.6;
+    void audio.play().catch(() => {
+      // Autoplay may be restricted before user gesture
+    });
+  } catch {
+    // Non-fatal
+  }
+}
 
 export interface NotificationPrefs {
   dailyVerseEnabled: boolean;
@@ -128,19 +145,36 @@ export async function getNotificationPermissionState(): Promise<
   return Notification.permission;
 }
 
-async function ensureNativeChannel() {
+async function ensureNativeChannels() {
   const { LocalNotifications } = await import('@capacitor/local-notifications');
-  try {
-    await LocalNotifications.createChannel({
-      id: CHANNEL_ID,
-      name: 'GA Fellowship Reminders',
-      description: 'Daily Scripture and upcoming fellowship reminders',
-      importance: 4,
-      visibility: 1,
+  const channels = [
+    {
+      id: DAILY_SCRIPTURE_CHANNEL_ID,
+      name: 'Daily Scripture',
+      description: 'Gentle morning Daily Scripture alerts',
+      importance: 4 as const,
+      visibility: 1 as const,
       vibration: true,
-    });
-  } catch {
-    // Non-fatal on older Android / iOS
+      lights: true,
+      lightColor: '#D4AF37',
+    },
+    {
+      id: FELLOWSHIP_SCHEDULE_CHANNEL_ID,
+      name: 'Fellowship Schedule',
+      description: '30-minute reminders before fellowship gatherings',
+      importance: 4 as const,
+      visibility: 1 as const,
+      vibration: true,
+      lights: true,
+      lightColor: '#D4AF37',
+    },
+  ];
+  for (const ch of channels) {
+    try {
+      await LocalNotifications.createChannel(ch);
+    } catch {
+      // Non-fatal on older Android / iOS
+    }
   }
   return LocalNotifications;
 }
@@ -192,7 +226,7 @@ export async function applyNotificationPrefs(
   // ---------- Native Android APK (@capacitor/local-notifications) ----------
   if (isNativeNotificationPlatform()) {
     try {
-      const LocalNotifications = await ensureNativeChannel();
+      const LocalNotifications = await ensureNativeChannels();
 
       if (!anyEnabled) {
         saveNotificationPrefs(prefs);
@@ -232,9 +266,9 @@ export async function applyNotificationPrefs(
         id: number;
         title: string;
         body: string;
-        channelId: string;
+        sound: string;
         schedule: { at: Date; allowWhileIdle: boolean };
-        extra: { targetHash: string };
+        extra: { targetHash: string; channel: string };
       }> = [];
 
       if (prefs.dailyVerseEnabled) {
@@ -255,9 +289,9 @@ export async function applyNotificationPrefs(
             id: DAILY_IDS[offset],
             title: `Today's Scripture · ${scripture.verse.ref}`,
             body: truncateText(scripture.verse.text, 140),
-            channelId: CHANNEL_ID,
+            sound: DAILY_SCRIPTURE_SOUND,
             schedule: { at: target, allowWhileIdle: true },
-            extra: { targetHash: '#daily-scripture' },
+            extra: { targetHash: '#daily-scripture', channel: DAILY_SCRIPTURE_CHANNEL_ID },
           });
         }
       }
@@ -285,9 +319,9 @@ export async function applyNotificationPrefs(
                 hour: 'numeric',
                 minute: '2-digit',
               })} for prayer and the Word.`,
-              channelId: CHANNEL_ID,
+              sound: FELLOWSHIP_SCHEDULE_SOUND,
               schedule: { at: remindAt, allowWhileIdle: true },
-              extra: { targetHash: '#schedule' },
+              extra: { targetHash: '#schedule', channel: FELLOWSHIP_SCHEDULE_CHANNEL_ID },
             });
           }
         }
@@ -301,9 +335,9 @@ export async function applyNotificationPrefs(
           id: STREAK_ID,
           title: copy.title,
           body: copy.body,
-          channelId: CHANNEL_ID,
+          sound: DAILY_SCRIPTURE_SOUND,
           schedule: { at: remindAt, allowWhileIdle: true },
-          extra: { targetHash: '#daily-scripture' },
+          extra: { targetHash: '#daily-scripture', channel: DAILY_SCRIPTURE_CHANNEL_ID },
         });
       }
 
@@ -471,7 +505,7 @@ export async function rescheduleStreakReminder(): Promise<void> {
     const { LocalNotifications } = await import('@capacitor/local-notifications');
     const perm = await LocalNotifications.checkPermissions();
     if (perm.display !== 'granted') return;
-    await ensureNativeChannel();
+    await ensureNativeChannels();
     await LocalNotifications.cancel({ notifications: [{ id: STREAK_ID }] }).catch(() => {});
     const remindAt = new Date(Date.now() + TWENTY_HOURS_MS);
     const copy = buildStreakReminderMessage();
@@ -481,9 +515,9 @@ export async function rescheduleStreakReminder(): Promise<void> {
           id: STREAK_ID,
           title: copy.title,
           body: copy.body,
-          channelId: CHANNEL_ID,
+          sound: DAILY_SCRIPTURE_SOUND,
           schedule: { at: remindAt, allowWhileIdle: true },
-          extra: { targetHash: '#daily-scripture' },
+          extra: { targetHash: '#daily-scripture', channel: DAILY_SCRIPTURE_CHANNEL_ID },
         },
       ],
     });
@@ -505,15 +539,36 @@ export async function syncNotificationsIfEnabled(): Promise<void> {
   await applyNotificationPrefs(prefs, false);
 }
 
+export interface TestNotificationResult {
+  ok: boolean;
+  message: string;
+  mode?: 'native' | 'web' | 'toast';
+  previewTitle?: string;
+  previewBody?: string;
+}
+
 /**
- * Fires an immediate test notification so the user can confirm alerts work on their phone/browser.
+ * Fires an immediate test notification so the user can confirm alerts and custom sounds work.
+ * On Android, delivers immediately with foreground banner & custom chime (no AlarmManager delay).
+ * On web, tries Notification API / Service Worker and falls back gracefully to an in-app toast.
  */
-export async function sendTestNotification(): Promise<{ ok: boolean; message: string }> {
+export async function sendTestNotification(
+  kind: 'daily' | 'fellowship' = 'daily'
+): Promise<TestNotificationResult> {
   const scripture = getTodaysDailyScripture(new Date());
+  const isFellowship = kind === 'fellowship';
+  const title = isFellowship
+    ? `${FELLOWSHIP_META.appShortName} · Fellowship Alert`
+    : `${FELLOWSHIP_META.appShortName} · Test Alert`;
+  const body = isFellowship
+    ? 'Gentle fellowship chime ready! Reminders fire 30 minutes before gathering.'
+    : `Alerts are working! Today's verse: ${scripture.verse.ref}`;
+  const soundFile = isFellowship ? FELLOWSHIP_SCHEDULE_SOUND : DAILY_SCRIPTURE_SOUND;
+  const targetHash = isFellowship ? '#schedule' : '#daily-scripture';
 
   if (isNativeNotificationPlatform()) {
     try {
-      const LocalNotifications = await ensureNativeChannel();
+      const LocalNotifications = await ensureNativeChannels();
       let perm = await LocalNotifications.checkPermissions();
       if (perm.display !== 'granted') {
         perm = await LocalNotifications.requestPermissions();
@@ -521,69 +576,109 @@ export async function sendTestNotification(): Promise<{ ok: boolean; message: st
       if (perm.display !== 'granted') {
         return {
           ok: false,
+          mode: 'toast',
+          previewTitle: title,
+          previewBody: body,
           message:
             'Notifications are currently blocked. Allow them in Android Settings → Apps → GA Fellowship → Notifications.',
         };
       }
+      // Omit `schedule` so Capacitor calls notify() immediately instead of relying on AlarmManager.
+      // `foreground: true` ensures the heads-up banner appears right away while inside the app.
       await LocalNotifications.schedule({
         notifications: [
           {
-            id: TEST_ID,
-            title: `${FELLOWSHIP_META.appShortName} · Test Alert`,
-            body: `Alerts are working! Today's verse: ${scripture.verse.ref}`,
-            channelId: CHANNEL_ID,
-            schedule: { at: new Date(Date.now() + 1200), allowWhileIdle: true },
-            extra: { targetHash: '#daily-scripture' },
+            id: TEST_ID + (isFellowship ? 1 : 0),
+            title,
+            body,
+            sound: soundFile,
+            foreground: true,
+            autoCancel: true,
+            extra: {
+              targetHash,
+              channel: isFellowship ? FELLOWSHIP_SCHEDULE_CHANNEL_ID : DAILY_SCRIPTURE_CHANNEL_ID,
+            },
           },
         ],
       });
       return {
         ok: true,
-        message: 'Test alert sent! Check your notification bar in a second.',
+        mode: 'native',
+        previewTitle: title,
+        previewBody: body,
+        message: 'Test alert sent! Look at your notification bar.',
       };
     } catch {
       return {
         ok: false,
-        message: 'Could not send test notification right now.',
+        mode: 'toast',
+        previewTitle: title,
+        previewBody: body,
+        message: 'Could not trigger Android notification right now. Please check app permissions.',
       };
     }
   }
 
+  // Web / PWA: play gentle preview chime immediately from the tap gesture
+  playNotificationChime(kind);
+
   if (!isWebNotificationSupported()) {
     return {
-      ok: false,
-      message: 'This browser does not support notifications.',
+      ok: true,
+      mode: 'toast',
+      previewTitle: title,
+      previewBody: body,
+      message: 'Preview shown here (system pop-ups are not supported in this browser).',
     };
   }
 
   let perm = Notification.permission;
   if (perm === 'default') {
-    perm = await Notification.requestPermission();
+    try {
+      perm = await Notification.requestPermission();
+    } catch {
+      perm = 'denied';
+    }
   }
   if (perm !== 'granted') {
     return {
-      ok: false,
-      message: 'Please allow notifications in your browser settings to test alerts.',
+      ok: true,
+      mode: 'toast',
+      previewTitle: title,
+      previewBody: body,
+      message: 'Preview shown here — allow notifications in browser settings for system alerts.',
     };
   }
 
   try {
     const registration = await navigator.serviceWorker?.getRegistration();
     if (registration && 'showNotification' in registration) {
-      await registration.showNotification(`${FELLOWSHIP_META.appShortName} · Test Alert`, {
-        body: `Alerts are working! Today's verse: ${scripture.verse.ref}`,
+      await registration.showNotification(title, {
+        body,
         icon: '/pwa-192x192.png',
         badge: '/pwa-192x192.png',
       });
     } else {
-      new Notification(`${FELLOWSHIP_META.appShortName} · Test Alert`, {
-        body: `Alerts are working! Today's verse: ${scripture.verse.ref}`,
+      new Notification(title, {
+        body,
         icon: '/pwa-192x192.png',
       });
     }
-    return { ok: true, message: 'Test alert sent!' };
+    return {
+      ok: true,
+      mode: 'web',
+      previewTitle: title,
+      previewBody: body,
+      message: 'Test alert sent with chime!',
+    };
   } catch {
-    return { ok: false, message: 'Could not show notification in this browser window.' };
+    return {
+      ok: true,
+      mode: 'toast',
+      previewTitle: title,
+      previewBody: body,
+      message: 'Preview shown here — system pop-ups are restricted in this browser window.',
+    };
   }
 }
 
@@ -598,7 +693,8 @@ export function startWebForegroundReminderLoop(): () => void {
   const LAST_GATHERING_KEY = 'ga_last_web_gathering_alert';
   const LAST_STREAK_KEY = 'ga_last_web_streak_alert';
 
-  const fire = async (title: string, body: string) => {
+  const fire = async (title: string, body: string, kind: 'daily' | 'fellowship' = 'daily') => {
+    playNotificationChime(kind);
     try {
       const registration = await navigator.serviceWorker?.getRegistration();
       if (registration && 'showNotification' in registration) {
@@ -631,7 +727,8 @@ export function startWebForegroundReminderLoop(): () => void {
           window.localStorage.setItem(LAST_VERSE_KEY, scripture.dayKey);
           void fire(
             `Today's Scripture · ${scripture.verse.ref}`,
-            truncateText(scripture.verse.text, 140)
+            truncateText(scripture.verse.text, 140),
+            'daily'
           );
         }
       }
@@ -652,7 +749,8 @@ export function startWebForegroundReminderLoop(): () => void {
               `Join ${FELLOWSHIP_META.appShortName} at ${start.toLocaleTimeString([], {
                 hour: 'numeric',
                 minute: '2-digit',
-              })} for prayer and the Word.`
+              })} for prayer and the Word.`,
+              'fellowship'
             );
           }
           break;
