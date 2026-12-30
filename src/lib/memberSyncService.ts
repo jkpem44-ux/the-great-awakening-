@@ -56,6 +56,7 @@ import {
   enqueueSyncItem,
   loadSyncQueue,
 } from '../utils/syncQueue';
+import { flushQueuedLeaderQuote } from './leaderQuotesService';
 
 const GUEST_PREF_KEY = 'ga_member_guest_mode_v1';
 
@@ -1019,6 +1020,10 @@ export async function flushPendingSyncQueue(
       if (ok) flushed += 1;
     } else if (item.kind === 'faithGrowth') {
       const ok = await saveCloudFaithGrowth(uid, localGrowth);
+      if (ok) flushed += 1;
+    } else if (item.kind === 'leaderQuote') {
+      const quoteId = item.id.replace(/^leaderQuote:/, '');
+      const ok = await flushQueuedLeaderQuote(quoteId);
       if (ok) flushed += 1;
     } else {
       // Bible study entries are persisted via Firestore's built-in persistentLocalCache queue;

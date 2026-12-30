@@ -444,6 +444,25 @@ export async function saveQuoteToVault(
   return synced;
 }
 
+export async function flushQueuedLeaderQuote(quoteId: string): Promise<boolean> {
+  const vault = loadLocalQuotesVault();
+  const target = vault.find((q) => q.id === quoteId);
+  if (!target) {
+    clearSyncItem(`leaderQuote:${quoteId}`);
+    return true;
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return false;
+  }
+  if (!auth.currentUser) {
+    return false;
+  }
+  const synced = await syncQuoteToCloud(target, 'Synced offline quote changes');
+  const nextVault = loadLocalQuotesVault().map((q) => (q.id === synced.id ? synced : q));
+  saveLocalQuotesVault(nextVault);
+  return synced.syncState === 'synced';
+}
+
 export async function softDeleteQuote(quoteId: string): Promise<void> {
   const vault = loadLocalQuotesVault();
   const target = vault.find((q) => q.id === quoteId);

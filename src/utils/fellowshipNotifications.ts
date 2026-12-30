@@ -26,6 +26,17 @@ function resolveSelectedSound(kind: 'daily' | 'fellowship'): NotificationSoundFi
   return kind === 'fellowship' ? userPrefs.fellowshipSound : userPrefs.dailySound;
 }
 
+export function resolveNotificationChannelId(
+  kind: 'daily' | 'fellowship',
+  soundFile?: NotificationSoundFile
+): string {
+  const sound = soundFile ?? resolveSelectedSound(kind);
+  const soundBase = sound.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+  return kind === 'fellowship'
+    ? `${FELLOWSHIP_SCHEDULE_CHANNEL_ID}_${soundBase}`
+    : `${DAILY_SCRIPTURE_CHANNEL_ID}_${soundBase}`;
+}
+
 export function playNotificationChime(
   kind: 'daily' | 'fellowship' = 'daily',
   explicitSound?: NotificationSoundFile
@@ -159,23 +170,27 @@ export async function getNotificationPermissionState(): Promise<
 
 async function ensureNativeChannels() {
   const { LocalNotifications } = await import('@capacitor/local-notifications');
+  const dailySound = resolveSelectedSound('daily');
+  const fellowshipSound = resolveSelectedSound('fellowship');
   const channels = [
     {
-      id: DAILY_SCRIPTURE_CHANNEL_ID,
+      id: resolveNotificationChannelId('daily', dailySound),
       name: 'Daily Scripture',
       description: 'Gentle morning Daily Scripture alerts',
       importance: 4 as const,
       visibility: 1 as const,
+      sound: dailySound,
       vibration: true,
       lights: true,
       lightColor: '#D4AF37',
     },
     {
-      id: FELLOWSHIP_SCHEDULE_CHANNEL_ID,
+      id: resolveNotificationChannelId('fellowship', fellowshipSound),
       name: 'Fellowship Schedule',
       description: '30-minute reminders before fellowship gatherings',
       importance: 4 as const,
       visibility: 1 as const,
+      sound: fellowshipSound,
       vibration: true,
       lights: true,
       lightColor: '#D4AF37',
@@ -273,12 +288,18 @@ export async function applyNotificationPrefs(
       saveNotificationPrefs(prefs);
       await cancelManagedNativeNotifications();
 
+      const dailySound = resolveSelectedSound('daily');
+      const dailyChannelId = resolveNotificationChannelId('daily', dailySound);
+      const fellowshipSound = resolveSelectedSound('fellowship');
+      const fellowshipChannelId = resolveNotificationChannelId('fellowship', fellowshipSound);
+
       const now = new Date();
       const notifications: Array<{
         id: number;
         title: string;
         body: string;
         sound: string;
+        channelId: string;
         schedule: { at: Date; allowWhileIdle: boolean };
         extra: { targetHash: string; channel: string };
       }> = [];
@@ -301,9 +322,10 @@ export async function applyNotificationPrefs(
             id: DAILY_IDS[offset],
             title: `Today's Scripture · ${scripture.verse.ref}`,
             body: truncateText(scripture.verse.text, 140),
-            sound: resolveSelectedSound('daily'),
+            sound: dailySound,
+            channelId: dailyChannelId,
             schedule: { at: target, allowWhileIdle: true },
-            extra: { targetHash: '#daily-scripture', channel: DAILY_SCRIPTURE_CHANNEL_ID },
+            extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
           });
         }
       }
@@ -331,9 +353,10 @@ export async function applyNotificationPrefs(
                 hour: 'numeric',
                 minute: '2-digit',
               })} for prayer and the Word.`,
-              sound: resolveSelectedSound('fellowship'),
+              sound: fellowshipSound,
+              channelId: fellowshipChannelId,
               schedule: { at: remindAt, allowWhileIdle: true },
-              extra: { targetHash: '#schedule', channel: FELLOWSHIP_SCHEDULE_CHANNEL_ID },
+              extra: { targetHash: '#schedule', channel: fellowshipChannelId },
             });
           }
         }
@@ -347,9 +370,10 @@ export async function applyNotificationPrefs(
           id: STREAK_ID,
           title: copy.title,
           body: copy.body,
-          sound: resolveSelectedSound('daily'),
+          sound: dailySound,
+          channelId: dailyChannelId,
           schedule: { at: remindAt, allowWhileIdle: true },
-          extra: { targetHash: '#daily-scripture', channel: DAILY_SCRIPTURE_CHANNEL_ID },
+          extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
         });
       }
 
@@ -521,15 +545,18 @@ export async function rescheduleStreakReminder(): Promise<void> {
     await LocalNotifications.cancel({ notifications: [{ id: STREAK_ID }] }).catch(() => {});
     const remindAt = new Date(Date.now() + TWENTY_HOURS_MS);
     const copy = buildStreakReminderMessage();
+    const dailySound = resolveSelectedSound('daily');
+    const dailyChannelId = resolveNotificationChannelId('daily', dailySound);
     await LocalNotifications.schedule({
       notifications: [
         {
           id: STREAK_ID,
           title: copy.title,
           body: copy.body,
-          sound: resolveSelectedSound('daily'),
+          sound: dailySound,
+          channelId: dailyChannelId,
           schedule: { at: remindAt, allowWhileIdle: true },
-          extra: { targetHash: '#daily-scripture', channel: DAILY_SCRIPTURE_CHANNEL_ID },
+          extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
         },
       ],
     });
@@ -539,16 +566,19 @@ export async function rescheduleStreakReminder(): Promise<void> {
 }
 
 /**
- * Quietly refreshes upcoming 7-day verse, 14-day gathering & 20-hour streak schedules
- * on app launch if the user has previously enabled reminders.
+ * Quietly refreshes upcoming 7-day verse, 14-day gathering, 20-hour streak, and active 5-day
+ * local schedules on launch or chime change if permissions are already granted.
  */
 export async function syncNotificationsIfEnabled(): Promise<void> {
-  const prefs = loadNotificationPrefs();
-  if (!prefs.dailyVerseEnabled && !prefs.gatheringReminderEnabled && !prefs.streakReminderEnabled) {
-    return;
-  }
   if (!isNativeNotificationPlatform()) return;
-  await applyNotificationPrefs(prefs, false);
+  const prefs = loadNotificationPrefs();
+  if (prefs.dailyVerseEnabled || prefs.gatheringReminderEnabled || prefs.streakReminderEnabled) {
+    await applyNotificationPrefs(prefs, false);
+  }
+  const fiveDay = getFiveDayScheduleStatus();
+  if (fiveDay.active) {
+    await rescheduleFiveDayRemindersSilently();
+  }
 }
 
 export interface TestNotificationResult {
@@ -595,6 +625,7 @@ export async function sendTestNotification(
             'Notifications are currently blocked. Allow them in Android Settings → Apps → GA Fellowship → Notifications.',
         };
       }
+      const channelId = resolveNotificationChannelId(kind, soundFile);
       // Omit `schedule` so Capacitor calls notify() immediately instead of relying on AlarmManager.
       // `foreground: true` ensures the heads-up banner appears right away while inside the app.
       await LocalNotifications.schedule({
@@ -604,11 +635,12 @@ export async function sendTestNotification(
             title,
             body,
             sound: soundFile,
+            channelId,
             foreground: true,
             autoCancel: true,
             extra: {
               targetHash,
-              channel: isFellowship ? FELLOWSHIP_SCHEDULE_CHANNEL_ID : DAILY_SCRIPTURE_CHANNEL_ID,
+              channel: channelId,
             },
           },
         ],
@@ -848,6 +880,54 @@ function saveFiveDayScheduleStatus(status: FiveDayScheduleStatus): void {
   }
 }
 
+function buildFiveDayNotifications() {
+  const fellowshipSound = resolveSelectedSound('fellowship');
+  const fellowshipChannelId = resolveNotificationChannelId('fellowship', fellowshipSound);
+  const now = new Date();
+  return FELLOWSHIP_SCHEDULE.slice(0, FIVE_DAY_IDS.length).map((item, idx) => {
+    const { start } = getNextFellowshipOccurrence(item.dayIndex, now);
+    let remindAt = new Date(start.getTime() - 30 * 60 * 1000);
+    if (remindAt.getTime() <= now.getTime() + 10_000) {
+      remindAt = new Date(start.getTime() + 7 * 86_400_000 - 30 * 60 * 1000);
+    }
+    return {
+      id: FIVE_DAY_IDS[idx],
+      title: `${item.title} · Tonight in 30 min`,
+      body: `Join ${FELLOWSHIP_META.appShortName} at ${start.toLocaleTimeString([], {
+        hour: 'numeric',
+        minute: '2-digit',
+      })} for prayer and the Word.`,
+      sound: fellowshipSound,
+      channelId: fellowshipChannelId,
+      schedule: {
+        at: remindAt,
+        allowWhileIdle: true,
+        every: 'week' as const,
+      },
+      extra: {
+        targetHash: '#schedule',
+        channel: fellowshipChannelId,
+      },
+    };
+  });
+}
+
+async function rescheduleFiveDayRemindersSilently(): Promise<void> {
+  if (!isNativeNotificationPlatform()) return;
+  try {
+    const LocalNotifications = await ensureNativeChannels();
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') return;
+    await LocalNotifications.cancel({
+      notifications: FIVE_DAY_IDS.map((id) => ({ id })),
+    }).catch(() => {});
+    const notifications = buildFiveDayNotifications();
+    await LocalNotifications.schedule({ notifications });
+  } catch {
+    // non-fatal
+  }
+}
+
 /**
  * Schedules all 5 weekly fellowship nights directly inside the Android APK
  * via @capacitor/local-notifications with allowWhileIdle: true — never redirecting
@@ -886,33 +966,7 @@ export async function scheduleAllFiveDaysLocally(): Promise<SyncNotificationsRes
       notifications: FIVE_DAY_IDS.map((id) => ({ id })),
     }).catch(() => {});
 
-    const now = new Date();
-    const notifications = FELLOWSHIP_SCHEDULE.slice(0, FIVE_DAY_IDS.length).map((item, idx) => {
-      const { start } = getNextFellowshipOccurrence(item.dayIndex, now);
-      let remindAt = new Date(start.getTime() - 30 * 60 * 1000);
-      if (remindAt.getTime() <= now.getTime() + 10_000) {
-        remindAt = new Date(start.getTime() + 7 * 86_400_000 - 30 * 60 * 1000);
-      }
-      return {
-        id: FIVE_DAY_IDS[idx],
-        title: `${item.title} · Tonight in 30 min`,
-        body: `Join ${FELLOWSHIP_META.appShortName} at ${start.toLocaleTimeString([], {
-          hour: 'numeric',
-          minute: '2-digit',
-        })} for prayer and the Word.`,
-        sound: resolveSelectedSound('fellowship'),
-        schedule: {
-          at: remindAt,
-          allowWhileIdle: true,
-          every: 'week' as const,
-        },
-        extra: {
-          targetHash: '#schedule',
-          channel: FELLOWSHIP_SCHEDULE_CHANNEL_ID,
-        },
-      };
-    });
-
+    const notifications = buildFiveDayNotifications();
     await LocalNotifications.schedule({ notifications });
     saveFiveDayScheduleStatus({
       active: true,

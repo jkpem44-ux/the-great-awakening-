@@ -38,7 +38,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           echo "Using Android SDK at: $SDK_DIR"
           ls -la "$SDK_DIR" || true
-          SDKMGR="$(command -v sdkmanager || ls "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n1 || true)"
+          SDKMGR="$(command -v sdkmanager || ls -d "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n1 || true)"
           if [ -n "$SDKMGR" ]; then
             echo "$(dirname "$SDKMGR")" >> "$GITHUB_PATH"
             yes | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
@@ -164,7 +164,7 @@ jobs:
             PYBIN="python3"
           fi
           "$PYBIN" - <<'PY'
-          import os, re, json, xml.etree.ElementTree as ET
+          import os, re, json, shutil, xml.etree.ElementTree as ET
           from PIL import Image
 
           res_dir = "android/app/src/main/res"
@@ -208,6 +208,14 @@ jobs:
           os.makedirs(os.path.dirname(bg_path), exist_ok=True)
           with open(bg_path, "w", encoding="utf-8") as f:
               f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#070705</color>\n</resources>\n')
+
+          # Bundle custom notification chimes into Android res/raw/ so NotificationChannels and SoundResolver play them natively
+          raw_dir = os.path.join(res_dir, "raw")
+          os.makedirs(raw_dir, exist_ok=True)
+          for wav_name in ("daily_scripture.wav", "fellowship_schedule.wav", "gentle_bell.wav"):
+              src_wav = os.path.join("public", wav_name)
+              if os.path.exists(src_wav):
+                  shutil.copy2(src_wav, os.path.join(raw_dir, wav_name))
 
           # Check if valid google-services.json provides client_type 3 (default_web_client_id)
           gs_path = "android/app/google-services.json"

@@ -10,7 +10,8 @@ import './index.css';
 if (
   typeof window !== 'undefined' &&
   !Capacitor.isNativePlatform() &&
-  'serviceWorker' in navigator
+  'serviceWorker' in navigator &&
+  (!import.meta.env.DEV || Boolean(import.meta.hot))
 ) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let refreshing = false;
