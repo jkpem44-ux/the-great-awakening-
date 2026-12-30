@@ -24,7 +24,12 @@ export function FellowshipInviteModal({ open, onClose }: FellowshipInviteModalPr
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      onClose();
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
     void QRCode.toDataURL(shareUrl, {
       width: 360,
       margin: 2,
@@ -36,6 +41,7 @@ export function FellowshipInviteModal({ open, onClose }: FellowshipInviteModalPr
       active = false;
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };
   }, [open, shareUrl, onClose]);
 

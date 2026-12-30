@@ -5,6 +5,7 @@ import { getLastActivityTimestamp, getStreakSnapshot } from './fellowshipStreak'
 import { getNextFellowshipOccurrence } from './timezone';
 import { duckBackgroundMusicTemporarily } from './backgroundMusic';
 import { loadUserPreferences, type NotificationSoundFile } from './userPreferences';
+import { mirrorSetStorageItem } from './persistentStorage';
 
 const PREFS_KEY = 'ga_notification_prefs_v1';
 const AUTO_PROMPTED_KEY = 'ga_notif_auto_prompted_v1';
@@ -109,7 +110,9 @@ export function loadNotificationPrefs(): NotificationPrefs {
 export function saveNotificationPrefs(prefs: NotificationPrefs): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    const serialized = JSON.stringify(prefs);
+    window.localStorage.setItem(PREFS_KEY, serialized);
+    mirrorSetStorageItem(PREFS_KEY, serialized);
     window.dispatchEvent(new CustomEvent<NotificationPrefs>(PREFS_EVENT, { detail: prefs }));
   } catch {
     // ignore storage errors
@@ -874,7 +877,9 @@ export function getFiveDayScheduleStatus(): FiveDayScheduleStatus {
 function saveFiveDayScheduleStatus(status: FiveDayScheduleStatus): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(FIVE_DAY_STORAGE_KEY, JSON.stringify(status));
+    const serialized = JSON.stringify(status);
+    window.localStorage.setItem(FIVE_DAY_STORAGE_KEY, serialized);
+    mirrorSetStorageItem(FIVE_DAY_STORAGE_KEY, serialized);
   } catch {
     // ignore storage errors
   }

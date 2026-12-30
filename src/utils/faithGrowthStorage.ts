@@ -3,6 +3,8 @@
  * study tokens, collectible Scripture cards, quiz progress, and progressive milestone badges.
  */
 
+import { mirrorSetStorageItem } from './persistentStorage';
+
 export interface FaithGrowthState {
   tokens: number;
   unlockedCardIds: string[];
@@ -101,7 +103,9 @@ export function saveFaithGrowthState(next: FaithGrowthState, emit = true): void 
   });
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+    const serialized = JSON.stringify(clean);
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    mirrorSetStorageItem(STORAGE_KEY, serialized);
     if (emit) {
       window.dispatchEvent(new CustomEvent<FaithGrowthState>(EVENT_NAME, { detail: clean }));
     }

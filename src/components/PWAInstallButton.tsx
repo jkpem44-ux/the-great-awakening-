@@ -49,8 +49,16 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowGuide(false);
     };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      setShowGuide(false);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
+    };
   }, [showGuide]);
 
   // Hide inside the installed standalone Android APK or home-screen app

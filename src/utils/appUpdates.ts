@@ -1,9 +1,11 @@
 import { Capacitor } from '@capacitor/core';
+import { mirrorSetStorageItem } from './persistentStorage';
 
 const LIVE_VERSION_URL = 'https://the-great-awakening.fellowship-c.workers.dev/version.json';
 const DISMISSED_VERSION_KEY = 'ga_dismissed_apk_version_v1';
 const LAST_LIVE_SYNC_KEY = 'ga_last_live_sync_at_v1';
 const LAST_APPLIED_VERSION_KEY = 'ga_last_applied_version_v1';
+const LAST_GOOD_VERSION_KEY = 'ga_last_good_version_v1';
 export const LIVE_CONTENT_REFRESH_EVENT = 'ga-live-content-refresh';
 export const UPDATE_APPLIED_EVENT = 'ga-update-applied';
 
@@ -237,3 +239,78 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
     mode: 'up-to-date',
   };
 }
+
+export function getLastGoodVersion(): string {
+  if (typeof window === 'undefined') return CURRENT_APP_VERSION;
+  try {
+    return window.localStorage.getItem(LAST_GOOD_VERSION_KEY) || CURRENT_APP_VERSION;
+  } catch {
+    return CURRENT_APP_VERSION;
+  }
+}
+
+export function markCurrentBundleHealthy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_GOOD_VERSION_KEY, CURRENT_APP_VERSION);
+    mirrorSetStorageItem(LAST_GOOD_VERSION_KEY, CURRENT_APP_VERSION);
+    window.sessionStorage.removeItem('ga_boot_retry_count');
+  } catch {
+    // non-fatal
+  }
+}
+
+/**
+ * Safe non-destructive OTA bundle rollback & cache recovery.
+ * Unregisters stalled/broken web Service Workers and clears UI shell caches while
+ * strictly preserving offline Bible scripture, notes, highlights, streaks, rewards,
+ * preferences, and Firebase sign-in. Never forces an APK uninstall.
+ */
+export async function performSafeBundleRollback(reloadAfter = true): Promise<{
+  clearedCaches: number;
+  unregisteredWorkers: number;
+  restoredVersion: string;
+}> {
+  const restoredVersion = getLastGoodVersion();
+  let clearedCaches = 0;
+  let unregisteredWorkers = 0;
+
+  if (typeof window !== 'undefined') {
+    if ('serviceWorker' in navigator) {
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        for (const reg of regs) {
+          if (await reg.unregister()) {
+            unregisteredWorkers += 1;
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    if ('caches' in window) {
+      try {
+        const names = await window.caches.keys();
+        for (const name of names) {
+          // Strictly preserve bundled offline Bible scripture caches
+          if (name.includes('bible-scripture')) continue;
+          if (await window.caches.delete(name)) {
+            clearedCaches += 1;
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    if (reloadAfter) {
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 250);
+    }
+  }
+
+  return { clearedCaches, unregisteredWorkers, restoredVersion };
+}
+

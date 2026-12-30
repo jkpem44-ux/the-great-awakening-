@@ -5,6 +5,8 @@
  * auto-flush when reconnected, and get a safety warning before signing out.
  */
 
+import { mirrorSetStorageItem } from './persistentStorage';
+
 export type SyncQueueKind =
   | 'appPrefs'
   | 'faithGrowth'
@@ -46,7 +48,9 @@ function saveSyncQueue(items: SyncQueueItem[]): void {
   if (typeof window === 'undefined') return;
   try {
     const trimmed = items.slice(-MAX_QUEUE_ITEMS);
-    window.localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(trimmed));
+    const serialized = JSON.stringify(trimmed);
+    window.localStorage.setItem(SYNC_QUEUE_KEY, serialized);
+    mirrorSetStorageItem(SYNC_QUEUE_KEY, serialized);
     window.dispatchEvent(new CustomEvent<number>(SYNC_QUEUE_EVENT, { detail: trimmed.length }));
   } catch {
     // ignore quota errors

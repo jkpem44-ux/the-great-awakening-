@@ -991,12 +991,28 @@ export function AppHomeView({
                     key={card.id}
                     className="relative rounded-xl overflow-hidden border border-[#D4AF37]/45 bg-[#0C0B08] text-[#FAF5E9] aspect-[2/3] flex flex-col justify-end p-4"
                   >
-                    {card.normalizedImageUrl && (
+                    {card.normalizedImageUrl ? (
                       <img
                         src={card.normalizedImageUrl}
                         alt={card.author}
                         className="absolute inset-0 w-full h-full object-contain bg-[#070705]"
                       />
+                    ) : (
+                      <div className="relative h-full flex flex-col justify-between p-2 border border-[#D4AF37]/25 bg-gradient-to-b from-[#090806] to-[#1A1307]">
+                        <span className="text-[10px] tracking-[0.14em] uppercase text-[#D4AF37]">
+                          Great Awakening
+                        </span>
+                        <p className="font-serif text-sm italic leading-relaxed text-[#FAF5E9]">
+                          “{card.quoteText}”
+                        </p>
+                        <div className="space-y-0.5">
+                          <div className="w-8 h-[2px] bg-[#D4AF37]" />
+                          <p className="text-xs italic text-[#EED486]">{card.author}</p>
+                          {card.reference && (
+                            <p className="text-[10px] text-[#BFB5A3]">{card.reference}</p>
+                          )}
+                        </div>
+                      </div>
                     )}
                   </article>
                 ))}

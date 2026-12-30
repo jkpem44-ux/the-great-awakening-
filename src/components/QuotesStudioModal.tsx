@@ -119,6 +119,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [photoDuplicateNote, setPhotoDuplicateNote] = useState<string | null>(null);
   const [textDuplicateNote, setTextDuplicateNote] = useState<string | null>(null);
+  const [detectedKeywords, setDetectedKeywords] = useState<string[]>([]);
   const [exportingPresetKey, setExportingPresetKey] = useState<string | null>(null);
 
   const flash = (msg: string) => {
@@ -151,10 +152,16 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      onClose();
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };
   }, [open, onClose]);
 
@@ -223,6 +230,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
           if (!active) return;
           setCardPreviewUrl(res.dataUrl);
           setCardBlob(res.blob);
+          setDetectedKeywords(res.detectedHighlights);
         })
         .catch(() => {
           // non-fatal
@@ -969,15 +977,20 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
                 </label>
                 <label className="block space-y-1">
                   <span className="text-[11px] font-medium text-[#575049]">
-                    Gold Highlight Words (comma-separated)
+                    Gold Highlight Words (optional — auto-detected when blank)
                   </span>
                   <input
                     type="text"
                     value={cardHighlights}
                     onChange={(e) => setCardHighlights(e.target.value)}
-                    placeholder="Spirit, God"
+                    placeholder="Auto-highlights Spirit, God, Lord, Grace..."
                     className="w-full min-h-[38px] rounded-xl border border-[#D9D1C2] bg-[#FAF8F3] px-2.5 text-xs"
                   />
+                  {detectedKeywords.length > 0 && (
+                    <span className="block text-[10.5px] text-[#7F5E10]">
+                      Active gold emphasis: {detectedKeywords.join(', ')}
+                    </span>
+                  )}
                 </label>
                 <div className="grid grid-cols-2 gap-2.5">
                   <label className="block space-y-1">
@@ -1301,6 +1314,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
                           <span className="text-[#7A7063] font-medium">Export:</span>
                           {(
                             [
+                              { id: 'poster', label: 'Poster 2:3' },
                               { id: 'feed', label: 'Feed 4:5' },
                               { id: 'story', label: 'Story 9:16' },
                               { id: 'wallpaper', label: 'Wallpaper' },

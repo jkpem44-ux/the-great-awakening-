@@ -1,3 +1,5 @@
+import { mirrorSetStorageItem } from './persistentStorage';
+
 export type NotificationSoundFile =
   | 'daily_scripture.wav'
   | 'fellowship_schedule.wav'
@@ -156,7 +158,9 @@ export function saveUserPreferences(next: UserPreferences, emitLocal = true): vo
   applyReducedMotionPreference(clean.reducedMotion);
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+    const serialized = JSON.stringify(clean);
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    mirrorSetStorageItem(STORAGE_KEY, serialized);
     if (emitLocal) {
       window.dispatchEvent(new CustomEvent<UserPreferences>(EVENT_NAME, { detail: clean }));
     }

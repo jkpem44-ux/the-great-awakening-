@@ -1,3 +1,5 @@
+import { mirrorSetStorageItem } from './persistentStorage';
+
 export type HighlightColor =
   | 'yellow'
   | 'gold'
@@ -136,7 +138,9 @@ export function loadBibleLocalUiPrefs(): BibleLocalUiPrefs {
 
 export function saveBibleLocalUiPrefs(prefs: BibleLocalUiPrefs): void {
   try {
-    window.localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(prefs));
+    const serialized = JSON.stringify(prefs);
+    window.localStorage.setItem(LOCAL_PREFS_KEY, serialized);
+    mirrorSetStorageItem(LOCAL_PREFS_KEY, serialized);
   } catch {
     // ignore storage quota errors
   }
@@ -179,7 +183,9 @@ export function loadBibleStudyStore(): BibleStudyStore {
 
 export function saveBibleStudyStore(store: BibleStudyStore): boolean {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    const serialized = JSON.stringify(store);
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    mirrorSetStorageItem(STORAGE_KEY, serialized);
     return true;
   } catch {
     return false;

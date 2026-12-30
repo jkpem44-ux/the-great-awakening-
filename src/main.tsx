@@ -3,6 +3,8 @@ import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { hydratePersistentStorage } from './utils/persistentStorage.ts';
+import { markCurrentBundleHealthy } from './utils/appUpdates.ts';
 import './index.css';
 
 // Only register the web service worker in browsers / iPhone Safari home-screen mode.
@@ -47,8 +49,21 @@ if (
   });
 }
 
-createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary>
-    <App />
-  </ErrorBoundary>
-);
+async function bootstrapApp() {
+  await hydratePersistentStorage(220);
+
+  createRoot(document.getElementById('root')!).render(
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  );
+
+  // Record this bundle as last-known-good once initial render stays stable
+  if (typeof window !== 'undefined') {
+    window.setTimeout(() => {
+      markCurrentBundleHealthy();
+    }, 4000);
+  }
+}
+
+void bootstrapApp();

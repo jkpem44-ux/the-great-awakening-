@@ -24,8 +24,10 @@ import { NotificationSettingsCard } from './NotificationSettingsCard';
 import {
   checkForApkUpdate,
   CURRENT_APP_VERSION,
+  getLastGoodVersion,
   getLastLiveSyncTimestamp,
   isApkUpdateSupported,
+  performSafeBundleRollback,
   subscribeLiveContentRefresh,
 } from '../utils/appUpdates';
 import {
@@ -240,6 +242,16 @@ export function AppSettingsModal({
     setCacheBusy(true);
     const res = await safeRefreshAppCache();
     flashFeedback(res.message);
+    setCacheBusy(false);
+  };
+
+  const handleSafeBundleRollback = async () => {
+    setCacheBusy(true);
+    const res = await performSafeBundleRollback(false);
+    await refreshBackgroundStatus();
+    flashFeedback(
+      `Cleared ${res.clearedCaches} UI cache${res.clearedCaches === 1 ? '' : 's'} & reset ${res.unregisteredWorkers} worker${res.unregisteredWorkers === 1 ? '' : 's'} (stable v${res.restoredVersion}; Bible & account untouched).`
+    );
     setCacheBusy(false);
   };
 
@@ -840,19 +852,32 @@ export function AppSettingsModal({
                     notes, highlights, streaks, rewards, or sign-in.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleSafeRefreshCache()}
-                  disabled={cacheBusy}
-                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                >
-                  {cacheBusy ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <RefreshCw className="w-4 h-4" />
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSafeRefreshCache()}
+                    disabled={cacheBusy}
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {cacheBusy ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-4 h-4" />
+                    )}
+                    <span>{cacheBusy ? 'Refreshing Cache...' : 'Refresh App Cache Safely'}</span>
+                  </button>
+                  {!nativeApk && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSafeBundleRollback()}
+                      disabled={cacheBusy}
+                      className="w-full min-h-[38px] px-3.5 rounded-xl border border-[#D9D1C2] bg-[#FAF8F3] hover:border-[#9A7418] text-[11px] font-medium text-[#575049] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-[#9A7418]" />
+                      <span>Reset Stuck Update Worker (Last Good v{getLastGoodVersion()})</span>
+                    </button>
                   )}
-                  <span>{cacheBusy ? 'Refreshing Cache...' : 'Refresh App Cache Safely'}</span>
-                </button>
+                </div>
               </div>
             </div>
           )}

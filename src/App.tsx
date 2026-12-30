@@ -505,6 +505,10 @@ export default function App() {
       .then(({ App: CapApp }) =>
         CapApp.addListener('backButton', () => {
           const s = backStateRef.current;
+          const overlayEvent = new CustomEvent('ga-close-top-overlay', { cancelable: true });
+          if (!window.dispatchEvent(overlayEvent)) {
+            return;
+          }
           if (s.adminOpen) {
             s.closeAdminModal();
             return;
