@@ -1,19 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, CalendarCheck, CalendarPlus, ChevronDown, ExternalLink, QrCode } from 'lucide-react';
+import { Bell, CalendarCheck, CalendarPlus, ChevronDown, QrCode } from 'lucide-react';
 import { FellowshipInviteModal } from './FellowshipInviteModal';
 import {
   FELLOWSHIP_META,
   FELLOWSHIP_SCHEDULE,
   FELLOWSHIP_STRUCTURE_INTRO,
 } from '../data/fellowshipData';
-import {
-  buildAddAllGoogleUrl,
-  buildAppleCalendarUrl,
-  buildGoogleCalendarUrl,
-  buildSubscribeAllAppleUrl,
-  isAndroidDevice,
-  isAppleDevice,
-} from '../utils/calendar';
 import {
   getLocalScheduleDisplay,
   getNextFellowshipStatus,
@@ -25,6 +17,7 @@ import {
   getFiveDayScheduleStatus,
   isNativeNotificationPlatform,
   scheduleAllFiveDaysLocally,
+  scheduleSingleNightLocally,
 } from '../utils/fellowshipNotifications';
 import { OPEN_SETTINGS_EVENT } from './AppSettingsModal';
 
@@ -45,6 +38,8 @@ export function ScheduleSection() {
   const [fiveDayBusy, setFiveDayBusy] = useState(false);
   const [fiveDayStatus, setFiveDayStatus] = useState(() => getFiveDayScheduleStatus());
   const [fiveDayFeedback, setFiveDayFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [nightBusyId, setNightBusyId] = useState<string | null>(null);
+  const [nightFeedback, setNightFeedback] = useState<{ id: string; ok: boolean; text: string } | null>(null);
   const isNativeApk = useMemo(() => isNativeNotificationPlatform(), []);
 
   useEffect(() => {
@@ -64,20 +59,6 @@ export function ScheduleSection() {
 
   const isVisitorEAT = useMemo(() => isVisitorInEastAfricaTime(now), [now]);
   const visitorTz = useMemo(() => getVisitorTimezoneShort(now), [now]);
-  const isApple = useMemo(() => isAppleDevice(), []);
-  const isAndroid = useMemo(() => isAndroidDevice(), []);
-
-  // Recompute start date when `now` advances so recurring event starts on the next valid night
-  const addAllGoogleUrl = useMemo(() => buildAddAllGoogleUrl(isAndroid), [isAndroid, now]);
-  const subscribeAllAppleUrl = useMemo(() => buildSubscribeAllAppleUrl(), []);
-
-  const primaryAllUrl = isApple ? subscribeAllAppleUrl : addAllGoogleUrl;
-  const primaryOpensSameTab = isApple || isAndroid;
-  const secondaryAllUrl = isApple ? addAllGoogleUrl : subscribeAllAppleUrl;
-  const secondaryOpensSameTab = !isApple; // webcal:// stays in same tab to launch native app
-  const secondaryAllLabel = isApple
-    ? 'Add all 5 nights to Google Calendar'
-    : 'Apple / Outlook Calendar';
 
   return (
     <section
@@ -141,41 +122,29 @@ export function ScheduleSection() {
               </span>
             </div>
 
-            {/* Native Android APK: local 5-day reminders (never opens Calendar app) · Web: Calendar links */}
+            {/* In-app / browser local reminders (never redirects to calendar app) */}
             <div className="mt-4 space-y-2.5">
               <div className="flex flex-wrap items-center gap-3">
-                {isNativeApk ? (
-                  <button
-                    type="button"
-                    disabled={fiveDayBusy}
-                    onClick={async () => {
-                      setFiveDayBusy(true);
-                      setFiveDayFeedback(null);
-                      const res = await scheduleAllFiveDaysLocally();
-                      setFiveDayStatus(getFiveDayScheduleStatus());
-                      setFiveDayFeedback({ ok: res.ok, text: res.message });
-                      setFiveDayBusy(false);
-                    }}
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <CalendarCheck className="w-4 h-4 shrink-0" />
-                    {fiveDayBusy
-                      ? 'Scheduling...'
-                      : fiveDayStatus.active
-                        ? '5-Day Alerts Active'
-                        : 'Add All 5 Nights'}
-                  </button>
-                ) : (
-                  <a
-                    href={primaryAllUrl}
-                    target={primaryOpensSameTab ? undefined : '_blank'}
-                    rel={primaryOpensSameTab ? undefined : 'noopener noreferrer'}
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors whitespace-nowrap"
-                  >
-                    <CalendarCheck className="w-4 h-4 shrink-0" />
-                    Add All 5 Nights
-                  </a>
-                )}
+                <button
+                  type="button"
+                  disabled={fiveDayBusy}
+                  onClick={async () => {
+                    setFiveDayBusy(true);
+                    setFiveDayFeedback(null);
+                    const res = await scheduleAllFiveDaysLocally();
+                    setFiveDayStatus(getFiveDayScheduleStatus());
+                    setFiveDayFeedback({ ok: res.ok, text: res.message });
+                    setFiveDayBusy(false);
+                  }}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <CalendarCheck className="w-4 h-4 shrink-0" />
+                  {fiveDayBusy
+                    ? 'Scheduling...'
+                    : fiveDayStatus.active
+                      ? '5-Day Alerts Active'
+                      : 'Add All 5 Nights'}
+                </button>
                 <button
                   type="button"
                   onClick={() => setInviteOpen(true)}
@@ -186,7 +155,7 @@ export function ScheduleSection() {
                 </button>
               </div>
 
-              {isNativeApk && (fiveDayStatus.active || fiveDayFeedback) && (
+              {(fiveDayStatus.active || fiveDayFeedback) && (
                 <div className="p-3 bg-[#14120E] border border-[#D4AF37]/35 space-y-2">
                   <p
                     className={`text-xs leading-snug ${
@@ -227,30 +196,10 @@ export function ScheduleSection() {
                 </div>
               )}
 
-              {!isNativeApk && (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <a
-                    href={secondaryAllUrl}
-                    target={secondaryOpensSameTab ? undefined : '_blank'}
-                    rel={secondaryOpensSameTab ? undefined : 'noopener noreferrer'}
-                    className="inline-flex items-center gap-1 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] underline underline-offset-4 decoration-[#D4AF37]/40 hover:decoration-[#D4AF37] transition-colors"
-                  >
-                    <ExternalLink className="w-3 h-3 shrink-0" />
-                    {secondaryAllLabel}
-                  </a>
-                </div>
-              )}
-
               <p className="flex items-start gap-1.5 text-[11px] leading-snug text-[#A99F8D]">
                 <Bell className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0 mt-0.5" />
                 <span>
-                  {isNativeApk
-                    ? 'Schedules gentle weekly phone alerts 30 minutes before all 5 nights directly inside the app — no Calendar app redirect.'
-                    : isAndroid
-                      ? 'Opens Google Calendar directly — tap Save for reminders. (Inside WhatsApp, tap ⋮ → Open in Chrome first.)'
-                      : isApple
-                        ? 'Subscribes all 5 nights in Apple Calendar with reminders.'
-                        : 'Pre-fills all 5 weekly nights in your calendar for automatic reminders.'}
+                  Schedules gentle reminders 30 minutes before all 5 nights directly inside the app or browser — never redirects to calendar apps or external calendar links.
                 </span>
               </p>
             </div>
@@ -289,8 +238,6 @@ export function ScheduleSection() {
                 const local = getLocalScheduleDisplay(item, now);
                 const isNext = nextStatus?.item.id === item.id;
                 const isOpen = expandedId === item.id;
-                const googleUrl = buildGoogleCalendarUrl(item, isAndroid);
-                const appleUrl = buildAppleCalendarUrl(item);
 
                 return (
                   <div key={item.id} className="py-3">
@@ -344,23 +291,27 @@ export function ScheduleSection() {
                           </p>
                         )}
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
-                          <a
-                            href={googleUrl}
-                            target={isAndroid ? undefined : '_blank'}
-                            rel={isAndroid ? undefined : 'noopener noreferrer'}
-                            className="inline-flex items-center gap-1 text-xs text-[#EED486] hover:text-white transition-colors whitespace-nowrap"
+                          <button
+                            type="button"
+                            disabled={nightBusyId === item.id}
+                            onClick={async () => {
+                              setNightBusyId(item.id);
+                              setNightFeedback(null);
+                              const res = await scheduleSingleNightLocally(item);
+                              setNightFeedback({ id: item.id, ok: res.ok, text: res.message });
+                              setNightBusyId(null);
+                            }}
+                            className="inline-flex items-center gap-1.5 text-xs text-[#EED486] hover:text-white transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
                           >
-                            <CalendarPlus className="w-3.5 h-3.5" />
-                            {isAndroid ? 'Add to Calendar App' : 'Google Calendar'}
-                          </a>
-                          <a
-                            href={appleUrl}
-                            className="inline-flex items-center gap-1 text-xs text-[#CFC7B6] hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            {isApple ? 'Apple Calendar' : 'Apple / Outlook'}
-                          </a>
+                            <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
+                            {nightBusyId === item.id ? 'Scheduling...' : 'Set 30-Min Reminder'}
+                          </button>
                         </div>
+                        {nightFeedback?.id === item.id && (
+                          <p className={`text-[11px] ${nightFeedback.ok ? 'text-[#F5E7BA]' : 'text-amber-200'}`}>
+                            {nightFeedback.text}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -368,7 +319,7 @@ export function ScheduleSection() {
               })}
             </div>
             <p className="mt-2.5 text-[11px] text-[#9E9484]">
-              Tap any night above to read details or add a reminder.
+              Tap any night above to read details or set a direct reminder.
             </p>
           </div>
         </div>

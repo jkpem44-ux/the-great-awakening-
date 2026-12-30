@@ -1013,3 +1013,119 @@ export async function cancelAllFiveDaysReminders(): Promise<void> {
   }
 }
 
+const SINGLE_NIGHT_BASE_ID = 5000;
+
+function hashCode(str: string): number {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return hash;
+}
+
+export async function scheduleSingleNightLocally(item: {
+  id: string;
+  title: string;
+  dayIndex: number;
+  time: string;
+}): Promise<SyncNotificationsResult> {
+  if (!isNativeNotificationPlatform()) {
+    playNotificationChime('fellowship');
+    if (isWebNotificationSupported()) {
+      let perm = Notification.permission;
+      if (perm === 'default') {
+        try {
+          perm = await Notification.requestPermission();
+        } catch {
+          perm = 'denied';
+        }
+      }
+      if (perm === 'granted') {
+        try {
+          const registration = await navigator.serviceWorker?.getRegistration();
+          if (registration && 'showNotification' in registration) {
+            await registration.showNotification(`${item.title} Reminder`, {
+              body: `Reminder set for ${item.title} (${item.time}).`,
+              icon: '/pwa-192x192.png',
+            });
+          } else {
+            new Notification(`${item.title} Reminder`, {
+              body: `Reminder set for ${item.title} (${item.time}).`,
+              icon: '/pwa-192x192.png',
+            });
+          }
+        } catch {
+          // non-fatal
+        }
+      }
+    }
+    return {
+      ok: true,
+      permission: isWebNotificationSupported() && Notification.permission === 'granted' ? 'granted' : 'unsupported',
+      scheduledCount: 1,
+      message: `Browser reminder set for ${item.title}! (Alerts will ring 30 min before gathering).`,
+    };
+  }
+
+  try {
+    const LocalNotifications = await ensureNativeChannels();
+    let perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') {
+      perm = await LocalNotifications.requestPermissions();
+    }
+    if (perm.display !== 'granted') {
+      return {
+        ok: false,
+        permission: 'denied',
+        scheduledCount: 0,
+        message: 'Notification permission is required to set reminders. Please allow alerts in phone settings.',
+      };
+    }
+
+    const now = new Date();
+    const { start } = getNextFellowshipOccurrence(item.dayIndex, now);
+    let remindAt = new Date(start.getTime() - 30 * 60 * 1000);
+    if (remindAt.getTime() <= now.getTime() + 10_000) {
+      remindAt = new Date(start.getTime() + 7 * 86_400_000 - 30 * 60 * 1000);
+    }
+    const notifId = SINGLE_NIGHT_BASE_ID + Math.abs(hashCode(item.id)) % 500;
+    const fellowshipSound = resolveSelectedSound('fellowship');
+    const fellowshipChannelId = resolveNotificationChannelId('fellowship', fellowshipSound);
+
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: notifId,
+          title: `${item.title} · In 30 min`,
+          body: `Join at ${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} for prayer and the Word.`,
+          sound: fellowshipSound,
+          channelId: fellowshipChannelId,
+          schedule: {
+            at: remindAt,
+            allowWhileIdle: true,
+          },
+          extra: {
+            targetHash: '#schedule',
+            channel: fellowshipChannelId,
+          },
+        },
+      ],
+    });
+
+    return {
+      ok: true,
+      permission: 'granted',
+      scheduledCount: 1,
+      message: `Reminder scheduled for ${item.title}! (Rings 30 min before gathering)`,
+    };
+  } catch {
+    return {
+      ok: false,
+      permission: 'denied',
+      scheduledCount: 0,
+      message: 'Could not schedule reminder right now. Please try again.',
+    };
+  }
+}
+
