@@ -138,11 +138,18 @@ export function formatMemberAuthError(
   error: unknown,
   method: 'google' | 'email' | 'reset' = 'google'
 ): string {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code)
-      : '';
-  const message = error instanceof Error ? error.message.toLowerCase() : '';
+  const errorRecord = typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : null;
+  const code = typeof errorRecord?.code === 'string' ? errorRecord.code : '';
+  const rawMessage =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : typeof errorRecord?.message === 'string'
+          ? errorRecord.message
+          : '';
+  const message = rawMessage.toLowerCase();
+  const normalizedCode = code.toLowerCase().replace(/_/g, '-');
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
 
   if (code === 'auth/native-webview-unsupported') {
@@ -151,10 +158,14 @@ export function formatMemberAuthError(
   if (
     code === 'auth/popup-closed-by-user' ||
     code === 'auth/cancelled-popup-request' ||
+    normalizedCode === 'sign-in-canceled' ||
     message.includes('canceled by user') ||
     message.includes('cancelled by user')
   ) {
     return 'Google sign-in window was closed before finishing. Please try again whenever you are ready.';
+  }
+  if (normalizedCode === 'credential-not-available') {
+    return 'Android returned from Google, but could not provide a sign-in credential. Please update Google Play services and try again.';
   }
   if (code === 'auth/popup-blocked') {
     return 'The sign-in popup was blocked by your browser or preview frame. Open the app in a full browser tab, allow popups, or use Email & Password / Guest mode here.';
@@ -187,6 +198,9 @@ export function formatMemberAuthError(
     code === 'auth/wrong-password' ||
     code === 'auth/user-not-found'
   ) {
+    if (method === 'google' && code === 'auth/invalid-credential') {
+      return 'Google approved the account, but Firebase rejected the sign-in credential. Please contact fellowship support with error code auth/invalid-credential.';
+    }
     return 'Incorrect email or password. Please check your details or tap Forgot Password.';
   }
   if (code === 'auth/user-disabled') {
@@ -223,6 +237,18 @@ export function formatMemberAuthError(
   }
   if (message.includes('access_denied') || message.includes('verification')) {
     return 'Google sign-in is temporarily limited while app verification completes. You can use Email & Password or Continue as Guest right away.';
+  }
+  if (isNativeAndroidApp() && method === 'google') {
+    const safeMessage = rawMessage
+      .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[hidden token]')
+      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email]')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+    const detail = code || safeMessage;
+    return detail
+      ? `Google returned from account approval, but Firebase could not finish sign-in. Error: ${detail}`
+      : 'Google returned from account approval, but Firebase could not finish sign-in. Please share this error screen with support.';
   }
   return 'Could not complete sign-in right now. Please try Email & Password or Continue as Guest, or retry in a full browser tab.';
 }
@@ -1041,3 +1067,4 @@ export async function flushPendingSyncQueue(
   }
   return { flushed, remaining: loadSyncQueue().length };
 }
+
