@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
+import type { User as FirebaseAuthUser } from 'firebase/auth';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ShareButton } from './ShareButton';
 import { BackgroundAudioPill } from './BackgroundAudioPill';
@@ -29,6 +30,7 @@ import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 interface NavbarProps {
   onOpenBooklet: () => void;
   isAdmin?: boolean;
+  authUser?: FirebaseAuthUser | null;
   onOpenAdmin?: () => void;
   drawerOpen?: boolean;
   onDrawerOpenChange?: (open: boolean) => void;
