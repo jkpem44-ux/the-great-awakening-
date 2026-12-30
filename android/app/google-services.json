@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "862458362235",
+    "project_id": "gen-lang-client-0155140805",
+    "storage_bucket": "gen-lang-client-0155140805.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:862458362235:android:50934035b657a8dcfea5de",
+        "android_client_info": {
+          "package_name": "org.greatawakeningfellowship.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "862458362235-nbcmj78dsr2jkl6rl0ip1261obpbkis0.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "org.greatawakeningfellowship.app",
+            "certificate_hash": "83cfac97c3087a8e4346f612e708a067bbc71ba8"
+          }
+        },
+        {
+          "client_id": "862458362235-5kj9i61h50n1paql1odgj8l07cm4skeh.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBgQa6ckyVsWDCkA0XvkyhYRAac2CqKOKY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "862458362235-5kj9i61h50n1paql1odgj8l07cm4skeh.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
