@@ -222,7 +222,9 @@ export default function App() {
       const prev = prevHashRef.current || '';
       if (next !== prev && next !== '#admin' && prev !== '#admin') {
         const stack = navStackRef.current;
-        if (stack[stack.length - 1] !== prev) {
+        if (stack[stack.length - 1] === next) {
+          stack.pop();
+        } else if (stack[stack.length - 1] !== prev) {
           stack.push(prev);
           if (stack.length > 30) stack.shift();
         }
@@ -266,7 +268,9 @@ export default function App() {
   const closeAdminModal = useCallback(() => {
     setAdminOpen(false);
     if (window.location.hash === '#admin') {
+      prevHashRef.current = '';
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      setActiveHash('');
     }
     if (auth.currentUser) {
       checkIsCurrentUserAdmin(auth.currentUser)
@@ -1218,6 +1222,10 @@ export default function App() {
           <div className="flex items-center gap-3.5 text-center sm:text-left">
             <a
               href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               aria-label="Back to top"
               className="w-11 h-11 shrink-0 border border-[#D4AF37]/35 bg-[#070705] p-0.5 hover:border-[#EED486] transition-colors"
             >

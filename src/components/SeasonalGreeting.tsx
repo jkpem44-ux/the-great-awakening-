@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Capacitor } from '@capacitor/core';
 import { Download, ImageDown, Loader2, X } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import type { ActiveSeason, SeasonMotif } from '../utils/seasonalTheme';
@@ -7,25 +6,7 @@ import {
   downloadNewYearCard,
   shareOrDownloadNewYearCard,
 } from '../utils/renderNewYearCard';
-
-function isMobileOrNativeDevice(): boolean {
-  try {
-    if (Capacitor.isNativePlatform()) return true;
-  } catch {
-    // ignore
-  }
-  if (typeof navigator === 'undefined') return true;
-  const ua = navigator.userAgent || '';
-  if (/Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(ua)) return true;
-  if (
-    typeof window !== 'undefined' &&
-    navigator.maxTouchPoints > 1 &&
-    window.innerWidth < 1024
-  ) {
-    return true;
-  }
-  return false;
-}
+import { isMobileOrNativeDevice } from '../utils/deviceAndClipboard';
 
 const OFFICIAL_SITE_URL = 'https://the-great-awakening.fellowship-c.workers.dev/';
 

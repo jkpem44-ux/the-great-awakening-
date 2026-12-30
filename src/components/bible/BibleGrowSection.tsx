@@ -20,6 +20,7 @@ import {
 } from '../../data/readingPlans';
 import { FELLOWSHIP_META } from '../../data/fellowshipData';
 import type { BibleStudyStore } from '../../utils/bibleStudyStorage';
+import { copyTextWithFallback } from '../../utils/deviceAndClipboard';
 import {
   loadGrowthStore,
   saveGrowthStore,
@@ -201,13 +202,10 @@ export function BibleGrowSection({
       '',
       `Join & read together: ${FELLOWSHIP_META.websiteUrl}#bible`,
     ];
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      setCopiedGuideId(guideId);
-      window.setTimeout(() => setCopiedGuideId(null), 2200);
-    } catch {
-      // ignore clipboard errors
-    }
+    const ok = await copyTextWithFallback(lines.join('\n'));
+    if (!ok) return;
+    setCopiedGuideId(guideId);
+    window.setTimeout(() => setCopiedGuideId(null), 2200);
   };
 
   const tabs: Array<{ id: GrowSubTab; label: string; icon: typeof CalendarCheck }> = [

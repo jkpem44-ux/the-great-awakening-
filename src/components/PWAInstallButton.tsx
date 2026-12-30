@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { copyTextWithFallback } from '../utils/deviceAndClipboard';
 
 interface PWAInstallButtonProps {
   variant?: 'compact' | 'menu' | 'hero' | 'card';
@@ -79,13 +80,10 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
   }`;
 
   const handleCopySiteLink = async () => {
-    try {
-      await navigator.clipboard.writeText(`${FELLOWSHIP_META.websiteUrl}?getapp=1`);
-      setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 2200);
-    } catch {
-      // ignore clipboard errors
-    }
+    const ok = await copyTextWithFallback(`${FELLOWSHIP_META.websiteUrl}?getapp=1`);
+    if (!ok) return;
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 2200);
   };
 
   // Android visitors in a normal browser get a direct one-tap APK download — no menus or web-app option!

@@ -11,6 +11,7 @@ import type { TestimonyRecord } from '../lib/testimoniesService';
 import type { PrayerRequestRecord } from '../lib/prayerRequestsService';
 import type { DevotionRecord } from '../lib/devotionsService';
 import { getNextFellowshipStatus } from '../utils/timezone';
+import { copyTextWithFallback } from '../utils/deviceAndClipboard';
 
 interface AdminOverviewTabProps {
   testimonies: TestimonyRecord[];
@@ -76,13 +77,10 @@ export function AdminOverviewTab({
   }, [todayScripture, nextMeeting, includePraise, latestApprovedTestimony, customNote]);
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(bulletinText);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2200);
-    } catch {
-      // ignore
-    }
+    const ok = await copyTextWithFallback(bulletinText);
+    if (!ok) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2200);
   };
 
   const whatsappHref = `https://wa.me/?text=${encodeURIComponent(bulletinText)}`;

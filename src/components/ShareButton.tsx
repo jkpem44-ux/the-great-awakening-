@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Download, Link2, MessageCircle, Share2 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
+import { copyTextWithFallback } from '../utils/deviceAndClipboard';
 
 interface ShareButtonProps {
   variant?: 'hero' | 'closing';
@@ -37,15 +38,46 @@ function getDirectAppInstallShareUrl(): string {
 export function ShareButton({ variant = 'hero', className = '' }: ShareButtonProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [copiedMode, setCopiedMode] = useState<'app' | 'apk' | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; left?: number; right?: number }>({});
+
+  const updateMenuPos = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect || typeof window === 'undefined') return;
+    const menuWidth = 236;
+    const margin = 12;
+    const spaceRight = window.innerWidth - rect.left - margin;
+    const alignLeft = variant !== 'hero' && spaceRight >= menuWidth;
+    const nextPos: { top?: number; bottom?: number; left?: number; right?: number } = {};
+    if (variant === 'hero' || rect.top < 170) {
+      nextPos.top = Math.min(window.innerHeight - 160, rect.bottom + 8);
+    } else {
+      nextPos.bottom = Math.max(margin, window.innerHeight - rect.top + 8);
+    }
+    if (alignLeft) {
+      nextPos.left = Math.max(margin, Math.min(window.innerWidth - menuWidth - margin, rect.left));
+    } else {
+      nextPos.right = Math.max(margin, window.innerWidth - rect.right);
+    }
+    setMenuPos(nextPos);
+  }, [variant]);
 
   useEffect(() => {
     if (!menuOpen) return;
+    updateMenuPos();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMenuOpen(false);
     };
+    const onReposition = () => updateMenuPos();
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [menuOpen]);
+    window.addEventListener('resize', onReposition);
+    window.addEventListener('scroll', onReposition, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onReposition);
+      window.removeEventListener('scroll', onReposition, true);
+    };
+  }, [menuOpen, updateMenuPos]);
 
   const directAppUrl = getDirectAppInstallShareUrl();
   const directApkUrl = FELLOWSHIP_META.androidApkUrl;
@@ -55,31 +87,13 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(fullWhatsAppText)}`;
 
   const copyText = async (value: string, mode: 'app' | 'apk') => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedMode(mode);
-      window.setTimeout(() => {
-        setCopiedMode(null);
-        setMenuOpen(false);
-      }, 2200);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = value;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      try {
-        document.execCommand('copy');
-        setCopiedMode(mode);
-        window.setTimeout(() => {
-          setCopiedMode(null);
-          setMenuOpen(false);
-        }, 2200);
-      } finally {
-        document.body.removeChild(textarea);
-      }
-    }
+    const ok = await copyTextWithFallback(value);
+    if (!ok) return;
+    setCopiedMode(mode);
+    window.setTimeout(() => {
+      setCopiedMode(null);
+      setMenuOpen(false);
+    }, 2200);
   };
 
   const handlePrimaryClick = async () => {
@@ -104,15 +118,14 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
       ? 'inline-flex items-center gap-1.5 text-xs text-[#D4AF37] hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 cursor-pointer'
       : 'inline-flex items-center gap-2 px-6 py-3 text-sm tracking-[0.04em] text-[#E8DFCE] border border-white/20 hover:border-[#D4AF37]/60 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer';
 
-  const dropdownPlacement =
-    variant === 'hero' ? 'top-full mt-2 right-0' : 'bottom-full mb-2 right-0 sm:right-auto sm:left-0';
-
   return (
     <div className={`relative inline-flex flex-col items-center sm:items-start ${className}`}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => void handlePrimaryClick()}
         aria-expanded={menuOpen}
+        aria-haspopup="menu"
         className={buttonClasses}
       >
         {copiedMode ? (
@@ -129,19 +142,18 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
       </button>
 
       {menuOpen &&
-        (typeof document !== 'undefined' ? (
+        typeof document !== 'undefined' &&
+        createPortal(
           <>
-            {createPortal(
-              <div
-                aria-hidden="true"
-                className="fixed inset-0 z-30"
-                onClick={() => setMenuOpen(false)}
-              />,
-              document.body
-            )}
+            <div
+              aria-hidden="true"
+              className="fixed inset-0 z-[80]"
+              onClick={() => setMenuOpen(false)}
+            />
             <div
               role="menu"
-              className={`absolute z-40 ${dropdownPlacement} min-w-[228px] bg-[#14120E] border border-[#D4AF37]/40 py-1.5 shadow-2xl rounded-xl overflow-hidden`}
+              style={menuPos}
+              className="fixed z-[90] min-w-[232px] bg-[#14120E] border border-[#D4AF37]/40 py-1.5 shadow-2xl rounded-xl overflow-hidden"
             >
               <a
                 href={whatsappShareUrl}
@@ -191,8 +203,9 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
                 )}
               </button>
             </div>
-          </>
-        ) : null)}
+          </>,
+          document.body
+        )}
     </div>
   );
 }

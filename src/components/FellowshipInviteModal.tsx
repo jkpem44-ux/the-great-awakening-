@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Download, Share2, X } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
+import { copyTextWithFallback } from '../utils/deviceAndClipboard';
 import { OFFICIAL_LOGO_URL } from './bible/BibleConstants';
 
 interface FellowshipInviteModalProps {
@@ -18,6 +19,12 @@ export function FellowshipInviteModal({ open, onClose }: FellowshipInviteModalPr
   useEffect(() => {
     if (!open) return;
     let active = true;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
     void QRCode.toDataURL(shareUrl, {
       width: 360,
       margin: 2,
@@ -27,21 +34,20 @@ export function FellowshipInviteModal({ open, onClose }: FellowshipInviteModalPr
     });
     return () => {
       active = false;
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, shareUrl]);
+  }, [open, shareUrl, onClose]);
 
   if (!open) return null;
 
   const inviteText = `${FELLOWSHIP_META.fullTitle} — ${FELLOWSHIP_META.motto.join(' · ')} (${FELLOWSHIP_META.scriptureRef})\n\nWe meet ${FELLOWSHIP_META.meetingDaysShort}, ${FELLOWSHIP_META.meetingTime}.\nDaily Scripture, 32-version Bible, Study notes & Prayer:\n${shareUrl}`;
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(inviteText);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
-    }
+    const ok = await copyTextWithFallback(inviteText);
+    if (!ok) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
   };
 
   const handleNativeShare = async () => {
@@ -108,7 +114,12 @@ export function FellowshipInviteModal({ open, onClose }: FellowshipInviteModalPr
 
     ctx.fillStyle = '#DDD5C4';
     ctx.font = 'italic 24px Georgia, serif';
-    ctx.fillText(`“${FELLOWSHIP_META.scriptureQuote}” — ${FELLOWSHIP_META.scriptureRef}`, 450, 434);
+    ctx.fillText(
+      `“${FELLOWSHIP_META.scriptureQuote}” — ${FELLOWSHIP_META.scriptureRef}`,
+      450,
+      434,
+      740
+    );
 
     try {
       const qrImg = await loadImg(qrDataUrl);
@@ -135,12 +146,27 @@ export function FellowshipInviteModal({ open, onClose }: FellowshipInviteModalPr
     ctx.font = '22px Georgia, serif';
     ctx.fillText(`Led by ${FELLOWSHIP_META.leader}`, 450, 1110);
 
-    const a = document.createElement('a');
-    a.href = canvas.toDataURL('image/png');
-    a.download = 'great-awakening-invite-card.png';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    const triggerDownload = (href: string, revoke?: () => void) => {
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = 'great-awakening-invite-card.png';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      if (revoke) window.setTimeout(revoke, 2500);
+    };
+    if (canvas.toBlob) {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          triggerDownload(canvas.toDataURL('image/png'));
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        triggerDownload(url, () => URL.revokeObjectURL(url));
+      }, 'image/png');
+    } else {
+      triggerDownload(canvas.toDataURL('image/png'));
+    }
   };
 
   return (

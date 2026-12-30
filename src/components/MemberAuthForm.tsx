@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { Eye, EyeOff, Loader2, Mail, UserRound } from 'lucide-react';
 import {
@@ -25,6 +25,7 @@ export function MemberAuthForm({
   onAuthenticated,
   onContinueGuest,
 }: MemberAuthFormProps) {
+  const fieldIdPrefix = useId();
   const [mode, setMode] = useState<AuthMode>('signin');
   const [displayName, setDisplayName] = useState('');
   const [phone, setPhone] = useState('');
@@ -183,11 +184,11 @@ export function MemberAuthForm({
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
         {mode === 'signup' && (
           <div>
-            <label htmlFor="member-auth-name" className={labelClass}>
+            <label htmlFor={`${fieldIdPrefix}-name`} className={labelClass}>
               Full Name
             </label>
             <input
-              id="member-auth-name"
+              id={`${fieldIdPrefix}-name`}
               type="text"
               required
               minLength={2}
@@ -202,11 +203,11 @@ export function MemberAuthForm({
         )}
 
         <div>
-          <label htmlFor="member-auth-email" className={labelClass}>
+          <label htmlFor={`${fieldIdPrefix}-email`} className={labelClass}>
             Email Address
           </label>
           <input
-            id="member-auth-email"
+            id={`${fieldIdPrefix}-email`}
             type="email"
             required
             maxLength={254}
@@ -220,11 +221,11 @@ export function MemberAuthForm({
 
         {mode === 'signup' && (
           <div>
-            <label htmlFor="member-auth-phone" className={labelClass}>
+            <label htmlFor={`${fieldIdPrefix}-phone`} className={labelClass}>
               Phone Number <span className="normal-case opacity-70">(Optional)</span>
             </label>
             <input
-              id="member-auth-phone"
+              id={`${fieldIdPrefix}-phone`}
               type="tel"
               maxLength={30}
               autoComplete="tel"
@@ -239,7 +240,7 @@ export function MemberAuthForm({
         {mode !== 'reset' && (
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label htmlFor="member-auth-password" className={`${labelClass} mb-0`}>
+              <label htmlFor={`${fieldIdPrefix}-password`} className={`${labelClass} mb-0`}>
                 Password
               </label>
               {mode === 'signin' && (
@@ -256,7 +257,7 @@ export function MemberAuthForm({
             </div>
             <div className="relative">
               <input
-                id="member-auth-password"
+                id={`${fieldIdPrefix}-password`}
                 type={showPassword ? 'text' : 'password'}
                 required
                 minLength={mode === 'signup' ? 6 : 1}

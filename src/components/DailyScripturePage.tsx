@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -54,6 +54,7 @@ import {
   getPublicSiteBaseUrl,
   WEEKLY_BACKDROPS,
 } from '../data/scriptureDesigns';
+import { copyTextWithFallback, isMobileOrNativeDevice } from '../utils/deviceAndClipboard';
 
 interface DailyScripturePageProps {
   isAdmin: boolean;
@@ -96,6 +97,9 @@ export function DailyScripturePage({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxBusy, setLightboxBusy] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const lightboxReqIdRef = useRef(0);
+  const isMobileDevice = useMemo(() => isMobileOrNativeDevice(), []);
+  const saveButtonLabel = isMobileDevice ? 'Save to Phone' : 'Save to Computer';
   const [isSpeaking, setIsSpeaking] = useState(false);
   const speechSupported =
     typeof window !== 'undefined' &&
@@ -317,19 +321,16 @@ export function DailyScripturePage({
   };
 
   const handleCopy = async (forCaption = false) => {
-    try {
-      await navigator.clipboard.writeText(shareText);
-      if (forCaption) {
-        setCaptionCopied(true);
-        setImageFeedback('Copied! Paste into TikTok, Instagram, or any app.');
-        window.setTimeout(() => setCaptionCopied(false), 2400);
-        window.setTimeout(() => setImageFeedback(null), 3200);
-      } else {
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 2400);
-      }
-    } catch {
-      // ignore clipboard errors
+    const ok = await copyTextWithFallback(shareText);
+    if (!ok) return;
+    if (forCaption) {
+      setCaptionCopied(true);
+      setImageFeedback('Copied! Paste into TikTok, Instagram, or any app.');
+      window.setTimeout(() => setCaptionCopied(false), 2400);
+      window.setTimeout(() => setImageFeedback(null), 3200);
+    } else {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2400);
     }
   };
 
@@ -401,7 +402,9 @@ export function DailyScripturePage({
           return { url: result.url!, filename: result.filename };
         });
       } else {
-        setImageFeedback('Saved to your phone Gallery / Downloads');
+        setImageFeedback(
+          isMobileDevice ? 'Saved to your phone Gallery / Downloads' : 'Saved to your Downloads folder'
+        );
         window.setTimeout(() => setImageFeedback(null), 3200);
       }
     } catch {
@@ -413,6 +416,7 @@ export function DailyScripturePage({
   };
 
   const handleOpenLightbox = async () => {
+    const reqId = ++lightboxReqIdRef.current;
     setLightboxOpen(true);
     setLightboxBusy(true);
     try {
@@ -427,22 +431,28 @@ export function DailyScripturePage({
         backgroundImageUrl: backdrop.image,
         isEmblemSanctuary: backdrop.isEmblemSanctuary,
       });
+      if (lightboxReqIdRef.current !== reqId) return;
       const nextUrl = URL.createObjectURL(blob);
       setLightboxUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return nextUrl;
       });
     } catch {
+      if (lightboxReqIdRef.current !== reqId) return;
       setLightboxOpen(false);
       setImageFeedback('Could not open full-screen image. Please try again.');
       window.setTimeout(() => setImageFeedback(null), 3200);
     } finally {
-      setLightboxBusy(false);
+      if (lightboxReqIdRef.current === reqId) {
+        setLightboxBusy(false);
+      }
     }
   };
 
   const closeLightbox = () => {
+    lightboxReqIdRef.current += 1;
     setLightboxOpen(false);
+    setLightboxBusy(false);
     setLightboxUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
@@ -753,7 +763,7 @@ export function DailyScripturePage({
                 ) : (
                   <Download className="w-3.5 h-3.5" />
                 )}
-                {saveBusy ? 'Saving...' : 'Save to Phone'}
+                {saveBusy ? 'Saving...' : saveButtonLabel}
               </button>
 
               <button

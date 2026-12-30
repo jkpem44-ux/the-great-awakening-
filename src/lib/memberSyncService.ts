@@ -694,6 +694,9 @@ export async function loadAndMergeCloudPrayerReceipts(
       });
     }
 
+    const statusRank = (s: SavedPrayerReceipt['status']) =>
+      s === 'answered' ? 2 : s === 'praying' ? 1 : 0;
+
     const toUpload: SavedPrayerReceipt[] = [];
     for (const local of localReceipts) {
       if (!isValidTrackerIdFormat(local.trackerId)) continue;
@@ -701,10 +704,46 @@ export async function loadAndMergeCloudPrayerReceipts(
       if (!existing) {
         byId.set(local.trackerId, local);
         toUpload.push(local);
-      } else if (!existing.name && local.name) {
-        // Enrich cloud entry with full local name/phone/body if loaded earlier on another device
-        const merged = { ...existing, name: local.name, phone: local.phone, body: local.body || existing.body };
-        byId.set(local.trackerId, merged);
+        continue;
+      }
+      const nextStatus =
+        statusRank(local.status) > statusRank(existing.status) ? local.status : existing.status;
+      const nextRemovalRequested = Boolean(existing.removalRequested || local.removalRequested);
+      const nextRemovedByAdmin = Boolean(existing.removedByAdmin || local.removedByAdmin);
+      const nextShareAnswered = Boolean(
+        existing.shareAnsweredPrayer || local.shareAnsweredPrayer
+      );
+      const nextName = existing.name || local.name;
+      const nextPhone = existing.phone || local.phone;
+      const nextBody = existing.body || local.body;
+      const nextAnsweredNote = existing.answeredNote || local.answeredNote;
+      const nextRemovalReason = existing.removalReason || local.removalReason;
+
+      const changedCloud =
+        nextStatus !== existing.status ||
+        nextRemovalRequested !== Boolean(existing.removalRequested) ||
+        nextRemovedByAdmin !== Boolean(existing.removedByAdmin) ||
+        nextShareAnswered !== Boolean(existing.shareAnsweredPrayer) ||
+        nextName !== existing.name ||
+        nextPhone !== existing.phone ||
+        nextBody !== existing.body ||
+        nextAnsweredNote !== existing.answeredNote ||
+        nextRemovalReason !== existing.removalReason;
+
+      const merged: SavedPrayerReceipt = {
+        ...existing,
+        status: nextStatus,
+        removalRequested: nextRemovalRequested,
+        removedByAdmin: nextRemovedByAdmin,
+        shareAnsweredPrayer: nextShareAnswered,
+        name: nextName,
+        phone: nextPhone,
+        body: nextBody,
+        answeredNote: nextAnsweredNote,
+        removalReason: nextRemovalReason,
+      };
+      byId.set(local.trackerId, merged);
+      if (changedCloud) {
         toUpload.push(merged);
       }
     }

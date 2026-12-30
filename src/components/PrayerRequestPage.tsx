@@ -38,6 +38,7 @@ import {
   saveCloudPrayerReceipt,
 } from '../lib/memberSyncService';
 import { MemberAccountButton, MemberChoiceBanner } from './MemberAuthPanel';
+import { copyTextWithFallback } from '../utils/deviceAndClipboard';
 
 const SUBMISSION_COOLDOWN_MS = 60_000;
 const MIN_FORM_FILL_MS = 3_000;
@@ -161,13 +162,10 @@ export function PrayerRequestPage({
   }, [submittedReceipt, activeTab]);
 
   const copyTrackingCode = async (code: string) => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopiedCode(code);
-      window.setTimeout(() => setCopiedCode((prev) => (prev === code ? null : prev)), 2500);
-    } catch {
-      // ignore clipboard errors
-    }
+    const ok = await copyTextWithFallback(code);
+    if (!ok) return;
+    setCopiedCode(code);
+    window.setTimeout(() => setCopiedCode((prev) => (prev === code ? null : prev)), 2500);
   };
 
   const refreshSavedRequests = useCallback(async (showSpinner = true) => {
@@ -179,31 +177,44 @@ export function PrayerRequestPage({
     setMineError(null);
 
     try {
+      const changed: SavedPrayerReceipt[] = [];
       const results = await Promise.all(
         local.map(async (item) => {
           try {
             const tracker = await fetchPrayerTracker(item.trackerId);
-            if (!tracker) {
-              return { ...item, removedByAdmin: true };
+            const next: SavedPrayerReceipt = !tracker
+              ? { ...item, removedByAdmin: true }
+              : {
+                  ...item,
+                  status: tracker.status,
+                  category: tracker.category,
+                  snippet: tracker.snippet || item.snippet,
+                  removalRequested: tracker.removalRequested,
+                  removalReason: tracker.removalReason ?? item.removalReason,
+                  answeredNote: tracker.answeredNote ?? item.answeredNote,
+                  shareAnsweredPrayer: tracker.shareAnsweredPrayer,
+                  removedByAdmin: false,
+                };
+            const didChange =
+              next.status !== item.status ||
+              next.category !== item.category ||
+              next.snippet !== item.snippet ||
+              Boolean(next.removalRequested) !== Boolean(item.removalRequested) ||
+              next.removalReason !== item.removalReason ||
+              next.answeredNote !== item.answeredNote ||
+              Boolean(next.shareAnsweredPrayer) !== Boolean(item.shareAnsweredPrayer) ||
+              Boolean(next.removedByAdmin) !== Boolean(item.removedByAdmin);
+            if (didChange) {
+              changed.push(next);
             }
-            return {
-              ...item,
-              status: tracker.status,
-              category: tracker.category,
-              snippet: tracker.snippet || item.snippet,
-              removalRequested: tracker.removalRequested,
-              removalReason: tracker.removalReason ?? item.removalReason,
-              answeredNote: tracker.answeredNote ?? item.answeredNote,
-              shareAnsweredPrayer: tracker.shareAnsweredPrayer,
-              removedByAdmin: false,
-            };
+            return next;
           } catch {
             return item;
           }
         })
       );
 
-      for (const updated of results) {
+      for (const updated of changed) {
         upsertLocalPrayerReceipt(updated);
         if (authUser) {
           void saveCloudPrayerReceipt(authUser.uid, updated).catch(() => {});

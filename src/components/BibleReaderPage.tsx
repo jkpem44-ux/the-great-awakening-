@@ -61,6 +61,7 @@ import {
   downloadScriptureImage,
   shareOrDownloadScriptureImage,
 } from '../utils/renderScriptureImage';
+import { copyTextWithFallback, isMobileOrNativeDevice } from '../utils/deviceAndClipboard';
 import {
   preloadBibleVoices,
   speakNaturalVerses,
@@ -177,6 +178,8 @@ export function BibleReaderPage({
   const [chapterData, setChapterData] = useState<BibleChapterData | null>(null);
   const [loadingChapter, setLoadingChapter] = useState(true);
   const [chapterError, setChapterError] = useState<string | null>(null);
+  const chapterRequestIdRef = useRef(0);
+  const isMobileDevice = useMemo(() => isMobileOrNativeDevice(), []);
 
   const [crossRefs, setCrossRefs] = useState<Map<number, CrossReferenceItem[]>>(() => new Map());
   const [loadingCrossRefs, setLoadingCrossRefs] = useState(false);
@@ -371,14 +374,17 @@ export function BibleReaderPage({
     return () => window.clearTimeout(timer);
   }, [authUser, location, store.fontSize, store.theme]);
 
-  // Resilient multi-provider chapter loader
+  // Resilient multi-provider chapter loader (guards against out-of-order responses)
   const loadChapter = useCallback(async (verId: string, bookName: string, chNum: number) => {
+    const requestId = ++chapterRequestIdRef.current;
     setLoadingChapter(true);
     setChapterError(null);
     try {
       const data = await fetchBibleChapter(verId, bookName, chNum);
+      if (chapterRequestIdRef.current !== requestId) return;
       setChapterData(data);
     } catch (err) {
+      if (chapterRequestIdRef.current !== requestId) return;
       setChapterError(
         err instanceof Error
           ? err.message
@@ -386,7 +392,9 @@ export function BibleReaderPage({
       );
       setChapterData(null);
     } finally {
-      setLoadingChapter(false);
+      if (chapterRequestIdRef.current === requestId) {
+        setLoadingChapter(false);
+      }
     }
   }, []);
 
@@ -794,12 +802,12 @@ export function BibleReaderPage({
   const handleCopySelection = async () => {
     if (selectedVerseObjects.length === 0) return;
     const { ref, text } = buildSharePayload();
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextWithFallback(text);
+    if (ok) {
       setCopiedState(true);
       showToast(`Copied ${ref} (${version.shortName}) with link`);
       window.setTimeout(() => setCopiedState(false), 1800);
-    } catch {
+    } else {
       showToast('Could not copy right now.');
     }
   };
@@ -819,10 +827,10 @@ export function BibleReaderPage({
         if (err instanceof DOMException && err.name === 'AbortError') return;
       }
     }
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextWithFallback(text);
+    if (ok) {
       showToast(`Copied ${ref} — paste into any app to share`);
-    } catch {
+    } else {
       showToast('Use Image or Copy to share on any app.');
     }
   };
@@ -907,7 +915,9 @@ export function BibleReaderPage({
           return { url: result.url!, filename: result.filename };
         });
       } else {
-        setShareImageFeedback('Saved to your phone Gallery / Downloads');
+        setShareImageFeedback(
+          isMobileDevice ? 'Saved to your phone Gallery / Downloads' : 'Saved to your Downloads folder'
+        );
         window.setTimeout(() => setShareImageFeedback(null), 3200);
       }
     } catch {
@@ -2841,7 +2851,7 @@ export function BibleReaderPage({
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-xs uppercase tracking-[0.06em] font-medium bg-[#1C1917] text-[#FAF5E9] hover:bg-[#322D28] cursor-pointer disabled:opacity-65"
                 >
                   {shareSaveBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                  {shareSaveBusy ? 'Saving...' : 'Save to Phone'}
+                  {shareSaveBusy ? 'Saving...' : isMobileDevice ? 'Save to Phone' : 'Save to Computer'}
                 </button>
               </div>
 

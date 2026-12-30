@@ -23,6 +23,7 @@ import {
 } from '../lib/prayerRequestsService';
 import { formatFriendlyFirestoreError } from '../lib/firestoreErrors';
 import { getPublicSiteBaseUrl } from '../data/scriptureDesigns';
+import { copyTextWithFallback } from '../utils/deviceAndClipboard';
 
 type PrayerFilter = 'new' | 'praying' | 'answered' | 'removals' | 'all';
 
@@ -119,6 +120,11 @@ export function AdminPrayerRequestsTab({
         ? requests.filter((r) => Boolean(r.removalRequested))
         : requests.filter((r) => r.status === filter);
 
+  useEffect(() => {
+    if (selectedId && filtered.some((r) => r.id === selectedId)) return;
+    setSelectedId(filtered[0]?.id ?? null);
+  }, [filter, filtered, selectedId]);
+
   const handleSave = async () => {
     if (!selected || busyAction) return;
     setBusyAction(true);
@@ -175,17 +181,17 @@ export function AdminPrayerRequestsTab({
   };
 
   const handleCopyAnsweredShare = async (item: PrayerRequestRecord) => {
-    try {
-      await navigator.clipboard.writeText(buildAnsweredPrayerShareText(item));
-      setCopiedShareId(item.id);
-      onNotice('Answered prayer copied (no phone or email included).');
-      window.setTimeout(
-        () => setCopiedShareId((prev) => (prev === item.id ? null : prev)),
-        2500
-      );
-    } catch {
+    const ok = await copyTextWithFallback(buildAnsweredPrayerShareText(item));
+    if (!ok) {
       onError('Could not copy to clipboard.');
+      return;
     }
+    setCopiedShareId(item.id);
+    onNotice('Answered prayer copied (no phone or email included).');
+    window.setTimeout(
+      () => setCopiedShareId((prev) => (prev === item.id ? null : prev)),
+      2500
+    );
   };
 
   return (
