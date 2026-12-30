@@ -301,12 +301,16 @@ export function Navbar({
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <BackgroundAudioPill compact tone="dark" />
             <ShareButton variant="hero" className="hidden sm:inline-flex" />
-            <div className="lg:hidden">
-              <PWAInstallButton variant="compact" label="Get App" />
-            </div>
-            <div className="hidden lg:flex">
-              <PWAInstallButton variant="compact" label="Download App" />
-            </div>
+            {isAdmin && (
+              <>
+                <div className="lg:hidden">
+                  <PWAInstallButton variant="compact" label="Get App" />
+                </div>
+                <div className="hidden lg:flex">
+                  <PWAInstallButton variant="compact" label="Download App" />
+                </div>
+              </>
+            )}
             <button
               type="button"
               onClick={onOpenBooklet}

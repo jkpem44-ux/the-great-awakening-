@@ -178,11 +178,7 @@ export default function App() {
   }, []);
   const { isInstalled } = usePWAInstall();
   const deviceContext = useMemo(() => detectDeviceContext(), [iosWebFallback, isInstalled]);
-  const isAppExperience =
-    isNativeAndroid ||
-    isInstalled ||
-    deviceContext.isStandalonePwa ||
-    (deviceContext.os === 'ios' && iosWebFallback);
+  const isAppExperience = isNativeAndroid || deviceContext.isStandalonePwa;
 
   useEffect(() => {
     const syncIosFallback = () => {
@@ -1089,55 +1085,57 @@ export default function App() {
               </span>
             </a>
 
-            {/* Right: Sharp Obsidian Exclusive-in-App Showcase */}
-            <div className="lg:col-span-7 bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/45 p-5 sm:p-6 flex flex-col justify-between gap-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <img
-                    src="/pwa-192x192.png"
-                    alt={`${FELLOWSHIP_META.appShortName} app icon`}
-                    className="w-12 h-12 rounded-lg border border-[#D4AF37]/50 bg-[#070705] shrink-0 object-cover"
-                  />
-                  <div className="min-w-0">
-                    <p className="text-[11px] tracking-[0.16em] uppercase text-[#D4AF37]">
-                      Only in the App · Free
-                    </p>
-                    <h3 className="font-display text-lg sm:text-xl tracking-[0.03em] text-[#FAF5E9]">
-                      {FELLOWSHIP_META.appShortName}
-                    </h3>
+            {/* Right: Sharp Obsidian Exclusive-in-App Showcase (Admin Only) */}
+            {isAdmin && (
+              <div className="lg:col-span-7 bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/45 p-5 sm:p-6 flex flex-col justify-between gap-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <img
+                      src="/pwa-192x192.png"
+                      alt={`${FELLOWSHIP_META.appShortName} app icon`}
+                      className="w-12 h-12 rounded-lg border border-[#D4AF37]/50 bg-[#070705] shrink-0 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[11px] tracking-[0.16em] uppercase text-[#D4AF37]">
+                        Only in the App · Free
+                      </p>
+                      <h3 className="font-display text-lg sm:text-xl tracking-[0.03em] text-[#FAF5E9]">
+                        {FELLOWSHIP_META.appShortName}
+                      </h3>
+                    </div>
                   </div>
+                  {!isInstalled && (
+                    <div className="w-full sm:w-auto sm:min-w-[175px] shrink-0">
+                      <PWAInstallButton variant="card" label="Download" />
+                    </div>
+                  )}
                 </div>
-                {!isInstalled && (
-                  <div className="w-full sm:w-auto sm:min-w-[175px] shrink-0">
-                    <PWAInstallButton variant="card" label="Download" />
-                  </div>
-                )}
-              </div>
 
-              <div className="pt-4 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                <div className="flex items-start gap-2.5 text-[#E6DFD2]">
-                  <BookMarked className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-medium text-white">32-Version Bible</p>
-                    <p className="text-[#BFB5A3]">Offline study &amp; notes</p>
+                <div className="pt-4 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                  <div className="flex items-start gap-2.5 text-[#E6DFD2]">
+                    <BookMarked className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-medium text-white">32-Version Bible</p>
+                      <p className="text-[#BFB5A3]">Offline study &amp; notes</p>
+                    </div>
                   </div>
-                </div>
-                <div className="flex items-start gap-2.5 text-[#E6DFD2]">
-                  <HeartHandshake className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-medium text-white">Prayer Journal</p>
-                    <p className="text-[#BFB5A3]">Private &amp; answered logs</p>
+                  <div className="flex items-start gap-2.5 text-[#E6DFD2]">
+                    <HeartHandshake className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-medium text-white">Prayer Journal</p>
+                      <p className="text-[#BFB5A3]">Private &amp; answered logs</p>
+                    </div>
                   </div>
-                </div>
-                <div className="flex items-start gap-2.5 text-[#E6DFD2]">
-                  <Sun className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-medium text-white">Personal Home</p>
-                    <p className="text-[#BFB5A3]">Daily card &amp; update alerts</p>
+                  <div className="flex items-start gap-2.5 text-[#E6DFD2]">
+                    <Sun className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-medium text-white">Personal Home</p>
+                      <p className="text-[#BFB5A3]">Daily card &amp; update alerts</p>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
         </section>
 
