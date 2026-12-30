@@ -1,0 +1,24 @@
+// Reference-counted body scroll lock so stacked modals/drawers never corrupt
+// `document.body.style.overflow` when closing out of order.
+let lockCount = 0;
+let savedOverflow = '';
+
+export function acquireBodyScrollLock(): () => void {
+  if (typeof document === 'undefined') {
+    return () => {};
+  }
+  if (lockCount === 0) {
+    savedOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  lockCount += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    lockCount = Math.max(0, lockCount - 1);
+    if (lockCount === 0 && typeof document !== 'undefined') {
+      document.body.style.overflow = savedOverflow;
+    }
+  };
+}

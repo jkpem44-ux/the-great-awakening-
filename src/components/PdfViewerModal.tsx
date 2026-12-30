@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { downloadVerifiedPdf } from '../utils/downloadPdf';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 interface PdfViewerModalProps {
   open: boolean;
@@ -33,12 +34,17 @@ export function PdfViewerModal({ open, onClose }: PdfViewerModalProps) {
       if (e.key === 'ArrowRight') setPageIndex((prev) => Math.min(totalPages - 1, prev + 1));
       if (e.key === 'ArrowLeft') setPageIndex((prev) => Math.max(0, prev - 1));
     };
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      onClose();
+    };
+    const releaseLock = acquireBodyScrollLock();
     window.addEventListener('keydown', handleKey);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };
   }, [open, onClose, totalPages]);
 
@@ -70,7 +76,7 @@ export function PdfViewerModal({ open, onClose }: PdfViewerModalProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl h-[90vh] bg-[#0F0D0A] border border-[#D4AF37]/30 flex flex-col overflow-hidden"
+        className="w-full max-w-5xl h-[90dvh] bg-[#0F0D0A] border border-[#D4AF37]/30 flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}

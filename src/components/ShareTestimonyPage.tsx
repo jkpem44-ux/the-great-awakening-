@@ -200,8 +200,8 @@ export function ShareTestimonyPage({ onBack, prefill }: ShareTestimonyPageProps)
   return (
     <div className="min-h-screen bg-[#FAF8F3] text-[#1C1917] flex flex-col">
       {/* Sanctuary top navigation bar */}
-      <header className="sticky top-0 z-30 bg-[#070705] text-[#FAF5E9] border-b border-[#D4AF37]/25">
-        <div className="max-w-5xl mx-auto px-6 md:px-10 h-16 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-[#070705] text-[#FAF5E9] border-b border-[#D4AF37]/25">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 md:px-10 h-16 flex items-center justify-between gap-2.5 sm:gap-4">
           <button
             type="button"
             onClick={onBack}
@@ -243,7 +243,7 @@ export function ShareTestimonyPage({ onBack, prefill }: ShareTestimonyPageProps)
       </section>
 
       {/* Main content */}
-      <main className="flex-1 py-14 md:py-20 px-6 md:px-10">
+      <main className="flex-1 py-12 sm:py-14 md:py-20 px-4 sm:px-6 md:px-10">
         {submittedName ? (
           <div className="max-w-2xl mx-auto bg-white border border-[#D9D1C2] p-8 sm:p-12 text-center">
             <div className="mx-auto w-14 h-14 border border-[#7F5E10]/45 bg-[#FEF3C7]/45 flex items-center justify-center text-[#7F5E10]">

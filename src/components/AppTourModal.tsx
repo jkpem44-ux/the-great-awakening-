@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { TOUR_CHECKLIST_KEY, TOUR_DISMISSED_KEY } from '../utils/userPreferences';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 interface TourStep {
   id: string;
@@ -116,12 +117,30 @@ export function AppTourModal({ open, onClose, onOpenSettings }: AppTourModalProp
     if (!open) return;
     setStepIdx(0);
     setChecklist(readChecklist());
+    const releaseLock = acquireBodyScrollLock();
+    const dismiss = () => {
+      try {
+        window.localStorage.setItem(TOUR_DISMISSED_KEY, '1');
+      } catch {
+        // ignore
+      }
+      onClose();
+    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleDismiss();
+      if (e.key === 'Escape') dismiss();
+    };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      dismiss();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
+    return () => {
+      releaseLock();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
+    };
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -218,7 +237,7 @@ export function AppTourModal({ open, onClose, onOpenSettings }: AppTourModalProp
               <Icon className="w-5 h-5" />
             </span>
             <div className="min-w-0">
-              <h2 className="font-display text-lg tracking-[0.03em] text-[#1C1917]">
+              <h2 className="font-display text-[clamp(1.05rem,2.4vw,1.25rem)] tracking-[0.03em] text-[#1C1917] leading-snug">
                 {step.title}
               </h2>
               <p className="mt-1 text-sm text-[#4A443D] leading-relaxed">{step.benefit}</p>
@@ -249,18 +268,18 @@ export function AppTourModal({ open, onClose, onOpenSettings }: AppTourModalProp
         </div>
 
         {/* Footer Controls */}
-        <div className="px-5 py-4 border-t border-[#E4DAC6] bg-[#F8F3E9] flex items-center justify-between gap-2.5 shrink-0">
+        <div className="px-4 sm:px-5 pt-3.5 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-[#E4DAC6] bg-[#F8F3E9] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
             disabled={stepIdx === 0}
-            className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl border border-[#D9D1C2] bg-white text-xs font-medium text-[#1C1917] hover:border-[#9A7418] disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-[#D9D1C2] bg-white text-xs font-medium text-[#1C1917] hover:border-[#9A7418] disabled:opacity-40 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {isLast && onOpenSettings && (
               <button
                 type="button"
@@ -268,7 +287,7 @@ export function AppTourModal({ open, onClose, onOpenSettings }: AppTourModalProp
                   handleDismiss();
                   onOpenSettings();
                 }}
-                className="min-h-[42px] px-3.5 rounded-xl border border-[#D4AF37]/60 bg-white text-xs font-medium text-[#7F5E10] hover:border-[#7F5E10] cursor-pointer"
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#D4AF37]/60 bg-white text-xs font-medium text-[#7F5E10] hover:border-[#7F5E10] cursor-pointer whitespace-nowrap"
               >
                 Open Settings
               </button>
@@ -283,7 +302,7 @@ export function AppTourModal({ open, onClose, onOpenSettings }: AppTourModalProp
                   setStepIdx((i) => Math.min(TOUR_STEPS.length - 1, i + 1));
                 }
               }}
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] text-xs font-semibold cursor-pointer whitespace-nowrap"
             >
               <span>{isLast ? 'Finish Tour' : 'Next'}</span>
               {!isLast && <ArrowRight className="w-3.5 h-3.5" />}

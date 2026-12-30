@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
 import {
   BookOpen,
   BookText,
@@ -83,6 +84,25 @@ export function BibleStandaloneStudySection({
   const [editionModalOpen, setEditionModalOpen] = useState(false);
   const [selectedVerseFilter, setSelectedVerseFilter] = useState<number | null>(null);
   const [expandedRelatedVerses, setExpandedRelatedVerses] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    if (!editionModalOpen) return;
+    const releaseLock = acquireBodyScrollLock();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditionModalOpen(false);
+    };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      setEditionModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
+    return () => {
+      releaseLock();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
+    };
+  }, [editionModalOpen]);
 
   const activeCommentary = getStudyCommentary(commentaryId);
 

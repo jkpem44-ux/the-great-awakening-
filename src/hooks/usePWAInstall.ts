@@ -55,31 +55,42 @@ function ensureGlobalListeners() {
 
 export function usePWAInstall() {
   const [, forceUpdate] = useState(0);
-  const [isIOS, setIsIOS] = useState(false);
-  const [isAndroid, setIsAndroid] = useState(false);
-  const [isInAppBrowser, setIsInAppBrowser] = useState(false);
-  const [isNativeApp, setIsNativeApp] = useState(false);
+  const [isIOS] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const ua = window.navigator.userAgent || '';
+    return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  });
+  const [isAndroid] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return /Android/i.test(window.navigator.userAgent || '') || detectNativeApp();
+  });
+  const [isInAppBrowser] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const ua = (window.navigator.userAgent || '').toLowerCase();
+    return /whatsapp|fban|fbav|instagram|tiktok|bytedancewebview|snapchat|line\//.test(ua);
+  });
+  const [isNativeApp] = useState<boolean>(() => detectNativeApp());
 
   useEffect(() => {
     ensureGlobalListeners();
-    const native = detectNativeApp();
-    setIsNativeApp(native);
     sharedInstalled = detectStandalone();
-
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(userAgent));
-    setIsAndroid(/android/.test(userAgent));
-    setIsInAppBrowser(
-      /whatsapp|fban|fbav|instagram|tiktok|bytedancewebview|snapchat|line\//.test(userAgent)
-    );
 
     const onStoreChange = () => forceUpdate((n) => n + 1);
     subscribers.add(onStoreChange);
+
+    const mq = window.matchMedia?.('(display-mode: standalone)');
+    const onDisplayModeChange = () => {
+      sharedInstalled = detectStandalone();
+      onStoreChange();
+    };
+    mq?.addEventListener?.('change', onDisplayModeChange);
+
     // Sync immediately in case the prompt fired right before mount
     onStoreChange();
 
     return () => {
       subscribers.delete(onStoreChange);
+      mq?.removeEventListener?.('change', onDisplayModeChange);
     };
   }, []);
 

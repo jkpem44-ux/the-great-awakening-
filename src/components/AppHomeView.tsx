@@ -38,7 +38,6 @@ import {
   TESTIMONIES,
   type TestimonyItem,
 } from '../data/fellowshipData';
-import { LEADER_QUOTES } from '../data/leaderQuotes';
 import type { getTodaysDailyScripture } from '../data/dailyVerses';
 import type { NextFellowshipStatus } from '../utils/timezone';
 import type { ActiveSeason } from '../utils/seasonalTheme';
@@ -63,14 +62,15 @@ import {
 } from '../utils/userPreferences';
 import { BackgroundAudioPill } from './BackgroundAudioPill';
 import { QuotesStudioModal } from './QuotesStudioModal';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 import {
-  fetchPublishedLeaderQuotes,
   loadLocalQuotesVault,
   loadSampleGateState,
   subscribeLeaderQuotes,
   type LeaderQuoteRecord,
   type SampleGateState,
 } from '../lib/leaderQuotesService';
+import { detectDeviceContext, setIosWebAppFallback } from '../utils/deviceAndClipboard';
 import {
   attachNotificationTapListener,
   autoPromptNotificationPermissionOnFirstLaunch,
@@ -201,17 +201,18 @@ export function AppHomeView({
   const [adminQuotes, setAdminQuotes] = useState<LeaderQuoteRecord[]>(() =>
     isAdmin ? loadLocalQuotesVault() : []
   );
-  const [publishedQuotes, setPublishedQuotes] = useState<LeaderQuoteRecord[]>([]);
   const [sampleGate, setSampleGate] = useState<SampleGateState>(() => loadSampleGateState());
   const nativeApk = isApkUpdateSupported();
+  const deviceContext = useMemo(() => detectDeviceContext(), []);
 
   useEffect(() => {
+    if (!isAdmin) {
+      setAdminQuotes([]);
+      return;
+    }
     const refreshQuotes = () => {
-      if (isAdmin) {
-        setAdminQuotes(loadLocalQuotesVault());
-        setSampleGate(loadSampleGateState());
-      }
-      void fetchPublishedLeaderQuotes().then(setPublishedQuotes);
+      setAdminQuotes(loadLocalQuotesVault());
+      setSampleGate(loadSampleGateState());
     };
     refreshQuotes();
     return subscribeLeaderQuotes(refreshQuotes);
@@ -357,18 +358,23 @@ export function AppHomeView({
     return () => window.clearInterval(t);
   }, []);
 
-  // Lock body scroll & close sheet on Escape
+  // Lock body scroll & close sheet on Escape or Android Back
   useEffect(() => {
     if (!activeSheet) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onChangeSheet(null);
     };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      onChangeSheet(null);
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };
   }, [activeSheet, onChangeSheet]);
 
@@ -430,11 +436,11 @@ export function AppHomeView({
           className="pointer-events-none absolute -right-10 -bottom-14 w-52 h-52 rounded-full border border-[#D4AF37]/20"
         />
 
-        <div className="relative max-w-5xl mx-auto px-5 sm:px-8 pt-4 pb-12 sm:pb-14">
+        <div className="relative max-w-5xl mx-auto px-4 sm:px-8 pt-[calc(1rem+env(safe-area-inset-top))] pb-12 sm:pb-14">
           {/* Compact Top App Bar Row */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-11 h-11 rounded-full overflow-hidden border-[1.5px] border-[#D4AF37] bg-[#070705] shadow-[0_0_20px_rgba(212,175,55,0.28)] shrink-0 flex items-center justify-center">
+          <div className="flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full overflow-hidden border-[1.5px] border-[#D4AF37] bg-[#070705] shadow-[0_0_20px_rgba(212,175,55,0.28)] shrink-0 flex items-center justify-center">
                 {crestFailed ? (
                   <span className="font-display text-sm text-[#EED486]">GA</span>
                 ) : (
@@ -448,10 +454,10 @@ export function AppHomeView({
                 )}
               </div>
               <div className="min-w-0">
-                <p className="font-display text-base sm:text-lg tracking-[0.06em] text-[#FAF5E9] leading-tight truncate">
+                <p className="font-display text-[15px] sm:text-lg tracking-[0.04em] sm:tracking-[0.06em] text-[#FAF5E9] leading-tight truncate">
                   {FELLOWSHIP_META.appShortName}
                 </p>
-                <p className="text-[11px] tracking-[0.14em] text-[#EED486]/90 truncate">
+                <p className="text-[10.5px] sm:text-[11px] tracking-[0.12em] sm:tracking-[0.14em] text-[#EED486]/90 truncate">
                   Arise · Revive · Impact
                 </p>
               </div>
@@ -467,15 +473,15 @@ export function AppHomeView({
                 title="App Settings"
                 className="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full border border-[#D4AF37]/40 bg-white/5 text-[#EED486] hover:border-[#EED486] hover:bg-white/10 transition-colors cursor-pointer"
               >
-                <Settings className="w-5 h-5" />
+                <Settings className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
               <button
                 type="button"
                 onClick={onOpenMenu}
                 aria-label="Open menu"
-                className="inline-flex items-center justify-center w-11 h-11 rounded-full border border-[#D4AF37]/40 bg-white/5 text-[#FAF5E9] hover:border-[#EED486] hover:bg-white/10 transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full border border-[#D4AF37]/40 bg-white/5 text-[#FAF5E9] hover:border-[#EED486] hover:bg-white/10 transition-colors cursor-pointer"
               >
-                <Menu className="w-5 h-5" />
+                <Menu className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
             </div>
           </div>
@@ -917,8 +923,8 @@ export function AppHomeView({
           </div>
         </section>
 
-        {/* 5b. Quotes by Joel Mugalya (admin-only Studio & Vault; members see ONLY explicitly published quotes) */}
-        {(isAdmin || publishedQuotes.length > 0) && (
+        {/* 5b. Quotes by Joel Mugalya (strictly gated to verified Admins only) */}
+        {isAdmin && (
           <section
             aria-labelledby="leader-quotes-heading"
             className="rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] p-5 space-y-3.5 shadow-[0_6px_18px_rgba(28,25,23,0.04)]"
@@ -936,112 +942,47 @@ export function AppHomeView({
                     Quotes by Joel Mugalya
                   </h2>
                   <p className="text-[11px] text-[#6B6257]">
-                    {isAdmin
-                      ? `Admin-only Vault · Sample Gate ${sampleGate.status === 'approved' ? 'Approved' : 'Pending Approval'}`
-                      : 'Published reflections'}
+                    Admin-only Vault · Sample Gate {sampleGate.status === 'approved' ? 'Approved' : 'Pending Approval'}
                   </p>
                 </div>
               </div>
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setQuotesStudioOpen(true)}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-[#1C1917] text-[#EED486] hover:bg-[#322C25] text-xs font-medium cursor-pointer shrink-0"
-                >
-                  <Quote className="w-3.5 h-3.5" />
-                  <span>Open Quotes Studio</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setQuotesStudioOpen(true)}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#1C1917] text-[#EED486] hover:bg-[#322C25] text-xs font-medium cursor-pointer shrink-0"
+              >
+                <Quote className="w-3.5 h-3.5" />
+                <span>Open Quotes Studio</span>
+              </button>
             </div>
 
-            {isAdmin ? (
-              <div className="rounded-xl bg-[#F8F3E9] border border-[#D4AF37]/45 p-3.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="grid grid-cols-3 gap-4 text-center sm:text-left">
-                  <div>
-                    <p className="text-sm font-semibold text-[#1C1917] tabular-nums">
-                      {adminQuotes.filter((q) => !q.isDeleted && q.status === 'admin_only').length}
-                    </p>
-                    <p className="text-[10.5px] text-[#6B6257]">Admin Only</p>
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-[#166534] tabular-nums">
-                      {adminQuotes.filter((q) => !q.isDeleted && q.status === 'published').length}
-                    </p>
-                    <p className="text-[10.5px] text-[#6B6257]">Published</p>
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-[#9A3412] tabular-nums">
-                      {adminQuotes.filter((q) => q.isDeleted).length}
-                    </p>
-                    <p className="text-[10.5px] text-[#6B6257]">In Trash</p>
-                  </div>
+            <div className="rounded-xl bg-[#F8F3E9] border border-[#D4AF37]/45 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="grid grid-cols-3 gap-4 text-center sm:text-left">
+                <div>
+                  <p className="text-sm font-semibold text-[#1C1917] tabular-nums">
+                    {adminQuotes.filter((q) => !q.isDeleted && q.status === 'admin_only').length}
+                  </p>
+                  <p className="text-[10.5px] text-[#6B6257]">Admin Only</p>
                 </div>
-                <p className="text-[11px] text-[#575049] max-w-sm leading-relaxed">
-                  {sampleGate.status === 'approved'
-                    ? 'Sample styling confirmed. Single and batch imports are ready; all uploads stay hidden until published.'
-                    : 'Sample #1 is pre-loaded for review. Batch import remains locked until you approve the sample layout.'}
-                </p>
+                <div>
+                  <p className="text-sm font-semibold text-[#166534] tabular-nums">
+                    {adminQuotes.filter((q) => !q.isDeleted && q.status === 'published').length}
+                  </p>
+                  <p className="text-[10.5px] text-[#6B6257]">Published</p>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[#9A3412] tabular-nums">
+                    {adminQuotes.filter((q) => q.isDeleted).length}
+                  </p>
+                  <p className="text-[10.5px] text-[#6B6257]">In Trash</p>
+                </div>
               </div>
-            ) : null}
-
-            {(publishedQuotes.length > 0 || LEADER_QUOTES.length > 0) && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {publishedQuotes.map((card) => (
-                  <article
-                    key={card.id}
-                    className="relative rounded-xl overflow-hidden border border-[#D4AF37]/45 bg-[#0C0B08] text-[#FAF5E9] aspect-[2/3] flex flex-col justify-end p-4"
-                  >
-                    {card.normalizedImageUrl ? (
-                      <img
-                        src={card.normalizedImageUrl}
-                        alt={card.author}
-                        className="absolute inset-0 w-full h-full object-contain bg-[#070705]"
-                      />
-                    ) : (
-                      <div className="relative h-full flex flex-col justify-between p-2 border border-[#D4AF37]/25 bg-gradient-to-b from-[#090806] to-[#1A1307]">
-                        <span className="text-[10px] tracking-[0.14em] uppercase text-[#D4AF37]">
-                          Great Awakening
-                        </span>
-                        <p className="font-serif text-sm italic leading-relaxed text-[#FAF5E9]">
-                          “{card.quoteText}”
-                        </p>
-                        <div className="space-y-0.5">
-                          <div className="w-8 h-[2px] bg-[#D4AF37]" />
-                          <p className="text-xs italic text-[#EED486]">{card.author}</p>
-                          {card.reference && (
-                            <p className="text-[10px] text-[#BFB5A3]">{card.reference}</p>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </article>
-                ))}
-                {LEADER_QUOTES.map((card) => (
-                  <article
-                    key={card.id}
-                    className="relative rounded-xl overflow-hidden border border-[#D4AF37]/45 bg-[#0C0B08] text-[#FAF5E9] aspect-[4/5] flex flex-col justify-end p-4"
-                  >
-                    <img
-                      src={card.imageUrl}
-                      alt={card.attribution}
-                      className="absolute inset-0 w-full h-full object-cover opacity-55"
-                    />
-                    <div
-                      aria-hidden="true"
-                      className="absolute inset-0 bg-gradient-to-t from-[#070705] via-[#070705]/65 to-transparent"
-                    />
-                    <div className="relative space-y-2">
-                      <p className="font-serif italic text-sm leading-relaxed text-[#FAF5E9]">
-                        “{card.quote}”
-                      </p>
-                      <p className="text-[11px] tracking-[0.12em] uppercase text-[#EED486]">
-                        — {card.attribution}
-                      </p>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
+              <p className="text-[11px] text-[#575049] max-w-sm leading-relaxed">
+                {sampleGate.status === 'approved'
+                  ? 'Sample styling confirmed. Single and batch imports are ready; all uploads stay hidden until published.'
+                  : 'Sample #1 is pre-loaded for review. Batch import remains locked until you approve the sample layout.'}
+              </p>
+            </div>
           </section>
         )}
 
@@ -1132,8 +1073,8 @@ export function AppHomeView({
         </section>
       </main>
 
-      {/* Quiet Minimal App Footer (clears fixed mobile bottom nav) */}
-      <footer className="max-w-5xl w-full mx-auto px-5 sm:px-8 pt-2 pb-24 md:pb-10 space-y-4 text-center text-xs text-[#6B6257]">
+      {/* Quiet Minimal App Footer (clears fixed mobile bottom nav & Quick Tour card) */}
+      <footer className="max-w-5xl w-full mx-auto px-5 sm:px-8 pt-2 pb-[calc(8.5rem+env(safe-area-inset-bottom))] md:pb-10 space-y-4 text-center text-xs text-[#6B6257]">
         <OrnamentalDivider />
         <p className="font-display tracking-[0.12em] text-[#3F3A34]">
           {FELLOWSHIP_META.fullTitle} @{FELLOWSHIP_META.year}
@@ -1166,6 +1107,15 @@ export function AppHomeView({
           <a href="/terms.html" className="hover:text-[#7F5E10] transition-colors">
             Terms
           </a>
+          {deviceContext.isIosWebFallback && !deviceContext.isNativeApp && !deviceContext.isStandalonePwa && (
+            <button
+              type="button"
+              onClick={() => setIosWebAppFallback(false)}
+              className="hover:text-[#7F5E10] transition-colors cursor-pointer"
+            >
+              Standard Website
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void runUpdateCheck(true)}
@@ -1247,7 +1197,7 @@ export function AppHomeView({
               </div>
 
               {/* Scrollable Sheet Content — Reuses full existing website sections */}
-              <div className="flex-1 overflow-y-auto">
+              <div className="flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
                 {activeSheet === 'fellowship' && (
                   <FellowshipOverviewTabs
                     activeTab={overviewTab}

@@ -51,6 +51,7 @@ import {
   type SampleGateState,
 } from '../lib/leaderQuotesService';
 import { getSyncQueueCount, subscribeSyncQueueCount } from '../utils/syncQueue';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 type StudioTab = 'sample' | 'photo' | 'text' | 'vault';
 type VaultFilter = 'all' | 'admin_only' | 'draft' | 'published' | 'trash';
@@ -147,8 +148,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
     setSampleGate(loadSampleGateState());
     void fetchAllAdminQuotes().then(setQuotes);
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -159,7 +159,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('ga-close-top-overlay', onBackOverlay);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };
@@ -591,7 +591,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
           </div>
 
           {/* 4 Studio Tabs */}
-          <div className="mt-3.5 grid grid-cols-4 gap-1.5" role="tablist" aria-label="Quotes Studio tabs">
+          <div className="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5" role="tablist" aria-label="Quotes Studio tabs">
             {[
               { id: 'sample' as StudioTab, label: 'Sample Gate', icon: ShieldCheck },
               { id: 'photo' as StudioTab, label: 'Photo Upload', icon: ImagePlus },
@@ -607,7 +607,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
                   role="tab"
                   aria-selected={active}
                   onClick={() => setTab(item.id)}
-                  className={`min-h-[38px] px-2 rounded-lg flex items-center justify-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`min-h-[40px] px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#D4AF37] text-[#0A0907]'
                       : 'bg-white/5 text-[#D2C9B8] border border-white/10 hover:border-[#D4AF37]/45 hover:text-white'
@@ -622,7 +622,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4">
           {feedback && (
             <div
               role="status"
@@ -1081,15 +1081,15 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
               </div>
 
               <div className="lg:col-span-7 rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] p-4 flex flex-col items-center justify-center gap-2">
-                <p className="text-[11px] font-medium text-[#7F5E10]">
+                <p className="text-[11px] font-medium text-[#7F5E10] text-center">
                   Live {ASPECT_RATIO_DIMENSIONS[cardAspect].label} Preview ({ASPECT_RATIO_DIMENSIONS[cardAspect].useCase})
                 </p>
-                <div className="rounded-xl overflow-hidden border border-[#D4AF37]/60 bg-[#070705] max-h-[520px] flex items-center justify-center shadow-lg">
+                <div className="rounded-xl overflow-hidden border border-[#D4AF37]/60 bg-[#070705] w-full max-w-[380px] max-h-[62dvh] sm:max-h-[520px] flex items-center justify-center shadow-lg">
                   {cardPreviewUrl ? (
                     <img
                       src={cardPreviewUrl}
                       alt="Generated obsidian and gold quote card preview"
-                      className="max-h-[510px] w-auto object-contain"
+                      className="max-h-[60dvh] sm:max-h-[510px] w-full object-contain"
                     />
                   ) : (
                     <div className="p-10 text-xs text-[#BFB5A3] flex items-center gap-2">

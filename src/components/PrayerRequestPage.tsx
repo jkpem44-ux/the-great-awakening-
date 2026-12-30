@@ -551,8 +551,8 @@ export function PrayerRequestPage({
   return (
     <div className="min-h-screen bg-[#FAF8F3] text-[#1C1917] flex flex-col">
       {/* Sanctuary top navigation bar */}
-      <header className="sticky top-0 z-30 bg-[#070705] text-[#FAF5E9] border-b border-[#D4AF37]/25">
-        <div className="max-w-5xl mx-auto px-6 md:px-10 h-16 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-[#070705] text-[#FAF5E9] border-b border-[#D4AF37]/25">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 md:px-10 h-16 flex items-center justify-between gap-2.5 sm:gap-4">
           <button
             type="button"
             onClick={onBack}
@@ -605,7 +605,7 @@ export function PrayerRequestPage({
           </p>
 
           {/* Tab switcher */}
-          <div className="mt-8 inline-flex border border-[#D4AF37]/40 bg-[#070705] p-1">
+          <div className="mt-8 inline-flex max-w-full flex-wrap sm:flex-nowrap justify-center border border-[#D4AF37]/40 bg-[#070705] p-1 gap-1 sm:gap-0">
             <button
               type="button"
               onClick={() => {
@@ -613,7 +613,7 @@ export function PrayerRequestPage({
                 setMineNotice(null);
                 setMineError(null);
               }}
-              className={`px-5 py-2 text-xs sm:text-sm tracking-[0.04em] transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-3.5 sm:px-5 py-2 text-xs sm:text-sm tracking-[0.04em] transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'send'
                   ? 'bg-[#D4AF37] text-[#0A0907] font-medium'
                   : 'text-[#CFC7B6] hover:text-white'
@@ -627,7 +627,7 @@ export function PrayerRequestPage({
                 setActiveTab('mine');
                 setError(null);
               }}
-              className={`px-5 py-2 text-xs sm:text-sm tracking-[0.04em] transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-3.5 sm:px-5 py-2 text-xs sm:text-sm tracking-[0.04em] transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'mine'
                   ? 'bg-[#D4AF37] text-[#0A0907] font-medium'
                   : 'text-[#CFC7B6] hover:text-white'
@@ -640,7 +640,7 @@ export function PrayerRequestPage({
       </section>
 
       {/* Main content */}
-      <main className="flex-1 py-12 md:py-16 px-6 md:px-10">
+      <main className="flex-1 py-10 sm:py-12 md:py-16 px-4 sm:px-6 md:px-10">
         {!authUser && (!guestMode || showAuthPanel) && (
           <div className="max-w-3xl mx-auto mb-8">
             <MemberChoiceBanner

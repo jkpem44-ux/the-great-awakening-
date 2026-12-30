@@ -75,6 +75,7 @@ import { detectDeviceContext } from '../utils/deviceAndClipboard';
 import { auth } from '../lib/firebase';
 import { flushPendingSyncQueue } from '../lib/memberSyncService';
 import { loadFaithGrowthState } from '../utils/faithGrowthStorage';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 type SettingsTab = 'notifications' | 'audio' | 'reading' | 'sync';
 
@@ -180,15 +181,20 @@ export function AppSettingsModal({
     void getNotificationPermissionState().then(setPermState);
     void refreshBackgroundStatus();
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      onClose();
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };
   }, [open, onClose]);
 
@@ -360,7 +366,7 @@ export function AppSettingsModal({
           <div
             role="tablist"
             aria-label="Settings sections"
-            className="mt-3.5 grid grid-cols-4 gap-1.5"
+            className="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5"
           >
             {tabs.map((item) => {
               const Icon = item.icon;
@@ -372,7 +378,7 @@ export function AppSettingsModal({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setTab(item.id)}
-                  className={`min-h-[38px] px-2 rounded-lg flex items-center justify-center gap-1.5 text-[11px] font-medium tracking-[0.02em] transition-colors cursor-pointer ${
+                  className={`min-h-[40px] px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-xs font-medium tracking-[0.02em] transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#D4AF37] text-[#0A0907]'
                       : 'bg-white/5 text-[#D2C9B8] border border-white/10 hover:border-[#D4AF37]/45 hover:text-white'
@@ -387,7 +393,7 @@ export function AppSettingsModal({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4">
           {feedback && (
             <div
               role="status"

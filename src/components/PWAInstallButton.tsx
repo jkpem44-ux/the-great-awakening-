@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { copyTextWithFallback } from '../utils/deviceAndClipboard';
+import { copyTextWithFallback, setIosWebAppFallback } from '../utils/deviceAndClipboard';
 
 interface PWAInstallButtonProps {
   variant?: 'compact' | 'menu' | 'hero' | 'card';
@@ -254,6 +254,22 @@ export function PWAInstallButton({ variant = 'compact', label }: PWAInstallButto
                       Tap <strong>Add to Home Screen</strong> → <strong>Add</strong>.
                     </li>
                   </ol>
+                  <div className="pt-2 border-t border-white/10 space-y-2">
+                    <p className="text-[11px] text-[#BFB5A3]">
+                      Or open the streamlined iPhone Web App view directly in your browser:
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowGuide(false);
+                        setIosWebAppFallback(true);
+                      }}
+                      className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-semibold tracking-[0.03em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer"
+                    >
+                      <Smartphone className="w-4 h-4 shrink-0" />
+                      <span>Open iPhone Web App</span>
+                    </button>
+                  </div>
                 </div>
               )}
 

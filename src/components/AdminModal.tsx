@@ -33,7 +33,6 @@ import {
 } from '../lib/firebase';
 import { formatFriendlyFirestoreError, isQuotaExceededError } from '../lib/firestoreErrors';
 import {
-  isNativeAndroidApp,
   loadMemberProfile,
   resendMemberVerificationEmail,
   saveMemberProfile,
@@ -41,6 +40,8 @@ import {
   signOutMember,
 } from '../lib/memberSyncService';
 import { getSyncQueueCount } from '../utils/syncQueue';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
+import { detectDeviceContext } from '../utils/deviceAndClipboard';
 import { MemberAuthForm } from './MemberAuthForm';
 import {
   addAdminMember,
@@ -94,18 +95,7 @@ function formatTimestamp(ts: { toDate: () => Date } | null | undefined): string 
 }
 
 function detectAppLikeMode(): boolean {
-  if (isNativeAndroidApp()) return true;
-  if (typeof window === 'undefined') return false;
-  try {
-    const viewParam = new URLSearchParams(window.location.search).get('view');
-    if (viewParam === 'app') return true;
-    if (viewParam === 'web') return false;
-    const standaloneMatch = window.matchMedia?.('(display-mode: standalone)').matches;
-    const iosStandalone = Boolean((window.navigator as { standalone?: boolean }).standalone);
-    return Boolean(standaloneMatch || iosStandalone);
-  } catch {
-    return false;
-  }
+  return detectDeviceContext().isAppMode;
 }
 
 export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps) {
@@ -289,8 +279,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
   // Lock body scroll & Escape handler
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busyAction) {
@@ -300,7 +289,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [open, busyAction, onClose]);
@@ -1497,7 +1486,7 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
         if (event.target === event.currentTarget && !busyAction) onClose();
       }}
     >
-      <div className="w-full max-w-xl max-h-[92vh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/40 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-xl max-h-[92dvh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/40 shadow-2xl overflow-hidden">
         {/* Top dark sanctuary bar */}
         <div className="bg-[#0B0A08] text-[#FAF5E9] px-5 sm:px-7 py-4 border-b border-[#D4AF37]/30 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">

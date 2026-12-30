@@ -4,6 +4,7 @@ import { Check, Copy, Download, Share2, X } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { copyTextWithFallback } from '../utils/deviceAndClipboard';
 import { OFFICIAL_LOGO_URL } from './bible/BibleConstants';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 interface FellowshipInviteModalProps {
   open: boolean;
@@ -19,8 +20,7 @@ export function FellowshipInviteModal({ open, onClose }: FellowshipInviteModalPr
   useEffect(() => {
     if (!open) return;
     let active = true;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -39,7 +39,7 @@ export function FellowshipInviteModal({ open, onClose }: FellowshipInviteModalPr
     });
     return () => {
       active = false;
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };

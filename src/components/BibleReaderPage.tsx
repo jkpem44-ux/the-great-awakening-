@@ -133,6 +133,7 @@ import { BibleExplorePanel, type ExplorePanelTab } from './bible/BibleExplorePan
 import { BibleStandaloneStudySection } from './bible/BibleStandaloneStudySection';
 import { BibleGrowSection } from './bible/BibleGrowSection';
 import { BibleCompareModal } from './bible/BibleCompareModal';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 interface BibleReaderPageProps {
   initialRef?: string | null;
@@ -276,6 +277,87 @@ export function BibleReaderPage({
       if (iosPreview?.url) URL.revokeObjectURL(iosPreview.url);
     };
   }, [iosPreview]);
+
+  useEffect(() => {
+    const hasModalOpen =
+      versionModalOpen ||
+      noteModalOpen ||
+      Boolean(shareModalData) ||
+      Boolean(iosPreview) ||
+      compareModalOpen ||
+      mobileNavOpen;
+    if (!hasModalOpen) return;
+    return acquireBodyScrollLock();
+  }, [versionModalOpen, noteModalOpen, shareModalData, iosPreview, compareModalOpen, mobileNavOpen]);
+
+  useEffect(() => {
+    const closeTopmost = (): boolean => {
+      if (iosPreview) {
+        setIosPreview((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return null;
+        });
+        return true;
+      }
+      if (compareModalOpen) {
+        setCompareModalOpen(false);
+        return true;
+      }
+      if (noteModalOpen) {
+        setNoteModalOpen(false);
+        return true;
+      }
+      if (shareModalData) {
+        setShareModalData(null);
+        return true;
+      }
+      if (versionModalOpen) {
+        setVersionModalOpen(false);
+        setVersionFilter('');
+        return true;
+      }
+      if (showAuthPanel) {
+        setShowAuthPanel(false);
+        return true;
+      }
+      if (mobileToolsOpen) {
+        setMobileToolsOpen(false);
+        return true;
+      }
+      if (mobileNavOpen) {
+        setMobileNavOpen(false);
+        return true;
+      }
+      if (exploreOpen && typeof window !== 'undefined' && window.innerWidth < 1280) {
+        setExploreOpen(false);
+        return true;
+      }
+      return false;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeTopmost();
+    };
+    const onBackOverlay = (e: Event) => {
+      if (closeTopmost()) e.preventDefault();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
+    };
+  }, [
+    iosPreview,
+    compareModalOpen,
+    noteModalOpen,
+    shareModalData,
+    versionModalOpen,
+    showAuthPanel,
+    mobileToolsOpen,
+    mobileNavOpen,
+    exploreOpen,
+  ]);
 
   useEffect(() => {
     preloadBibleVoices();
@@ -1223,7 +1305,7 @@ export function BibleReaderPage({
 
   return (
     <div
-      className={`min-h-[100dvh] flex overflow-x-hidden transition-colors duration-200 ${
+      className={`min-h-[100dvh] flex overflow-x-clip transition-colors duration-200 ${
         isNight ? 'bg-[#0A0907] text-[#F1EAE0]' : 'bg-[#FAF8F3] text-[#1C1917]'
       }`}
     >
@@ -1256,10 +1338,10 @@ export function BibleReaderPage({
       {/* Main Content Shell */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Sanctuary Bar */}
-        <header className={`sticky top-0 z-30 border-b ${topBarBg}`}>
-          <div className="h-16 px-3 sm:px-5 flex items-center justify-between gap-2">
+        <header className={`sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b ${topBarBg}`}>
+          <div className="h-16 px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2">
             {/* Left: mobile menu + smart back arrow (returns to Bible when inside sections!) */}
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
@@ -1276,20 +1358,20 @@ export function BibleReaderPage({
                 }}
                 title={section !== 'read' ? 'Back to Bible' : 'Back to Home'}
                 aria-label={section !== 'read' ? 'Back to Bible chapter' : 'Back to fellowship home'}
-                className="lg:hidden inline-flex items-center justify-center w-9 h-9 text-[#CFC7B6] hover:text-[#EED486] cursor-pointer touch-manipulation"
+                className="lg:hidden inline-flex items-center justify-center w-8 h-9 sm:w-9 text-[#CFC7B6] hover:text-[#EED486] cursor-pointer touch-manipulation"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
             </div>
 
             {/* Center: Prominent Bible App Icon + Search/Passage pill + Books icon */}
-            <div className="flex items-center gap-1.5 min-w-0 flex-1 max-w-md mx-1">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 max-w-md mx-0.5 sm:mx-1">
               <button
                 type="button"
                 onClick={() => openSection('read')}
                 title="Open Bible"
                 aria-label="Open current Bible chapter"
-                className={`inline-flex items-center justify-center w-10 h-10 rounded-full border shrink-0 transition-colors cursor-pointer touch-manipulation ${
+                className={`inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full border shrink-0 transition-colors cursor-pointer touch-manipulation ${
                   section === 'read'
                     ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] shadow-sm'
                     : 'bg-[#1C1A15] border-[#D4AF37]/60 text-[#EED486] hover:bg-[#D4AF37]/15'
@@ -1300,7 +1382,7 @@ export function BibleReaderPage({
               <button
                 type="button"
                 onClick={() => openSection('search')}
-                className="flex-1 min-w-0 h-10 px-3 sm:px-4 rounded-full bg-[#1C1A15] border border-[#3A3429] hover:border-[#D4AF37]/60 flex items-center gap-2 text-left transition-colors cursor-pointer touch-manipulation"
+                className="flex-1 min-w-0 h-9 sm:h-10 px-2.5 sm:px-4 rounded-full bg-[#1C1A15] border border-[#3A3429] hover:border-[#D4AF37]/60 flex items-center gap-1.5 sm:gap-2 text-left transition-colors cursor-pointer touch-manipulation"
               >
                 <Search className="w-3.5 h-3.5 text-[#CFC7B6] shrink-0" />
                 <span className="text-xs sm:text-sm text-[#F5EFE2] truncate">
@@ -2452,7 +2534,7 @@ export function BibleReaderPage({
         </div>
 
         {/* Quiet footer */}
-        <footer className="bg-[#070705] text-[#9E9484] border-t border-white/10 pt-7 pb-24 lg:pb-7 px-6 text-center text-xs">
+        <footer className="bg-[#070705] text-[#9E9484] border-t border-white/10 pt-7 pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-7 px-6 text-center text-xs">
           <p className="font-display tracking-[0.12em] text-[#E8DFCE]">
             {FELLOWSHIP_META.fullTitle} @{FELLOWSHIP_META.year}
           </p>

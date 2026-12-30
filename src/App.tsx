@@ -38,6 +38,7 @@ import { AppSettingsModal, OPEN_SETTINGS_EVENT } from './components/AppSettingsM
 import { AppTourModal } from './components/AppTourModal';
 import { WebsiteEditorialModal } from './components/WebsiteEditorialModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { detectDeviceContext, IOS_WEBAPP_MODE_EVENT } from './utils/deviceAndClipboard';
 import {
   checkForApkUpdate,
   detectAndAnnounceAppliedUpdate,
@@ -165,12 +166,9 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [appSheet, setAppSheet] = useState<AppSheetId>(null);
   const [webModal, setWebModal] = useState<AppSheetId>(null);
-  const [viewOverride] = useState<'auto' | 'app' | 'web'>(() => {
-    if (typeof window === 'undefined') return 'auto';
-    const v = new URLSearchParams(window.location.search).get('view');
-    if (v === 'app' || v === 'web') return v;
-    return 'auto';
-  });
+  const [iosWebFallback, setIosWebFallback] = useState<boolean>(
+    () => detectDeviceContext().isIosWebFallback
+  );
   const isNativeAndroid = useMemo(() => {
     try {
       return Capacitor.isNativePlatform();
@@ -179,8 +177,20 @@ export default function App() {
     }
   }, []);
   const { isInstalled } = usePWAInstall();
+  const deviceContext = useMemo(() => detectDeviceContext(), [iosWebFallback, isInstalled]);
   const isAppExperience =
-    isNativeAndroid || viewOverride === 'app' || (viewOverride === 'auto' && isInstalled);
+    isNativeAndroid ||
+    isInstalled ||
+    deviceContext.isStandalonePwa ||
+    (deviceContext.os === 'ios' && iosWebFallback);
+
+  useEffect(() => {
+    const syncIosFallback = () => {
+      setIosWebFallback(detectDeviceContext().isIosWebFallback);
+    };
+    window.addEventListener(IOS_WEBAPP_MODE_EVENT, syncIosFallback);
+    return () => window.removeEventListener(IOS_WEBAPP_MODE_EVENT, syncIosFallback);
+  }, []);
   const [now, setNow] = useState<Date>(() => new Date());
   const [exitHintVisible, setExitHintVisible] = useState(false);
   const navStackRef = useRef<string[]>([]);
@@ -328,6 +338,14 @@ export default function App() {
       setActiveHash(next);
       if (next === '#admin') {
         setAdminOpen(true);
+      } else if (next === '#schedule' || next === '#testimonies' || next === '#message') {
+        const sheet = next.slice(1) as 'schedule' | 'testimonies' | 'message';
+        if (isAppExperience) setAppSheet(sheet);
+        else setWebModal(sheet);
+      } else if (next === '#about' || next === '#story' || next === '#leadership' || next === '#video') {
+        setOverviewTab(next.slice(1) as OverviewTabId);
+        if (isAppExperience) setAppSheet('fellowship');
+        else setWebModal('fellowship');
       }
     };
     window.addEventListener('hashchange', syncRoute);
@@ -336,7 +354,7 @@ export default function App() {
       window.removeEventListener('hashchange', syncRoute);
       window.removeEventListener('popstate', syncRoute);
     };
-  }, []);
+  }, [isAppExperience]);
 
   useEffect(() => {
     let active = true;
@@ -857,7 +875,7 @@ export default function App() {
           <div
             role="region"
             aria-label="Guided app tour prompt"
-            className="fixed bottom-20 left-3 right-3 sm:left-auto sm:right-5 sm:max-w-sm z-40 rounded-2xl bg-[#0D0B07]/95 border border-[#D4AF37]/55 text-[#FAF5E9] px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
+            className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 sm:max-w-sm z-40 rounded-2xl bg-[#0D0B07]/95 border border-[#D4AF37]/55 text-[#FAF5E9] px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
           >
             <div className="min-w-0">
               <p className="text-xs font-semibold text-[#EED486]">Quick App Tour</p>
@@ -912,7 +930,7 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-[#0B0A08]/95 border border-[#D4AF37]/50 text-[#FAF5E9] text-xs tracking-[0.04em] shadow-xl pointer-events-none whitespace-nowrap"
+            className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-[#0B0A08]/95 border border-[#D4AF37]/50 text-[#FAF5E9] text-xs tracking-[0.04em] shadow-xl pointer-events-none whitespace-nowrap"
           >
             Press back again to exit
           </div>
@@ -956,7 +974,7 @@ export default function App() {
 
       <main>
         {/* 1. Architectural Editorial Hero (sharp magazine style, distinct from the curved App Home) */}
-        <section className="relative bg-[#070705] text-[#F5EFE2] pt-20 pb-8 md:pb-12 border-b border-[#D4AF37]/30 overflow-hidden">
+        <section className="relative bg-[#070705] text-[#F5EFE2] pt-[calc(5.75rem+env(safe-area-inset-top))] md:pt-[calc(6.75rem+env(safe-area-inset-top))] pb-9 md:pb-14 border-b border-[#D4AF37]/30 overflow-hidden">
           <div className="max-w-6xl mx-auto px-5 md:px-10">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-10 items-center">
               <div className="md:col-span-8 text-center md:text-left">
@@ -1419,7 +1437,7 @@ export default function App() {
       </main>
 
       {/* Quiet institutional footer */}
-      <footer className="bg-[#050504] text-[#9E9484] border-t border-white/10 pt-6 pb-24 md:pb-6">
+      <footer className="bg-[#050504] text-[#9E9484] border-t border-white/10 pt-6 pb-[calc(9.5rem+env(safe-area-inset-bottom))] md:pb-6">
         <div className="max-w-6xl mx-auto px-5 md:px-10 flex flex-col md:flex-row items-center justify-between gap-5 text-xs">
           <div className="flex items-center gap-3.5 text-center sm:text-left">
             <a

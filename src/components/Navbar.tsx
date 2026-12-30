@@ -24,6 +24,7 @@ import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ShareButton } from './ShareButton';
 import { BackgroundAudioPill } from './BackgroundAudioPill';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 interface NavbarProps {
   onOpenBooklet: () => void;
@@ -94,24 +95,29 @@ export function Navbar({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setFellowshipMenuOpen(false);
     };
+    const handleBackOverlay = (event: Event) => {
+      event.preventDefault();
+      setFellowshipMenuOpen(false);
+    };
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('ga-close-top-overlay', handleBackOverlay);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('ga-close-top-overlay', handleBackOverlay);
     };
   }, [fellowshipMenuOpen]);
 
   useEffect(() => {
     if (!isDrawerOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setDrawerOpen(false);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isDrawerOpen]);
@@ -126,7 +132,7 @@ export function Navbar({
     <>
       {!hideHeader && (
       <header
-        className={`fixed top-0 left-0 right-0 z-40 transition-colors duration-200 ${
+        className={`fixed top-0 left-0 right-0 z-40 pt-[env(safe-area-inset-top)] transition-colors duration-200 ${
           scrolled || isDrawerOpen
             ? 'bg-[#070705]/95 backdrop-blur-md border-b border-[#D4AF37]/20'
             : 'bg-[#070705]/85 backdrop-blur-sm border-b border-white/10'
@@ -139,22 +145,22 @@ export function Navbar({
           style={{ width: `${scrollProgress}%` }}
         />
 
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-3 lg:gap-6">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-2 lg:gap-6">
           {/* Zone 1: Menu trigger on mobile + Brand logo mark & wordmark */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button
               type="button"
               aria-label={isDrawerOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={isDrawerOpen}
               onClick={() => setDrawerOpen(!isDrawerOpen)}
-              className="md:hidden inline-flex items-center justify-center w-10 h-10 -ml-2 text-[#F5E7BA] hover:text-white transition-colors cursor-pointer"
+              className="md:hidden inline-flex items-center justify-center w-9 h-9 -ml-1 sm:ml-0 text-[#F5E7BA] hover:text-white transition-colors cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             <a
               href="#top"
-              className="inline-flex items-center gap-2.5 font-display text-sm sm:text-base lg:text-lg tracking-[0.06em] lg:tracking-[0.12em] text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 sm:gap-2.5 font-display text-sm sm:text-base lg:text-lg tracking-[0.04em] sm:tracking-[0.06em] lg:tracking-[0.12em] text-[#F5E7BA] hover:text-white transition-colors min-w-0"
             >
               <span className="w-8 h-8 lg:w-9 lg:h-9 rounded-full overflow-hidden border border-[#D4AF37]/55 bg-[#070705] shrink-0 block">
                 <img
@@ -163,8 +169,8 @@ export function Navbar({
                   className="w-full h-full object-cover object-top scale-[1.36] origin-[50%_4%]"
                 />
               </span>
-              <span className="sm:hidden">{FELLOWSHIP_META.appShortName}</span>
-              <span className="hidden sm:inline">{FELLOWSHIP_META.shortTitle}</span>
+              <span className="sm:hidden truncate">{FELLOWSHIP_META.appShortName}</span>
+              <span className="hidden sm:inline whitespace-nowrap">{FELLOWSHIP_META.shortTitle}</span>
             </a>
           </div>
 
@@ -290,7 +296,7 @@ export function Navbar({
           </nav>
 
           {/* Zone 3: One-tap audio mute + Share + Always-visible Download App + primary Booklet button on desktop */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <BackgroundAudioPill compact tone="dark" />
             <ShareButton variant="hero" className="hidden sm:inline-flex" />
             <div className="lg:hidden">
@@ -327,7 +333,7 @@ export function Navbar({
             <aside className="w-[82vw] max-w-[320px] h-full bg-white text-[#1C1917] shadow-2xl flex flex-col overflow-hidden">
               {/* Branded Obsidian & Gold Header */}
               <div
-                className="px-6 pt-7 pb-6 text-[#FAF5E9] relative shrink-0"
+                className="px-6 pt-[max(1.75rem,env(safe-area-inset-top))] pb-6 text-[#FAF5E9] relative shrink-0"
                 style={{
                   background:
                     'linear-gradient(145deg, #1B150A 0%, #0D0B07 60%, #070705 100%)',
@@ -394,7 +400,10 @@ export function Navbar({
                   )}
                   <a
                     href="#video"
-                    onClick={() => handleOverviewNav('video')}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleOverviewNav('video');
+                    }}
                     className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
                   >
                     <Film className="w-5 h-5 text-[#9A7418] shrink-0" />
@@ -419,7 +428,10 @@ export function Navbar({
                   </p>
                   <a
                     href="#about"
-                    onClick={() => handleOverviewNav('about')}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleOverviewNav('about');
+                    }}
                     className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
                   >
                     <Users className="w-5 h-5 text-[#9A7418] shrink-0" />
@@ -427,7 +439,10 @@ export function Navbar({
                   </a>
                   <a
                     href="#story"
-                    onClick={() => handleOverviewNav('story')}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleOverviewNav('story');
+                    }}
                     className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
                   >
                     <History className="w-5 h-5 text-[#9A7418] shrink-0" />
@@ -435,7 +450,10 @@ export function Navbar({
                   </a>
                   <a
                     href="#leadership"
-                    onClick={() => handleOverviewNav('leadership')}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleOverviewNav('leadership');
+                    }}
                     className="flex items-center gap-3.5 py-2.5 text-[15px] font-medium text-[#1C1917] hover:text-[#8A6510] transition-colors"
                   >
                     <Heart className="w-5 h-5 text-[#9A7418] shrink-0" />

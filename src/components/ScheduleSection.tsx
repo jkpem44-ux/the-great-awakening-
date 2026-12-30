@@ -84,14 +84,14 @@ export function ScheduleSection() {
       id="schedule"
       className="bg-[#0B0A08] text-[#F4EFE6] py-10 md:py-14 border-y border-[#D4AF37]/20 scroll-mt-16"
     >
-      <div className="max-w-6xl mx-auto px-6 md:px-10">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-10">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
           {/* Compact heading, next fellowship & calendar actions */}
           <div className="lg:col-span-5">
             <p className="text-xs tracking-[0.14em] text-[#D4AF37]">
               Weekly Rhythm · {FELLOWSHIP_META.meetingDaysShort}
             </p>
-            <h2 className="mt-2 font-display text-2xl md:text-3xl tracking-[0.04em] text-[#FAF5E9] leading-tight text-balance">
+            <h2 className="mt-2 font-display text-[clamp(1.35rem,3vw,1.875rem)] tracking-[0.04em] text-[#FAF5E9] leading-tight text-balance">
               Structure of How We Do Things
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-[#D2C9B8] line-clamp-3">
@@ -156,7 +156,7 @@ export function ScheduleSection() {
                       setFiveDayFeedback({ ok: res.ok, text: res.message });
                       setFiveDayBusy(false);
                     }}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <CalendarCheck className="w-4 h-4 shrink-0" />
                     {fiveDayBusy
@@ -170,7 +170,7 @@ export function ScheduleSection() {
                     href={primaryAllUrl}
                     target={primaryOpensSameTab ? undefined : '_blank'}
                     rel={primaryOpensSameTab ? undefined : 'noopener noreferrer'}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors whitespace-nowrap"
                   >
                     <CalendarCheck className="w-4 h-4 shrink-0" />
                     Add All 5 Nights
@@ -179,7 +179,7 @@ export function ScheduleSection() {
                 <button
                   type="button"
                   onClick={() => setInviteOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs text-[#EED486] border border-[#D4AF37]/45 hover:border-[#EED486] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2.5 text-xs text-[#EED486] border border-[#D4AF37]/45 hover:border-[#EED486] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <QrCode className="w-3.5 h-3.5 shrink-0" />
                   Invite / QR Code
@@ -272,7 +272,7 @@ export function ScheduleSection() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setFilter(option.id)}
-                    className={`px-3 py-1.5 text-xs tracking-[0.04em] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`min-h-[38px] px-3 py-1.5 text-xs tracking-[0.04em] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                       active
                         ? 'bg-[#D4AF37] text-[#0A0907] font-medium'
                         : 'text-[#CFC7B6] hover:text-white border border-white/15 hover:border-[#D4AF37]/50'

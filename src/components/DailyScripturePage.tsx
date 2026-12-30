@@ -61,6 +61,7 @@ import {
 } from '../data/scriptureDesigns';
 import { copyTextWithFallback, isMobileOrNativeDevice } from '../utils/deviceAndClipboard';
 import { loadUserPreferences, subscribeUserPreferences } from '../utils/userPreferences';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 interface DailyScripturePageProps {
   isAdmin: boolean;
@@ -166,18 +167,42 @@ export function DailyScripturePage({
     };
   }, [lightboxUrl]);
 
-  // Close overlays with Escape key
+  // Lock scroll & close overlays with Escape key or Android Back
   useEffect(() => {
     if (!lightboxOpen && !versionModalOpen && !iosPreview) return;
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (lightboxOpen) closeLightbox();
-        else if (versionModalOpen) setVersionModalOpen(false);
-        else if (iosPreview) closeIosPreview();
+    const releaseLock = acquireBodyScrollLock();
+    const closeTopmost = () => {
+      if (iosPreview) {
+        setIosPreview((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return null;
+        });
+      } else if (versionModalOpen) {
+        setVersionModalOpen(false);
+      } else if (lightboxOpen) {
+        lightboxReqIdRef.current += 1;
+        setLightboxOpen(false);
+        setLightboxBusy(false);
+        setLightboxUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return null;
+        });
       }
     };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') closeTopmost();
+    };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      closeTopmost();
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
+    return () => {
+      releaseLock();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
+    };
   }, [lightboxOpen, versionModalOpen, iosPreview]);
 
   // Automatically refresh if the page stays open past midnight (Africa/Kampala)
@@ -503,8 +528,8 @@ export function DailyScripturePage({
   return (
     <div className="min-h-screen bg-[#FAF8F3] text-[#1C1917] flex flex-col">
       {/* Sanctuary top navigation bar */}
-      <header className="sticky top-0 z-30 bg-[#070705] text-[#FAF5E9] border-b border-[#D4AF37]/25">
-        <div className="max-w-5xl mx-auto px-6 md:px-10 h-16 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-[#070705] text-[#FAF5E9] border-b border-[#D4AF37]/25">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 md:px-10 h-16 flex items-center justify-between gap-2.5 sm:gap-4">
           <button
             type="button"
             onClick={onBack}

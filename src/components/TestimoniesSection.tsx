@@ -14,6 +14,7 @@ import {
   splitTestimonyParagraphs,
   type TestimonyRecord,
 } from '../lib/testimoniesService';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 interface TestimoniesSectionProps {
   approvedTestimonies: TestimonyRecord[];
@@ -75,8 +76,7 @@ export function TestimoniesSection({
 
   useEffect(() => {
     if (!activeItem) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpenId(null);
       else if (e.key === 'ArrowRight' && visibleItems.length > 1) {
@@ -85,10 +85,16 @@ export function TestimoniesSection({
         setOpenId(visibleItems[(activeIndex - 1 + visibleItems.length) % visibleItems.length].id);
       }
     };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      setOpenId(null);
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };
   }, [activeItem, activeIndex, visibleItems]);
 
@@ -97,7 +103,7 @@ export function TestimoniesSection({
       id="testimonies"
       className="bg-[#F3EFE6] text-[#1C1917] py-10 md:py-12 border-t border-[#E4DDD0] scroll-mt-16"
     >
-      <div className="max-w-6xl mx-auto px-6 md:px-10">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-10">
         {/* Compact header + filter tabs */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-[#D9D1C2]">
           <div className="max-w-xl">

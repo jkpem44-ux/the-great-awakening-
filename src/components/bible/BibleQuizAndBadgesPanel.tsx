@@ -235,7 +235,7 @@ export function BibleQuizAndBadgesPanel({
               key={item.id}
               type="button"
               onClick={() => setInnerView(item.id)}
-              className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-medium border transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] py-2.5 px-2 text-xs font-medium border transition-colors cursor-pointer ${
                 active
                   ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907]'
                   : `${surface} hover:border-[#D4AF37]`
@@ -320,7 +320,7 @@ export function BibleQuizAndBadgesPanel({
                         type="button"
                         disabled={selectedOption !== null}
                         onClick={() => handleAnswer(idx)}
-                        className={`text-left px-3.5 py-3 border text-xs sm:text-sm transition-colors cursor-pointer ${cls}`}
+                        className={`text-left min-h-[44px] px-3.5 py-3 border text-xs sm:text-sm transition-colors cursor-pointer ${cls}`}
                       >
                         {opt}
                       </button>
@@ -466,7 +466,7 @@ export function BibleQuizAndBadgesPanel({
                   <button
                     type="button"
                     onClick={() => (unlocked ? setSelectedCard(card) : handleUnlockCard(card))}
-                    className={`w-full py-2 text-[11px] font-semibold uppercase tracking-[0.08em] cursor-pointer ${
+                    className={`w-full min-h-[44px] py-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] cursor-pointer ${
                       unlocked
                         ? 'border border-[#D4AF37]/55 text-[#9A7418] hover:bg-[#D4AF37]/10'
                         : 'bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486]'

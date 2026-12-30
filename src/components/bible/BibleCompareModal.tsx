@@ -6,6 +6,7 @@ import {
   type BibleVersionConfig,
 } from '../../data/bibleVersions';
 import { fetchVerseSnippet } from '../../utils/bibleService';
+import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
 
 interface BibleCompareModalProps {
   open: boolean;
@@ -41,7 +42,22 @@ export function BibleCompareModal({
     setCompareVersionId((curr) =>
       curr === primaryVersion.id ? (primaryVersion.id === 'KJV' ? 'BSB' : 'KJV') : curr
     );
-  }, [open, primaryVersion.id]);
+    const releaseLock = acquireBodyScrollLock();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
+    return () => {
+      releaseLock();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
+    };
+  }, [open, primaryVersion.id, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -98,7 +114,7 @@ export function BibleCompareModal({
       onClick={onClose}
     >
       <div
-        className={`w-full max-w-2xl max-h-[90vh] flex flex-col border shadow-2xl ${modalBg}`}
+        className={`w-full max-w-2xl max-h-[90dvh] flex flex-col border shadow-2xl ${modalBg}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-[#D4AF37]/25 flex items-center justify-between gap-3">

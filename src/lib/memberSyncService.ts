@@ -365,10 +365,17 @@ function timestampToIso(value: unknown): string {
   if (value instanceof Timestamp) {
     return value.toDate().toISOString();
   }
-  if (typeof value === 'string' && value.length > 0) {
+  if (typeof value === 'object' && value !== null && 'toDate' in value && typeof (value as { toDate?: unknown }).toDate === 'function') {
+    try {
+      return (value as { toDate: () => Date }).toDate().toISOString();
+    } catch {
+      // fall through
+    }
+  }
+  if (typeof value === 'string' && value.length > 0 && !Number.isNaN(Date.parse(value))) {
     return value;
   }
-  return new Date().toISOString();
+  return '1970-01-01T00:00:00.000Z';
 }
 
 function isValidHighlightColor(val: unknown): val is HighlightColor {

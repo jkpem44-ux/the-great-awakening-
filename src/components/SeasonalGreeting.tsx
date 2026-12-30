@@ -7,6 +7,7 @@ import {
   shareOrDownloadNewYearCard,
 } from '../utils/renderNewYearCard';
 import { isMobileOrNativeDevice } from '../utils/deviceAndClipboard';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 const OFFICIAL_SITE_URL = 'https://the-great-awakening.fellowship-c.workers.dev/';
 
@@ -148,26 +149,33 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
 
   useEffect(() => {
     if (!visible) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (iosPreview) {
-          setIosPreview((prev) => {
-            if (prev?.url) URL.revokeObjectURL(prev.url);
-            return null;
-          });
-        } else {
-          onClose();
-        }
+    const closeTopmost = () => {
+      if (iosPreview) {
+        setIosPreview((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return null;
+        });
+      } else {
+        onClose();
       }
     };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeTopmost();
+    };
+    const onBackOverlay = (event: Event) => {
+      event.preventDefault();
+      closeTopmost();
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
 
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };
   }, [visible, onClose, iosPreview]);
 
@@ -272,7 +280,7 @@ export function SeasonalGreetingModal({ season, open, onClose }: SeasonalGreetin
             type="button"
             onClick={onClose}
             aria-label="Close seasonal greeting"
-            className="absolute top-3 right-3 sm:top-4 sm:right-4 p-2 text-[#B9B09E] hover:text-[#FAF5E9] transition-colors cursor-pointer z-10"
+            className="absolute top-2.5 right-2.5 sm:top-3.5 sm:right-3.5 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-[#B9B09E] hover:text-[#FAF5E9] transition-colors cursor-pointer z-20"
           >
             <X className="w-5 h-5" />
           </button>

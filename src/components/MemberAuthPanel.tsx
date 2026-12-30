@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Cloud, Loader2, LogIn, LogOut, Mail, UserRound, X } from 'lucide-react';
 import {
@@ -8,6 +8,7 @@ import {
   signOutMember,
 } from '../lib/memberSyncService';
 import { getSyncQueueCount } from '../utils/syncQueue';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 import { MemberAuthForm } from './MemberAuthForm';
 
 interface MemberChoiceBannerProps {
@@ -194,6 +195,25 @@ export function MemberAccountButton({
 }: MemberAccountButtonProps) {
   const [signingOut, setSigningOut] = useState(false);
   const [confirmUnsyncedCount, setConfirmUnsyncedCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (confirmUnsyncedCount === null) return;
+    const releaseLock = acquireBodyScrollLock();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmUnsyncedCount(null);
+    };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      setConfirmUnsyncedCount(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
+    return () => {
+      releaseLock();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
+    };
+  }, [confirmUnsyncedCount]);
 
   const handleSignOut = async (force = false) => {
     if (signingOut) return;

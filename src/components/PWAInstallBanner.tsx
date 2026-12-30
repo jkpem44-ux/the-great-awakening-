@@ -35,7 +35,7 @@ export function PWAInstallBanner() {
   return (
     <aside
       aria-label={`Download ${FELLOWSHIP_META.appShortName} App`}
-      className="fixed bottom-[74px] md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 sm:w-[390px] z-30 bg-[#0C0B08]/95 backdrop-blur-md border border-[#D4AF37]/60 text-[#FAF5E9] shadow-2xl px-3.5 py-2.5 flex items-center gap-3"
+      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 sm:w-[390px] z-30 bg-[#0C0B08]/95 backdrop-blur-md border border-[#D4AF37]/60 text-[#FAF5E9] shadow-2xl px-3.5 py-2.5 flex items-center gap-3"
     >
       <img
         src="/pwa-192x192.png"

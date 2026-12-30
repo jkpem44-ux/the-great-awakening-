@@ -6,15 +6,69 @@ export interface DeviceContext {
   os: DeviceOs;
   isNativeApp: boolean;
   isStandalonePwa: boolean;
+  isIosWebFallback: boolean;
   isAppMode: boolean;
   isMobile: boolean;
   saveLabel: string;
   platformLabel: string;
 }
 
+const IOS_WEBAPP_FALLBACK_KEY = 'ga_ios_webapp_fallback_v1';
+export const IOS_WEBAPP_MODE_EVENT = 'ga-ios-webapp-mode';
+
+function detectDeviceOs(isNativeApp: boolean): DeviceOs {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  if (/iPhone|iPad|iPod/i.test(ua)) {
+    return 'ios';
+  }
+  if (/Macintosh/i.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1) {
+    return 'ios';
+  }
+  if (/Android/i.test(ua) || isNativeApp) {
+    return 'android';
+  }
+  if (typeof window !== 'undefined' && /Mobile|Opera Mini|IEMobile/i.test(ua)) {
+    return 'android';
+  }
+  return 'desktop';
+}
+
+export function isStandaloneAppDisplay(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const standaloneMatch = window.matchMedia?.('(display-mode: standalone)').matches;
+    const iosStandalone = Boolean((window.navigator as { standalone?: boolean }).standalone);
+    return Boolean(standaloneMatch || iosStandalone);
+  } catch {
+    return false;
+  }
+}
+
+export function setIosWebAppFallback(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (enabled) {
+      window.localStorage.setItem(IOS_WEBAPP_FALLBACK_KEY, '1');
+    } else {
+      window.localStorage.removeItem(IOS_WEBAPP_FALLBACK_KEY);
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.delete('view');
+    if (enabled) {
+      url.searchParams.set('view', 'app');
+    }
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    window.dispatchEvent(new CustomEvent(IOS_WEBAPP_MODE_EVENT, { detail: enabled }));
+  } catch {
+    // ignore storage/history errors
+  }
+}
+
 /**
  * Detects OS (Android, iPhone/iOS, laptop/desktop) and runtime context
- * (Capacitor native APK vs installed PWA vs browser tab) across all views.
+ * (Capacitor native APK vs OS standalone PWA vs iPhone web-app fallback vs website).
+ * Desktop/laptop and Android mobile browsers stay on the website experience by default,
+ * ignoring ?view=app unless running inside Capacitor or an installed OS standalone PWA.
  */
 export function detectDeviceContext(): DeviceContext {
   let isNativeApp = false;
@@ -24,41 +78,38 @@ export function detectDeviceContext(): DeviceContext {
     isNativeApp = false;
   }
 
-  let isStandalonePwa = false;
-  if (typeof window !== 'undefined') {
+  const os = detectDeviceOs(isNativeApp);
+  const isStandalonePwa = isStandaloneAppDisplay();
+
+  let isIosWebFallback = false;
+  if (typeof window !== 'undefined' && os === 'ios' && !isNativeApp && !isStandalonePwa) {
     try {
-      const standaloneMatch = window.matchMedia?.('(display-mode: standalone)').matches;
-      const iosStandalone = Boolean((window.navigator as { standalone?: boolean }).standalone);
       const viewParam = new URLSearchParams(window.location.search).get('view');
-      isStandalonePwa = Boolean(standaloneMatch || iosStandalone || viewParam === 'app');
+      if (viewParam === 'app') {
+        window.localStorage.setItem(IOS_WEBAPP_FALLBACK_KEY, '1');
+        isIosWebFallback = true;
+      } else if (viewParam === 'web') {
+        window.localStorage.removeItem(IOS_WEBAPP_FALLBACK_KEY);
+        isIosWebFallback = false;
+      } else {
+        isIosWebFallback = window.localStorage.getItem(IOS_WEBAPP_FALLBACK_KEY) === '1';
+      }
     } catch {
-      isStandalonePwa = false;
+      isIosWebFallback = false;
     }
   }
 
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
-  let os: DeviceOs = 'desktop';
-  if (/iPhone|iPad|iPod/i.test(ua)) {
-    os = 'ios';
-  } else if (/Macintosh/i.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1) {
-    os = 'ios';
-  } else if (/Android/i.test(ua) || (isNativeApp && os === 'desktop')) {
-    os = 'android';
-  } else if (
-    typeof window !== 'undefined' &&
-    /Mobile|Opera Mini|IEMobile/i.test(ua)
-  ) {
-    os = 'android';
-  }
-
-  const isMobile = isNativeApp || os !== 'desktop' || (typeof window !== 'undefined' && navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
-  const isAppMode = isNativeApp || isStandalonePwa;
+  const isMobile =
+    isNativeApp ||
+    os !== 'desktop' ||
+    (typeof window !== 'undefined' && navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
+  const isAppMode = isNativeApp || isStandalonePwa || isIosWebFallback;
 
   const saveLabel = isMobile ? 'Save to Phone' : 'Save to Computer';
   const platformLabel = isNativeApp
     ? 'Android App'
     : os === 'ios'
-      ? isStandalonePwa
+      ? isStandalonePwa || isIosWebFallback
         ? 'iPhone Web App'
         : 'iPhone / iPad'
       : os === 'android'
@@ -73,6 +124,7 @@ export function detectDeviceContext(): DeviceContext {
     os,
     isNativeApp,
     isStandalonePwa,
+    isIosWebFallback,
     isAppMode,
     isMobile,
     saveLabel,
