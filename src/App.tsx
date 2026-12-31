@@ -1,14 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { getRedirectResult, onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowRight,
-  BookMarked,
   BookOpen,
   Calendar,
   Check,
   Download,
-  HeartHandshake,
   Loader2,
   MessageCircle,
   MessageSquare,
@@ -30,14 +28,11 @@ import { type TestimonyPrefill } from './components/ShareTestimonyPage';
 import { SeasonalGreetingModal, SeasonalGreetingStrip } from './components/SeasonalGreeting';
 import { ShareButton } from './components/ShareButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { PWAInstallBanner } from './components/PWAInstallBanner';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { FellowshipOverviewTabs, type OverviewTabId } from './components/FellowshipOverviewTabs';
 import { AppHomeView, type AppSheetId } from './components/AppHomeView';
 import { AppSettingsModal, OPEN_SETTINGS_EVENT } from './components/AppSettingsModal';
 import { AppTourModal } from './components/AppTourModal';
 import { WebsiteEditorialModal } from './components/WebsiteEditorialModal';
-import { usePWAInstall } from './hooks/usePWAInstall';
 import { detectDeviceContext, IOS_WEBAPP_MODE_EVENT } from './utils/deviceAndClipboard';
 import {
   checkForApkUpdate,
@@ -63,6 +58,7 @@ import {
 } from './utils/faithGrowthStorage';
 import { initAutoStartBackgroundMusic } from './utils/backgroundMusic';
 import {
+  getMemberAuthErrorDetails,
   flushPendingSyncQueue,
   loadAndMergeCloudAppPrefs,
   loadAndMergeCloudFaithGrowth,
@@ -70,6 +66,10 @@ import {
   saveCloudFaithGrowth,
 } from './lib/memberSyncService';
 import { getNextFellowshipStatus } from './utils/timezone';
+import {
+  initializeFellowshipNotifications,
+  WEB_REMINDER_EVENT,
+} from './utils/fellowshipNotifications';
 import { auth } from './lib/firebase';
 import {
   checkIsCurrentUserAdmin,
@@ -102,12 +102,57 @@ const AdminModal = lazy(() =>
   import('./components/AdminModal').then((m) => ({ default: m.AdminModal }))
 );
 
+let authRedirectResultPromise: ReturnType<typeof getRedirectResult> | null = null;
+
+function resolveAuthRedirectOnce() {
+  if (!authRedirectResultPromise) authRedirectResultPromise = getRedirectResult(auth);
+  return authRedirectResultPromise;
+}
+
 function RouteLoadingFallback() {
   return (
     <div className="min-h-screen bg-[#070705] text-[#EED486] flex items-center justify-center">
       <div className="flex items-center gap-2.5 text-sm tracking-[0.06em]">
         <Loader2 className="w-4 h-4 animate-spin" />
         <span>Loading...</span>
+      </div>
+    </div>
+  );
+}
+
+function WebReminderToast() {
+  const [reminder, setReminder] = useState<{ title: string; message: string } | null>(null);
+
+  useEffect(() => {
+    const onReminder = (event: Event) => {
+      const detail = (event as CustomEvent<{ title?: string; message?: string }>).detail;
+      if (!detail?.message) return;
+      setReminder({ title: detail.title || 'Fellowship reminder', message: detail.message });
+    };
+    window.addEventListener(WEB_REMINDER_EVENT, onReminder);
+    return () => window.removeEventListener(WEB_REMINDER_EVENT, onReminder);
+  }, []);
+
+  if (!reminder) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[95] w-[min(92vw,440px)] bg-[#FAF8F3] text-[#1C1917] border border-[#9A7418]/45 px-4 py-3 shadow-2xl"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold text-[#7F5E10]">{reminder.title}</p>
+          <p className="mt-1 text-sm leading-relaxed">{reminder.message}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setReminder(null)}
+          aria-label="Dismiss reminder"
+          className="shrink-0 text-lg leading-none text-[#6B6257] hover:text-[#1C1917] cursor-pointer"
+        >
+          ×
+        </button>
       </div>
     </div>
   );
@@ -140,6 +185,8 @@ export default function App() {
   const [settingsUpdateInfo, setSettingsUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [authBootstrapReady, setAuthBootstrapReady] = useState(false);
+  const [adminAccessResolved, setAdminAccessResolved] = useState(false);
   const [approvedTestimonies, setApprovedTestimonies] = useState<TestimonyRecord[]>([]);
   const [loadingCommunity, setLoadingCommunity] = useState(true);
   const [emblemFailed, setEmblemFailed] = useState(false);
@@ -176,9 +223,36 @@ export default function App() {
       return false;
     }
   }, []);
-  const { isInstalled } = usePWAInstall();
-  const deviceContext = useMemo(() => detectDeviceContext(), [iosWebFallback, isInstalled]);
-  const isAppExperience = isNativeAndroid || deviceContext.isStandalonePwa;
+
+  const deviceContext = useMemo(() => detectDeviceContext(), [iosWebFallback]);
+  const isAdminPreviewRoute = activeHash === '#app-preview';
+  const isAppExperience =
+    isNativeAndroid || deviceContext.isStandalonePwa || (isAdmin && isAdminPreviewRoute);
+
+  useEffect(() => {
+    void initializeFellowshipNotifications().catch((error: unknown) => {
+      console.warn('Notification channels could not be initialized on startup.', error);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!authBootstrapReady || !adminAccessResolved) return;
+    const blockedPreview = isAdminPreviewRoute && !isAdmin;
+    const blockedBibleRoute = isBiblePage && !isAppExperience;
+    if (!blockedPreview && !blockedBibleRoute) return;
+    prevHashRef.current = '';
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    setActiveHash('');
+    setAdminOpen(false);
+    setAppSheet(null);
+  }, [
+    adminAccessResolved,
+    authBootstrapReady,
+    isAdmin,
+    isAdminPreviewRoute,
+    isAppExperience,
+    isBiblePage,
+  ]);
 
   useEffect(() => {
     const syncIosFallback = () => {
@@ -239,8 +313,12 @@ export default function App() {
       setLessPopups(p.lessPopups);
     });
 
-    const onOpenTour = () => setTourOpen(true);
-    const onOpenSettings = () => setSettingsOpen(true);
+    const onOpenTour = () => {
+      if (isAppExperience) setTourOpen(true);
+    };
+    const onOpenSettings = () => {
+      if (isAppExperience) setSettingsOpen(true);
+    };
     const onResetTips = () => {
       try {
         setTourDismissed(window.localStorage.getItem(TOUR_DISMISSED_KEY) === '1');
@@ -256,6 +334,7 @@ export default function App() {
 
     let toastTimer: number | null = null;
     const showApplied = (ver: string) => {
+      if (!isAppExperience) return;
       setAppliedVersionToast(ver);
       if (toastTimer !== null) window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => setAppliedVersionToast(null), 5500);
@@ -272,7 +351,7 @@ export default function App() {
       window.removeEventListener(RESET_TIPS_EVENT, onResetTips);
       if (toastTimer !== null) window.clearTimeout(toastTimer);
     };
-  }, []);
+  }, [isAppExperience]);
 
   useEffect(() => {
     if (!activeSeason || isSubPage || lessPopups) return;
@@ -308,12 +387,12 @@ export default function App() {
     } catch {
       dismissed = false;
     }
-    if (!dismissed && !loadUserPreferences().lessPopups) {
+    if (isAppExperience && !dismissed && !loadUserPreferences().lessPopups) {
       window.setTimeout(() => {
         setTourOpen(true);
       }, 280);
     }
-  }, []);
+  }, [isAppExperience]);
 
   const prevHashRef = useRef<string>(typeof window !== 'undefined' ? window.location.hash : '');
 
@@ -354,33 +433,55 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setAuthUser(nextUser);
-      if (!nextUser) {
-        setIsAdmin(false);
-        return;
-      }
-      checkIsCurrentUserAdmin(nextUser)
-        .then((allowed) => {
-          if (active) setIsAdmin(allowed);
-        })
-        .catch(() => {
-          if (active) setIsAdmin(false);
-        });
+    let unsubscribeAuth: (() => void) | null = null;
 
-      // Restore & merge preferences + faith-growth rewards and flush pending offline queue
-      const uid = nextUser.uid;
-      void (async () => {
-        await flushPendingSyncQueue(uid, loadUserPreferences(), loadFaithGrowthState());
-        const [mergedPrefs, mergedGrowth] = await Promise.all([
-          loadAndMergeCloudAppPrefs(uid, loadUserPreferences()),
-          loadAndMergeCloudFaithGrowth(uid, loadFaithGrowthState()),
-        ]);
-        if (!active) return;
-        saveUserPreferences(mergedPrefs, false);
-        saveFaithGrowthState(mergedGrowth, false);
-      })();
-    });
+    const startAuthStateListener = async () => {
+      try {
+        await resolveAuthRedirectOnce();
+      } catch (error) {
+        const details = getMemberAuthErrorDetails(error);
+        console.error('Firebase redirect sign-in result failed', {
+          code: details.code || '(no error code)',
+          message: details.message || '(no error message)',
+        });
+      }
+      if (!active) return;
+      setAuthBootstrapReady(true);
+      unsubscribeAuth = onAuthStateChanged(auth, (nextUser) => {
+        setAuthUser(nextUser);
+        setAdminAccessResolved(false);
+        setIsAdmin(false);
+        if (!nextUser) {
+          setAdminAccessResolved(true);
+          return;
+        }
+        checkIsCurrentUserAdmin(nextUser)
+          .then((allowed) => {
+            if (!active) return;
+            setIsAdmin(allowed);
+            setAdminAccessResolved(true);
+          })
+          .catch(() => {
+            if (!active) return;
+            setIsAdmin(false);
+            setAdminAccessResolved(true);
+          });
+
+        // Restore & merge preferences + faith-growth rewards and flush pending offline queue
+        const uid = nextUser.uid;
+        void (async () => {
+          await flushPendingSyncQueue(uid, loadUserPreferences(), loadFaithGrowthState());
+          const [mergedPrefs, mergedGrowth] = await Promise.all([
+            loadAndMergeCloudAppPrefs(uid, loadUserPreferences()),
+            loadAndMergeCloudFaithGrowth(uid, loadFaithGrowthState()),
+          ]);
+          if (!active) return;
+          saveUserPreferences(mergedPrefs, false);
+          saveFaithGrowthState(mergedGrowth, false);
+        })();
+      });
+    };
+    void startAuthStateListener();
 
     let prefsDebounce: number | null = null;
     let growthDebounce: number | null = null;
@@ -412,7 +513,7 @@ export default function App() {
 
     return () => {
       active = false;
-      unsubscribe();
+      unsubscribeAuth?.();
       unsubPrefsBackup();
       unsubGrowthBackup();
       window.removeEventListener('online', onOnlineFlush);
@@ -452,6 +553,12 @@ export default function App() {
     setActiveHash(normalized);
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
+
+  const openAdminAppPreview = useCallback(() => {
+    if (!isAdmin || !auth.currentUser) return;
+    setAdminOpen(false);
+    navigateToHash('#app-preview');
+  }, [isAdmin, navigateToHash]);
 
   const navigateHome = useCallback(() => {
     navStackRef.current = [];
@@ -700,6 +807,14 @@ export default function App() {
     }
   };
 
+  if (
+    !authBootstrapReady ||
+    (isAdminPreviewRoute && !adminAccessResolved) ||
+    (isBiblePage && !isAppExperience)
+  ) {
+    return <RouteLoadingFallback />;
+  }
+
   if (isSharePage) {
     return (
       <Suspense fallback={<RouteLoadingFallback />}>
@@ -708,8 +823,10 @@ export default function App() {
           open={adminOpen}
           onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
+          onOpenAppPreview={openAdminAppPreview}
         />
         <OfflineIndicator />
+        <WebReminderToast />
       </Suspense>
     );
   }
@@ -727,8 +844,10 @@ export default function App() {
           open={adminOpen}
           onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
+          onOpenAppPreview={openAdminAppPreview}
         />
         <OfflineIndicator />
+        <WebReminderToast />
       </Suspense>
     );
   }
@@ -749,8 +868,10 @@ export default function App() {
           open={adminOpen}
           onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
+          onOpenAppPreview={openAdminAppPreview}
         />
         <OfflineIndicator />
+        <WebReminderToast />
       </Suspense>
     );
   }
@@ -771,8 +892,10 @@ export default function App() {
           open={adminOpen}
           onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
+          onOpenAppPreview={openAdminAppPreview}
         />
         <OfflineIndicator />
+        <WebReminderToast />
       </Suspense>
     );
   }
@@ -790,8 +913,10 @@ export default function App() {
           open={adminOpen}
           onClose={closeAdminModal}
           onApprovedChanged={() => void loadApprovedTestimonies()}
+          onOpenAppPreview={openAdminAppPreview}
         />
         <OfflineIndicator />
+        <WebReminderToast />
       </Suspense>
     );
   }
@@ -919,9 +1044,11 @@ export default function App() {
             open={adminOpen}
             onClose={closeAdminModal}
             onApprovedChanged={() => void loadApprovedTestimonies()}
+            onOpenAppPreview={openAdminAppPreview}
           />
         </Suspense>
         <OfflineIndicator />
+        <WebReminderToast />
         {exitHintVisible && (
           <div
             role="status"
@@ -1013,7 +1140,6 @@ export default function App() {
                 )}
 
                 <div className="mt-6 flex flex-wrap items-center justify-center md:justify-start gap-3">
-                  <PWAInstallButton variant="hero" label={`Download ${FELLOWSHIP_META.appShortName}`} />
                   <button
                     type="button"
                     onClick={() => setPdfOpen(true)}
@@ -1050,14 +1176,14 @@ export default function App() {
           </div>
         </section>
 
-        {/* 2. Daily Scripture & Exclusive App Showcase — Balanced 2-Column Editorial Band */}
+        {/* 2. Daily Scripture Editorial Band */}
         <section
           id="resources"
           aria-labelledby="resources-section-title"
           className="bg-[#FAF8F3] text-[#1C1917] py-8 md:py-10 border-b border-[#E4DDD0]"
         >
           <h2 id="resources-section-title" className="sr-only">
-            Daily Word and App Showcase
+            Daily Scripture
           </h2>
 
           <div className="max-w-6xl mx-auto px-5 md:px-10 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -1068,7 +1194,7 @@ export default function App() {
                 e.preventDefault();
                 navigateToHash('#daily-scripture');
               }}
-              className="lg:col-span-5 group bg-white border border-[#D9D1C2] hover:border-[#7F5E10] p-5 sm:p-6 flex flex-col justify-between gap-4 transition-colors"
+              className="lg:col-span-12 group bg-white border border-[#D9D1C2] hover:border-[#7F5E10] p-5 sm:p-6 flex flex-col justify-between gap-4 transition-colors"
             >
               <div className="space-y-2.5">
                 <p className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.14em] uppercase text-[#8A6510]">
@@ -1085,57 +1211,6 @@ export default function App() {
               </span>
             </a>
 
-            {/* Right: Sharp Obsidian Exclusive-in-App Showcase (Admin Only) */}
-            {isAdmin && (
-              <div className="lg:col-span-7 bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/45 p-5 sm:p-6 flex flex-col justify-between gap-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <img
-                      src="/pwa-192x192.png"
-                      alt={`${FELLOWSHIP_META.appShortName} app icon`}
-                      className="w-12 h-12 rounded-lg border border-[#D4AF37]/50 bg-[#070705] shrink-0 object-cover"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-[11px] tracking-[0.16em] uppercase text-[#D4AF37]">
-                        Only in the App · Free
-                      </p>
-                      <h3 className="font-display text-lg sm:text-xl tracking-[0.03em] text-[#FAF5E9]">
-                        {FELLOWSHIP_META.appShortName}
-                      </h3>
-                    </div>
-                  </div>
-                  {!isInstalled && (
-                    <div className="w-full sm:w-auto sm:min-w-[175px] shrink-0">
-                      <PWAInstallButton variant="card" label="Download" />
-                    </div>
-                  )}
-                </div>
-
-                <div className="pt-4 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                  <div className="flex items-start gap-2.5 text-[#E6DFD2]">
-                    <BookMarked className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-medium text-white">32-Version Bible</p>
-                      <p className="text-[#BFB5A3]">Offline study &amp; notes</p>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-2.5 text-[#E6DFD2]">
-                    <HeartHandshake className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-medium text-white">Prayer Journal</p>
-                      <p className="text-[#BFB5A3]">Private &amp; answered logs</p>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-2.5 text-[#E6DFD2]">
-                    <Sun className="w-4 h-4 text-[#EED486] shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-medium text-white">Personal Home</p>
-                      <p className="text-[#BFB5A3]">Daily card &amp; update alerts</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         </section>
 
@@ -1391,275 +1466,3 @@ export default function App() {
 
             <div className="lg:col-span-5 border border-white/15 bg-[#0E0C09] p-5 text-center lg:text-left space-y-3">
               <p className="text-[11px] tracking-[0.14em] uppercase text-[#BFB5A3]">
-                Connect With Leadership
-              </p>
-              <div>
-                <p className="font-display text-base tracking-[0.06em] text-[#EED486]">
-                  {LEADER_MESSAGE.closing}
-                </p>
-                <a
-                  href={FELLOWSHIP_META.leaderTelHref}
-                  className="mt-0.5 inline-block text-sm text-[#FAF5E9] hover:text-[#EED486] tabular-nums transition-colors"
-                >
-                  {FELLOWSHIP_META.leaderPhone}
-                </a>
-              </div>
-              <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2 text-xs">
-                <a
-                  href={FELLOWSHIP_META.leaderWhatsappHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#D4AF37]/45 text-[#EED486] hover:border-[#D4AF37] hover:text-white transition-colors"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  WhatsApp
-                </a>
-                <a
-                  href={FELLOWSHIP_META.leaderSmsHref}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-white/20 text-[#E8DFCE] hover:border-[#D4AF37]/60 hover:text-white transition-colors"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  Message
-                </a>
-                <a
-                  href={FELLOWSHIP_META.leaderTelHref}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-white/20 text-[#E8DFCE] hover:border-[#D4AF37]/60 hover:text-white transition-colors"
-                >
-                  <Phone className="w-3.5 h-3.5" />
-                  Call
-                </a>
-              </div>
-            </div>
-          </div>
-        </section>
-      </main>
-
-      {/* Quiet institutional footer */}
-      <footer className="bg-[#050504] text-[#9E9484] border-t border-white/10 pt-6 pb-[calc(9.5rem+env(safe-area-inset-bottom))] md:pb-6">
-        <div className="max-w-6xl mx-auto px-5 md:px-10 flex flex-col md:flex-row items-center justify-between gap-5 text-xs">
-          <div className="flex items-center gap-3.5 text-center sm:text-left">
-            <a
-              href="#top"
-              onClick={(e) => {
-                e.preventDefault();
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              aria-label="Back to top"
-              className="w-11 h-11 shrink-0 border border-[#D4AF37]/35 bg-[#070705] p-0.5 hover:border-[#EED486] transition-colors"
-            >
-              <img
-                src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
-                alt={`${FELLOWSHIP_META.fullTitle} official logo`}
-                className="w-full h-full object-contain"
-              />
-            </a>
-            <div>
-              <p className="font-display tracking-[0.1em] text-[#E8DFCE]">
-                {FELLOWSHIP_META.fullTitle} @{FELLOWSHIP_META.year}
-              </p>
-              <p className="mt-0.5 text-[#9E9484]">
-                <a
-                  href={FELLOWSHIP_META.contactMailtoHref}
-                  className="text-[#CFC7B6] hover:text-[#EED486] transition-colors"
-                >
-                  {FELLOWSHIP_META.contactEmail}
-                </a>{' '}
-                · {FELLOWSHIP_META.scriptureRef}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-5 tracking-[0.05em]">
-            <button
-              type="button"
-              onClick={() => openWebFellowship('about')}
-              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              About
-            </button>
-            <button
-              type="button"
-              onClick={() => setWebModal('schedule')}
-              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              Schedule
-            </button>
-            <button
-              type="button"
-              onClick={() => setWebModal('testimonies')}
-              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              Testimonies
-            </button>
-            <a
-              href="/privacy.html"
-              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
-            >
-              Privacy
-            </a>
-            <a
-              href="/terms.html"
-              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap"
-            >
-              Terms
-            </a>
-            <button
-              type="button"
-              onClick={() => setAdminOpen(true)}
-              className="hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              {isAdmin ? 'Admin Desk' : authUser ? 'Account' : 'Sign In'}
-            </button>
-          </div>
-        </div>
-      </footer>
-
-      {/* Sharp Editorial Modals — Keeps 100% of every website section accessible in one click */}
-      <WebsiteEditorialModal
-        open={webModal === 'fellowship'}
-        kicker="Fellowship Dossier"
-        title="Who We Are, Our Story & Welcome Film"
-        onClose={() => setWebModal(null)}
-      >
-        <FellowshipOverviewTabs
-          activeTab={overviewTab}
-          onTabChange={setOverviewTab}
-          isAdmin={isAdmin}
-          videoStatus={videoStatus}
-          videoProgress={videoProgress}
-          videoError={videoError}
-          onDownloadVideo={() => void handleDownloadVideo()}
-        />
-      </WebsiteEditorialModal>
-
-      <WebsiteEditorialModal
-        open={webModal === 'schedule'}
-        kicker="Weekly Gatherings"
-        title="Schedule, Local Times & Reminders"
-        onClose={() => setWebModal(null)}
-      >
-        <ScheduleSection />
-      </WebsiteEditorialModal>
-
-      <WebsiteEditorialModal
-        open={webModal === 'testimonies'}
-        kicker="Living Witnesses"
-        title="Testimonies & Lives Impacted"
-        onClose={() => setWebModal(null)}
-      >
-        <TestimoniesSection
-          approvedTestimonies={approvedTestimonies}
-          loadingCommunity={loadingCommunity}
-          isAdmin={isAdmin}
-          onOpenSubmit={() => {
-            setWebModal(null);
-            openShareTestimonyPage();
-          }}
-          onOpenAdmin={() => {
-            setWebModal(null);
-            setAdminOpen(true);
-          }}
-        />
-      </WebsiteEditorialModal>
-
-      <WebsiteEditorialModal
-        open={webModal === 'message'}
-        kicker={LEADER_MESSAGE.scriptureRef}
-        title={LEADER_MESSAGE.heading}
-        onClose={() => setWebModal(null)}
-      >
-        <div className="bg-[#070705] text-[#F4EFE6] px-6 sm:px-10 py-8 sm:py-10">
-          <div className="max-w-2xl mx-auto space-y-5">
-            <blockquote className="py-4 border-y border-[#D4AF37]/30 text-center">
-              <p className="font-serif text-lg sm:text-xl italic leading-relaxed text-[#EED486]">
-                {LEADER_MESSAGE.scriptureQuote}
-              </p>
-              <footer className="mt-1.5 text-xs tracking-[0.14em] text-[#B9B09E]">
-                {LEADER_MESSAGE.scriptureRef}
-              </footer>
-            </blockquote>
-            <div className="space-y-4 text-[15.5px] leading-[1.82] text-[#E6DFD2]">
-              {LEADER_MESSAGE.paragraphs.map((p, idx) => (
-                <p key={idx} className={idx === 0 ? 'editorial-dropcap-dark' : ''}>
-                  {p}
-                </p>
-              ))}
-            </div>
-            <div className="pt-5 border-t border-white/15 text-center space-y-1">
-              <p className="font-display text-lg tracking-[0.12em] text-[#EED486]">
-                {LEADER_MESSAGE.closing}
-              </p>
-              <p className="text-xs tracking-[0.14em] text-[#A99F8D]">
-                {LEADER_MESSAGE.closingSub}
-              </p>
-            </div>
-          </div>
-        </div>
-      </WebsiteEditorialModal>
-
-      <PdfViewerModal open={pdfOpen} onClose={() => setPdfOpen(false)} />
-      {activeSeason && (
-        <SeasonalGreetingModal
-          season={activeSeason}
-          open={seasonModalOpen}
-          onClose={handleCloseSeasonModal}
-        />
-      )}
-      <AppSettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        onCheckUpdates={() => void handleCheckSettingsUpdates()}
-        updateStatus={settingsUpdateStatus}
-        latestVersion={settingsUpdateInfo?.latestVersion ?? null}
-        onOpenAccount={() => setAdminOpen(true)}
-        isSignedIn={Boolean(authUser)}
-        isAdmin={isAdmin}
-      />
-      <AppTourModal
-        open={tourOpen}
-        onClose={() => {
-          setTourOpen(false);
-          setTourDismissed(true);
-        }}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
-      {appliedVersionToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-[75] px-4 py-2 rounded-full bg-[#0B0A08]/95 border border-[#D4AF37]/55 text-[#FAF5E9] text-xs shadow-xl whitespace-nowrap"
-        >
-          Updated to v{appliedVersionToast} seamlessly
-        </div>
-      )}
-      <Suspense fallback={null}>
-        <AdminModal
-          open={adminOpen}
-          onClose={closeAdminModal}
-          onApprovedChanged={() => void loadApprovedTestimonies()}
-        />
-      </Suspense>
-      <OfflineIndicator />
-      <PWAInstallBanner />
-      <MobileBottomNav
-        activeHash={activeHash}
-        drawerOpen={drawerOpen}
-        onNavigateHome={() => {
-          setWebModal(null);
-          navigateHome();
-        }}
-        onNavigateHash={(hash) => {
-          if (hash === '#schedule') {
-            setWebModal('schedule');
-          } else if (hash === '#testimonies') {
-            setWebModal('testimonies');
-          } else {
-            setWebModal(null);
-            navigateToHash(hash);
-          }
-        }}
-        onOpenMenu={() => setDrawerOpen(true)}
-      />
-    </div>
-  );
-}

@@ -4,6 +4,7 @@ import { Eye, EyeOff, Loader2, Mail, UserRound } from 'lucide-react';
 import {
   createMemberAccountWithEmail,
   formatMemberAuthError,
+  logMemberAuthError,
   sendMemberPasswordReset,
   signInMemberWithEmail,
   signInMemberWithGoogle,
@@ -90,6 +91,7 @@ export function MemberAuthForm({
       const user = await signInMemberWithGoogle();
       onAuthenticated?.(user);
     } catch (err) {
+      logMemberAuthError(err, 'Google sign-in');
       setError(formatMemberAuthError(err, 'google'));
     } finally {
       setBusyGoogle(false);
@@ -157,7 +159,7 @@ export function MemberAuthForm({
       {error && (
         <div
           role="alert"
-          className={`text-xs px-3.5 py-2.5 border leading-relaxed ${
+          className={`text-xs px-3.5 py-2.5 border leading-relaxed whitespace-pre-wrap break-words ${
             isNight
               ? 'bg-[#2A1710] border-[#D97706]/45 text-[#FDE68A]'
               : 'bg-[#FFF7ED] border-[#9A3412]/35 text-[#7C2D12]'

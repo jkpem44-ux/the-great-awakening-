@@ -281,7 +281,7 @@ export function AppSettingsModal({
   const handleBackgroundCheckAndSync = async () => {
     setBgCheckBusy(true);
     try {
-      await checkForApkUpdate();
+      if (isAdmin) await checkForApkUpdate();
       await syncNotificationsIfEnabled();
       const user = auth.currentUser;
       if (user) {
@@ -909,34 +909,36 @@ export function AppSettingsModal({
               <span className="text-xs text-[#7F5E10] font-medium">Open</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onCheckUpdates}
-              disabled={updateStatus === 'checking'}
-              className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-[#F8F3E9] border border-[#E7DEC9] hover:border-[#9A7418] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:opacity-60"
-            >
-              <span className="inline-flex items-center gap-2.5 text-sm font-medium text-[#1C1917]">
-                <RefreshCw
-                  className={`w-4 h-4 text-[#9A7418] ${updateStatus === 'checking' ? 'animate-spin' : ''}`}
-                />
-                <span>App Updates</span>
-              </span>
-              <span className="text-xs text-[#6B6257] tabular-nums">
-                {updateStatus === 'checking'
-                  ? 'Checking...'
-                  : updateStatus === 'latest'
-                    ? nativeApk
-                      ? `v${CURRENT_APP_VERSION} · Up to date`
-                      : 'Up to date'
-                    : updateStatus === 'available' && latestVersion
-                      ? `v${latestVersion} Ready`
-                      : updateStatus === 'error'
-                        ? 'Try again'
-                        : nativeApk
-                          ? `v${CURRENT_APP_VERSION} · Check`
-                          : 'Check'}
-              </span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onCheckUpdates}
+                disabled={updateStatus === 'checking'}
+                className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-[#F8F3E9] border border-[#E7DEC9] hover:border-[#9A7418] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <span className="inline-flex items-center gap-2.5 text-sm font-medium text-[#1C1917]">
+                  <RefreshCw
+                    className={`w-4 h-4 text-[#9A7418] ${updateStatus === 'checking' ? 'animate-spin' : ''}`}
+                  />
+                  <span>App Updates</span>
+                </span>
+                <span className="text-xs text-[#6B6257] tabular-nums">
+                  {updateStatus === 'checking'
+                    ? 'Checking...'
+                    : updateStatus === 'latest'
+                      ? nativeApk
+                        ? `v${CURRENT_APP_VERSION} · Up to date`
+                        : 'Up to date'
+                      : updateStatus === 'available' && latestVersion
+                        ? `v${latestVersion} Ready`
+                        : updateStatus === 'error'
+                          ? 'Try again'
+                          : nativeApk
+                            ? `v${CURRENT_APP_VERSION} · Check`
+                            : 'Check'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>

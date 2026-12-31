@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import type { User as FirebaseAuthUser } from 'firebase/auth';
-import { PWAInstallButton } from './PWAInstallButton';
 import { ShareButton } from './ShareButton';
 import { BackgroundAudioPill } from './BackgroundAudioPill';
 import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
@@ -297,20 +296,10 @@ export function Navbar({
             )}
           </nav>
 
-          {/* Zone 3: One-tap audio mute + Share + Always-visible Download App + primary Booklet button on desktop */}
+          {/* Public website actions */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <BackgroundAudioPill compact tone="dark" />
             <ShareButton variant="hero" className="hidden sm:inline-flex" />
-            {isAdmin && (
-              <>
-                <div className="lg:hidden">
-                  <PWAInstallButton variant="compact" label="Get App" />
-                </div>
-                <div className="hidden lg:flex">
-                  <PWAInstallButton variant="compact" label="Download App" />
-                </div>
-              </>
-            )}
             <button
               type="button"
               onClick={onOpenBooklet}
@@ -506,15 +495,11 @@ export function Navbar({
                   </button>
                 </div>
 
-                {/* SUPPORT & APP */}
+                {/* CONNECT */}
                 <div className="px-6 py-4 space-y-2">
                   <p className="pb-1 text-[11px] font-semibold tracking-[0.16em] uppercase text-[#9A7418]">
-                    App &amp; Support
+                    Connect
                   </p>
-                  <PWAInstallButton
-                    variant="menu"
-                    label={`Download ${FELLOWSHIP_META.appShortName}`}
-                  />
                   <a
                     href={FELLOWSHIP_META.leaderWhatsappHref}
                     target="_blank"
@@ -525,7 +510,7 @@ export function Navbar({
                     <MessageCircle className="w-5 h-5 text-[#9A7418] shrink-0" />
                     <span>WhatsApp Leader</span>
                   </a>
-                  {onOpenSettings && (
+                  {isAppMode && onOpenSettings && (
                     <button
                       type="button"
                       onClick={() => {

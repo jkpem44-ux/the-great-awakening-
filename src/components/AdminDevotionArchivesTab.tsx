@@ -26,7 +26,11 @@ import {
   TARGET_DEVOTION_DRIVE_EMAIL,
 } from '../lib/firebase';
 import { GoogleAuthProvider } from 'firebase/auth';
-import { formatMemberAuthError, isNativeAndroidApp } from '../lib/memberSyncService';
+import {
+  formatMemberAuthError,
+  isNativeAndroidApp,
+  logMemberAuthError,
+} from '../lib/memberSyncService';
 import type { DevotionRecord } from '../lib/devotionsService';
 import type { AdminMemberRecord } from '../lib/testimoniesService';
 import {
@@ -158,6 +162,7 @@ export function AdminDevotionArchivesTab({
           : `Connected Google Drive for ${signedEmail || 'your Google account'}. Note: your target fellowship Drive email is ${TARGET_DEVOTION_DRIVE_EMAIL}.`
       );
     } catch (err) {
+      logMemberAuthError(err, 'Google sign-in for Drive access');
       const msg =
         err instanceof Error && !('code' in err)
           ? err.message

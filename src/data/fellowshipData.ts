@@ -2,7 +2,6 @@ export interface FellowshipScheduleItem {
   id: string;
   day: string;
   dayIndex: number; // 0 = Sunday ... 6 = Saturday in Africa/Kampala (EAT, UTC+3)
-  icsDay: string;
   title: string;
   category: 'revival' | 'fasting' | 'clinic';
   categoryLabel: string;
@@ -31,12 +30,6 @@ export const FELLOWSHIP_META = {
   fullTitle: 'The Great Awakening Fellowship',
   shortTitle: 'Great Awakening',
   appShortName: 'GA Fellowship',
-  androidApkUrl:
-    String(
-      (import.meta.env as Record<string, string | undefined>).VITE_ANDROID_APK_URL ?? ''
-    ).trim() ||
-    'https://github.com/jkpem44-ux/the-great-awakening-/releases/latest/download/GA-Fellowship.apk',
-  androidApkFilename: 'GA-Fellowship.apk',
   year: CURRENT_YEAR,
   motto: ['Arise', 'Revive', 'Impact'],
   scriptureQuote: 'I will pour out my Spirit on all people...',
@@ -132,7 +125,6 @@ export const FELLOWSHIP_SCHEDULE: FellowshipScheduleItem[] = [
     id: 'monday',
     day: 'Monday',
     dayIndex: 1,
-    icsDay: 'MO',
     title: 'Revival Night',
     category: 'revival',
     categoryLabel: 'Revival',
@@ -143,7 +135,6 @@ export const FELLOWSHIP_SCHEDULE: FellowshipScheduleItem[] = [
     id: 'tuesday',
     day: 'Tuesday',
     dayIndex: 2,
-    icsDay: 'TU',
     title: 'Fasting & Revival Night',
     category: 'fasting',
     categoryLabel: 'Fasting & Revival',
@@ -154,7 +145,6 @@ export const FELLOWSHIP_SCHEDULE: FellowshipScheduleItem[] = [
     id: 'wednesday',
     day: 'Wednesday',
     dayIndex: 3,
-    icsDay: 'WE',
     title: 'Revival Night',
     category: 'revival',
     categoryLabel: 'Revival',
@@ -165,7 +155,6 @@ export const FELLOWSHIP_SCHEDULE: FellowshipScheduleItem[] = [
     id: 'friday',
     day: 'Friday',
     dayIndex: 5,
-    icsDay: 'FR',
     title: 'Fasting & Revival Night',
     category: 'fasting',
     categoryLabel: 'Fasting & Revival',
@@ -176,7 +165,6 @@ export const FELLOWSHIP_SCHEDULE: FellowshipScheduleItem[] = [
     id: 'saturday',
     day: 'Saturday',
     dayIndex: 6,
-    icsDay: 'SA',
     title: 'Revival Night & Prayer Clinic',
     category: 'clinic',
     categoryLabel: 'Prayer Clinic',

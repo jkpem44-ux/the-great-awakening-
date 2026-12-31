@@ -851,6 +851,142 @@ export async function attachNotificationTapListener(
 
 const FIVE_DAY_IDS = [4001, 4002, 4003, 4004, 4005];
 const FIVE_DAY_STORAGE_KEY = 'ga_five_day_local_alerts_v1';
+const WEB_REMINDERS_KEY = 'ga_web_fellowship_reminders_v1';
+export const WEB_REMINDER_EVENT = 'ga-web-fellowship-reminder-fired';
+
+interface WebFellowshipReminder {
+  id: string;
+  title: string;
+  dayIndex: number;
+  remindAt: number;
+  meetingAt: number;
+}
+
+function loadWebFellowshipReminders(): WebFellowshipReminder[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(WEB_REMINDERS_KEY) || '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is WebFellowshipReminder =>
+        Boolean(item) &&
+        typeof item.id === 'string' &&
+        typeof item.title === 'string' &&
+        Number.isInteger(item.dayIndex) &&
+        Number.isFinite(item.remindAt) &&
+        Number.isFinite(item.meetingAt)
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveWebFellowshipReminders(reminders: WebFellowshipReminder[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const serialized = JSON.stringify(reminders);
+    window.localStorage.setItem(WEB_REMINDERS_KEY, serialized);
+    mirrorSetStorageItem(WEB_REMINDERS_KEY, serialized);
+  } catch {
+    // Page-only reminders remain available for this session when storage is blocked.
+  }
+}
+
+function buildNextWebReminder(
+  id: string,
+  title: string,
+  dayIndex: number,
+  after: Date
+): WebFellowshipReminder {
+  let { start } = getNextFellowshipOccurrence(dayIndex, after);
+  let remindAt = new Date(start.getTime() - 30 * 60 * 1000);
+  if (remindAt.getTime() <= after.getTime() + 10_000) {
+    ({ start } = getNextFellowshipOccurrence(dayIndex, new Date(start.getTime() + 60 * 60 * 1000)));
+    remindAt = new Date(start.getTime() - 30 * 60 * 1000);
+  }
+  return {
+    id,
+    title,
+    dayIndex,
+    remindAt: remindAt.getTime(),
+    meetingAt: start.getTime(),
+  };
+}
+
+async function showWebFellowshipReminder(reminder: WebFellowshipReminder): Promise<void> {
+  const meetingTime = new Date(reminder.meetingAt).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  const message = `${reminder.title} begins in 30 minutes, at ${meetingTime}.`;
+  playNotificationChime('fellowship');
+  window.dispatchEvent(
+    new CustomEvent(WEB_REMINDER_EVENT, {
+      detail: { title: 'Fellowship reminder', message },
+    })
+  );
+  if (!isWebNotificationSupported() || Notification.permission !== 'granted') return;
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    if (registration && 'showNotification' in registration) {
+      await registration.showNotification('Fellowship reminder', {
+        body: message,
+        icon: '/pwa-192x192.png',
+        tag: `fellowship-${reminder.id}`,
+      });
+    } else {
+      new Notification('Fellowship reminder', { body: message, icon: '/pwa-192x192.png' });
+    }
+  } catch {
+    // The in-page alert remains available if the browser blocks a system notification.
+  }
+}
+
+let webReminderMonitorStarted = false;
+
+function startWebReminderMonitor(): void {
+  if (typeof window === 'undefined' || webReminderMonitorStarted) return;
+  webReminderMonitorStarted = true;
+  const checkDueReminders = async () => {
+    const now = Date.now();
+    const reminders = loadWebFellowshipReminders();
+    if (reminders.length === 0) return;
+    const next: WebFellowshipReminder[] = [];
+    for (const reminder of reminders) {
+      if (reminder.remindAt > now) {
+        next.push(reminder);
+        continue;
+      }
+      if (now - reminder.remindAt <= 2 * 60 * 60 * 1000) {
+        await showWebFellowshipReminder(reminder);
+      }
+      next.push(
+        buildNextWebReminder(
+          reminder.id,
+          reminder.title,
+          reminder.dayIndex,
+          new Date(Math.max(now, reminder.meetingAt) + 60_000)
+        )
+      );
+    }
+    saveWebFellowshipReminders(next);
+  };
+  window.setInterval(() => void checkDueReminders(), 30_000);
+  window.addEventListener('focus', () => void checkDueReminders());
+  window.addEventListener('online', () => void checkDueReminders());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void checkDueReminders();
+  });
+  void checkDueReminders();
+}
+
+export async function initializeFellowshipNotifications(): Promise<void> {
+  if (isNativeNotificationPlatform()) {
+    await ensureNativeChannels();
+    return;
+  }
+  startWebReminderMonitor();
+}
 
 export interface FiveDayScheduleStatus {
   active: boolean;
@@ -934,21 +1070,61 @@ async function rescheduleFiveDayRemindersSilently(): Promise<void> {
 }
 
 /**
- * Schedules all 5 weekly fellowship nights directly inside the Android APK
- * via @capacitor/local-notifications with allowWhileIdle: true — never redirecting
- * the user out to the phone's Calendar app.
+ * Schedules five weekly reminders in Android notifications or in the active browser.
  */
 export async function scheduleAllFiveDaysLocally(): Promise<SyncNotificationsResult> {
   if (!isNativeNotificationPlatform()) {
+    let permission: SyncNotificationsResult['permission'] = 'unsupported';
+    if (isWebNotificationSupported()) {
+      let browserPermission: NotificationPermission = Notification.permission;
+      if (browserPermission === 'denied') {
+        return {
+          ok: false,
+          permission: 'denied',
+          scheduledCount: 0,
+          message: 'Browser notification permission is blocked. Allow notifications in your browser settings and try again.',
+        };
+      }
+      if (browserPermission === 'default') {
+        try {
+          browserPermission = await Notification.requestPermission();
+        } catch {
+          browserPermission = 'denied';
+        }
+      }
+      if (browserPermission !== 'granted') {
+        return {
+          ok: false,
+          permission: 'denied',
+          scheduledCount: 0,
+          message: 'Please allow browser notifications to schedule all five weekly reminders.',
+        };
+      }
+      permission = 'granted';
+    }
+
+    const now = new Date();
+    const reminders = FELLOWSHIP_SCHEDULE.slice(0, FIVE_DAY_IDS.length).map((item) =>
+      buildNextWebReminder(`all:${item.id}`, item.title, item.dayIndex, now)
+    );
+    saveWebFellowshipReminders([
+      ...loadWebFellowshipReminders().filter((item) => !item.id.startsWith('all:')),
+      ...reminders,
+    ]);
+    saveFiveDayScheduleStatus({
+      active: true,
+      scheduledCount: reminders.length,
+      updatedAt: now.toISOString(),
+    });
+    startWebReminderMonitor();
     return {
-      ok: false,
-      permission: isWebNotificationSupported()
-        ? Notification.permission === 'granted'
-          ? 'granted'
-          : 'denied'
-        : 'unsupported',
-      scheduledCount: 0,
-      message: 'On web browsers, use the Calendar links or App Settings for browser alerts.',
+      ok: true,
+      permission,
+      scheduledCount: reminders.length,
+      message:
+        permission === 'granted'
+          ? 'All 5 weekly browser reminders are set for 30 minutes before each gathering.'
+          : 'All 5 reminders are set while this page is open. This browser does not support notifications.',
     };
   }
   try {
@@ -988,7 +1164,7 @@ export async function scheduleAllFiveDaysLocally(): Promise<SyncNotificationsRes
       ok: true,
       permission: 'granted',
       scheduledCount: notifications.length,
-      message: `All ${notifications.length} fellowship nights scheduled right in the app! Alerts will ring 30 minutes before each gathering.`,
+      message: `All ${notifications.length} weekly reminders are set on this device for 30 minutes before each gathering.`,
     };
   } catch {
     return {
@@ -1002,6 +1178,9 @@ export async function scheduleAllFiveDaysLocally(): Promise<SyncNotificationsRes
 
 export async function cancelAllFiveDaysReminders(): Promise<void> {
   saveFiveDayScheduleStatus({ active: false, scheduledCount: 0 });
+  saveWebFellowshipReminders(
+    loadWebFellowshipReminders().filter((reminder) => !reminder.id.startsWith('all:'))
+  );
   if (!isNativeNotificationPlatform()) return;
   try {
     const { LocalNotifications } = await import('@capacitor/local-notifications');
@@ -1014,6 +1193,7 @@ export async function cancelAllFiveDaysReminders(): Promise<void> {
 }
 
 const SINGLE_NIGHT_BASE_ID = 5000;
+const SINGLE_NIGHT_STORAGE_KEY = 'ga_single_night_reminders_v1';
 
 function hashCode(str: string): number {
   let hash = 0;
@@ -1024,6 +1204,52 @@ function hashCode(str: string): number {
   return hash;
 }
 
+function getSingleNightNotificationId(id: string): number {
+  return SINGLE_NIGHT_BASE_ID + (Math.abs(hashCode(id)) % 500);
+}
+
+function loadScheduledSingleNightIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(SINGLE_NIGHT_STORAGE_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveScheduledSingleNightIds(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const serialized = JSON.stringify([...new Set(ids)]);
+    window.localStorage.setItem(SINGLE_NIGHT_STORAGE_KEY, serialized);
+    mirrorSetStorageItem(SINGLE_NIGHT_STORAGE_KEY, serialized);
+  } catch {
+    // Local reminders still work for the current session if storage is blocked.
+  }
+}
+
+export function isSingleNightReminderScheduled(id: string): boolean {
+  return (
+    loadScheduledSingleNightIds().includes(id) ||
+    loadWebFellowshipReminders().some((reminder) => reminder.id === `single:${id}`)
+  );
+}
+
+export async function cancelSingleNightLocally(id: string): Promise<void> {
+  saveScheduledSingleNightIds(loadScheduledSingleNightIds().filter((storedId) => storedId !== id));
+  saveWebFellowshipReminders(
+    loadWebFellowshipReminders().filter((reminder) => reminder.id !== `single:${id}`)
+  );
+  if (!isNativeNotificationPlatform()) return;
+  try {
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
+    await LocalNotifications.cancel({ notifications: [{ id: getSingleNightNotificationId(id) }] });
+  } catch {
+    // non-fatal
+  }
+}
+
 export async function scheduleSingleNightLocally(item: {
   id: string;
   title: string;
@@ -1031,40 +1257,41 @@ export async function scheduleSingleNightLocally(item: {
   time: string;
 }): Promise<SyncNotificationsResult> {
   if (!isNativeNotificationPlatform()) {
-    playNotificationChime('fellowship');
+    let permission: SyncNotificationsResult['permission'] = 'unsupported';
     if (isWebNotificationSupported()) {
-      let perm = Notification.permission;
-      if (perm === 'default') {
+      let browserPermission: NotificationPermission = Notification.permission;
+      if (browserPermission === 'default') {
         try {
-          perm = await Notification.requestPermission();
+          browserPermission = await Notification.requestPermission();
         } catch {
-          perm = 'denied';
+          browserPermission = 'denied';
         }
       }
-      if (perm === 'granted') {
-        try {
-          const registration = await navigator.serviceWorker?.getRegistration();
-          if (registration && 'showNotification' in registration) {
-            await registration.showNotification(`${item.title} Reminder`, {
-              body: `Reminder set for ${item.title} (${item.time}).`,
-              icon: '/pwa-192x192.png',
-            });
-          } else {
-            new Notification(`${item.title} Reminder`, {
-              body: `Reminder set for ${item.title} (${item.time}).`,
-              icon: '/pwa-192x192.png',
-            });
-          }
-        } catch {
-          // non-fatal
-        }
+      if (browserPermission !== 'granted') {
+        return {
+          ok: false,
+          permission: 'denied',
+          scheduledCount: 0,
+          message: 'Please allow browser notifications to set this reminder.',
+        };
       }
+      permission = 'granted';
     }
+
+    const reminder = buildNextWebReminder(`single:${item.id}`, item.title, item.dayIndex, new Date());
+    saveWebFellowshipReminders([
+      ...loadWebFellowshipReminders().filter((stored) => stored.id !== reminder.id),
+      reminder,
+    ]);
+    startWebReminderMonitor();
     return {
       ok: true,
-      permission: isWebNotificationSupported() && Notification.permission === 'granted' ? 'granted' : 'unsupported',
+      permission,
       scheduledCount: 1,
-      message: `Browser reminder set for ${item.title}! (Alerts will ring 30 min before gathering).`,
+      message:
+        permission === 'granted'
+          ? `Browser reminder set for ${item.title}, 30 minutes before the gathering.`
+          : `Page reminder set for ${item.title}. Keep this page open for the alert.`,
     };
   }
 
@@ -1089,7 +1316,7 @@ export async function scheduleSingleNightLocally(item: {
     if (remindAt.getTime() <= now.getTime() + 10_000) {
       remindAt = new Date(start.getTime() + 7 * 86_400_000 - 30 * 60 * 1000);
     }
-    const notifId = SINGLE_NIGHT_BASE_ID + Math.abs(hashCode(item.id)) % 500;
+    const notifId = getSingleNightNotificationId(item.id);
     const fellowshipSound = resolveSelectedSound('fellowship');
     const fellowshipChannelId = resolveNotificationChannelId('fellowship', fellowshipSound);
 
@@ -1112,6 +1339,8 @@ export async function scheduleSingleNightLocally(item: {
         },
       ],
     });
+
+    saveScheduledSingleNightIds([...loadScheduledSingleNightIds(), item.id]);
 
     return {
       ok: true,

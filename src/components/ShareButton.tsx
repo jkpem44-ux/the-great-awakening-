@@ -1,91 +1,41 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Download, FileJson, Link2, MessageCircle, QrCode, Share2 } from 'lucide-react';
-import { FELLOWSHIP_META, FELLOWSHIP_SCHEDULE } from '../data/fellowshipData';
-import { DAILY_VERSES } from '../data/dailyVerses';
-import { BIBLE_QUIZ_QUESTIONS, SCRIPTURE_CARDS } from '../data/faithGrowthData';
+import { Check, Link2, MessageCircle, Share2 } from 'lucide-react';
+import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { copyTextWithFallback, detectDeviceContext } from '../utils/deviceAndClipboard';
-import { FellowshipInviteModal } from './FellowshipInviteModal';
 
 interface ShareButtonProps {
   variant?: 'hero' | 'closing';
   className?: string;
 }
 
-function getDirectAppInstallShareUrl(): string {
-  const base = (() => {
-    if (typeof window === 'undefined') return FELLOWSHIP_META.websiteUrl;
-    const origin = window.location.origin.toLowerCase();
-    // Never share localhost, dev-only auth previews, or Capacitor internal WebView origins
-    if (
-      origin.includes('localhost') ||
-      origin.includes('127.0.0.1') ||
-      origin.includes('ais-dev-') ||
-      origin.startsWith('capacitor://') ||
-      origin.startsWith('file://')
-    ) {
-      return FELLOWSHIP_META.websiteUrl;
-    }
-    return `${origin}${window.location.pathname}`;
-  })();
-
-  try {
-    const url = new URL(base);
-    url.searchParams.set('getapp', '1');
-    return url.toString();
-  } catch {
-    return `${FELLOWSHIP_META.websiteUrl}?getapp=1`;
-  }
-}
-
-function downloadOfflineFellowshipBundle(): void {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const payload = {
-    app: FELLOWSHIP_META.fullTitle,
-    shortName: FELLOWSHIP_META.appShortName,
-    tagline: FELLOWSHIP_META.motto.join(' · '),
-    websiteUrl: FELLOWSHIP_META.websiteUrl,
-    androidApkUrl: FELLOWSHIP_META.androidApkUrl,
-    exportedAt: new Date().toISOString(),
-    quickStart: {
-      android: 'Install GA-Fellowship.apk directly or open the link in Chrome and tap Install.',
-      iphone: 'Open the link in Safari, tap Share, then Add to Home Screen (PWA — no signed .ipa required).',
-      desktop: 'Share the link, QR code, or APK file with fellowship members.',
-    },
-    schedule: FELLOWSHIP_SCHEDULE,
-    dailyVersesSample: DAILY_VERSES.slice(0, 30),
-    scriptureCards: SCRIPTURE_CARDS,
-    quizQuestions: BIBLE_QUIZ_QUESTIONS,
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'GA-Fellowship-Offline-Bundle.json';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
 export function ShareButton({ variant = 'hero', className = '' }: ShareButtonProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [copiedMode, setCopiedMode] = useState<'app' | 'apk' | 'bundle' | null>(null);
+  const [copied, setCopied] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; left?: number; right?: number }>({});
-  const device = useMemo(() => detectDeviceContext(), []);
+  const device = detectDeviceContext();
+
+  const getWebsiteUrl = () => {
+    if (typeof window === 'undefined') return FELLOWSHIP_META.websiteUrl;
+    const url = new URL(window.location.href);
+    url.hash = '';
+    url.search = '';
+    if (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.protocol === 'capacitor:') {
+      return FELLOWSHIP_META.websiteUrl;
+    }
+    return url.toString();
+  };
 
   const updateMenuPos = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (!rect || typeof window === 'undefined') return;
     const menuWidth = Math.min(264, window.innerWidth - 24);
     const margin = 12;
-    const spaceRight = window.innerWidth - rect.left - margin;
-    const alignLeft = variant !== 'hero' && spaceRight >= menuWidth;
+    const alignLeft = variant !== 'hero' && window.innerWidth - rect.left - margin >= menuWidth;
     const nextPos: { top?: number; bottom?: number; left?: number; right?: number } = {};
     if (variant === 'hero' || rect.top < 220) {
-      nextPos.top = Math.max(margin, Math.min(window.innerHeight - 280, rect.bottom + 8));
+      nextPos.top = Math.max(margin, Math.min(window.innerHeight - 160, rect.bottom + 8));
     } else {
       nextPos.bottom = Math.max(margin, window.innerHeight - rect.top + 8);
     }
@@ -100,56 +50,50 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
   useEffect(() => {
     if (!menuOpen) return;
     updateMenuPos();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
     };
-    const onReposition = () => updateMenuPos();
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('resize', onReposition);
-    window.addEventListener('scroll', onReposition, true);
+    window.addEventListener('resize', updateMenuPos);
+    window.addEventListener('scroll', updateMenuPos, true);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('resize', onReposition);
-      window.removeEventListener('scroll', onReposition, true);
+      window.removeEventListener('resize', updateMenuPos);
+      window.removeEventListener('scroll', updateMenuPos, true);
     };
   }, [menuOpen, updateMenuPos]);
 
-  const directAppUrl = getDirectAppInstallShareUrl();
-  const directApkUrl = FELLOWSHIP_META.androidApkUrl;
+  const websiteUrl = getWebsiteUrl();
+  const inviteText = `Join ${FELLOWSHIP_META.fullTitle} — Arise · Revive · Impact:`;
+  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(`${inviteText}\n${websiteUrl}`)}`;
 
-  const inviteText = `Join ${FELLOWSHIP_META.appShortName} (${FELLOWSHIP_META.fullTitle} — Arise · Revive · Impact):`;
-  const fullWhatsAppText = `${inviteText}\n\nOpen / Install App: ${directAppUrl}\nAndroid APK File: ${directApkUrl}`;
-  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(fullWhatsAppText)}`;
-
-  const copyText = async (value: string, mode: 'app' | 'apk') => {
-    const ok = await copyTextWithFallback(value);
-    if (!ok) return;
-    setCopiedMode(mode);
+  const copyWebsiteUrl = async () => {
+    if (!(await copyTextWithFallback(websiteUrl))) return;
+    setCopied(true);
     window.setTimeout(() => {
-      setCopiedMode(null);
+      setCopied(false);
       setMenuOpen(false);
     }, 1800);
   };
 
   const handlePrimaryClick = async () => {
-    // On desktop/laptop always open our tailored menu so downloadable APK + offline bundle are visible
     if (device.os === 'desktop') {
-      setMenuOpen((prev) => !prev);
+      setMenuOpen((previous) => !previous);
       return;
     }
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: FELLOWSHIP_META.appShortName,
-          text: `${inviteText}\n\nOpen App: ${directAppUrl}`,
-          url: directAppUrl,
+          title: FELLOWSHIP_META.fullTitle,
+          text: inviteText,
+          url: websiteUrl,
         });
         return;
-      } catch (err) {
-        if ((err as DOMException)?.name === 'AbortError') return;
+      } catch (error) {
+        if ((error as DOMException)?.name === 'AbortError') return;
       }
     }
-    setMenuOpen((prev) => !prev);
+    setMenuOpen((previous) => !previous);
   };
 
   const buttonClasses =
@@ -163,35 +107,22 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
         ref={triggerRef}
         type="button"
         onClick={() => void handlePrimaryClick()}
-        aria-label={variant === 'hero' ? 'Share app' : 'Share app options'}
+        aria-label="Share The Great Awakening Fellowship website"
         aria-expanded={menuOpen}
         aria-haspopup="menu"
         className={buttonClasses}
       >
-        {copiedMode ? (
-          <>
-            <Check className="w-3.5 h-3.5 text-[#EED486]" />
-            <span>{copiedMode === 'bundle' ? 'Saved' : 'Copied'}</span>
-          </>
-        ) : (
-          <>
-            <Share2 className="w-3.5 h-3.5" />
-            <span className={variant === 'hero' ? 'hidden min-[400px]:inline' : ''}>
-              {variant === 'hero' ? 'Share' : 'Share App'}
-            </span>
-          </>
-        )}
+        {copied ? <Check className="w-3.5 h-3.5 text-[#EED486]" /> : <Share2 className="w-3.5 h-3.5" />}
+        <span className={variant === 'hero' ? 'hidden min-[400px]:inline' : ''}>
+          {copied ? 'Copied' : variant === 'hero' ? 'Share' : 'Share Fellowship'}
+        </span>
       </button>
 
       {menuOpen &&
         typeof document !== 'undefined' &&
         createPortal(
           <>
-            <div
-              aria-hidden="true"
-              className="fixed inset-0 z-[80]"
-              onClick={() => setMenuOpen(false)}
-            />
+            <div aria-hidden="true" className="fixed inset-0 z-[80]" onClick={() => setMenuOpen(false)} />
             <div
               role="menu"
               style={menuPos}
@@ -211,99 +142,16 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
               <button
                 type="button"
                 role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setInviteOpen(true);
-                }}
+                onClick={() => void copyWebsiteUrl()}
                 className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#FAF5E9] hover:bg-[#D4AF37]/15 hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer text-left"
               >
-                <QrCode className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                <span>Show Invite QR Code</span>
+                <Link2 className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                <span>{copied ? 'Website link copied!' : 'Copy website link'}</span>
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => void copyText(directAppUrl, 'app')}
-                className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#FAF5E9] hover:bg-[#D4AF37]/15 hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer text-left"
-              >
-                {copiedMode === 'app' ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                    <span>App link copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Link2 className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                    <span>Copy app link</span>
-                  </>
-                )}
-              </button>
-
-              {device.os === 'desktop' && (
-                <>
-                  <div className="my-1 border-t border-white/10" />
-                  <a
-                    href={directApkUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    role="menuitem"
-                    onClick={() => setMenuOpen(false)}
-                    className="flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#F5E7BA] hover:bg-[#D4AF37]/15 transition-colors whitespace-nowrap"
-                  >
-                    <Download className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                    <span>Download Android APK File</span>
-                  </a>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      downloadOfflineFellowshipBundle();
-                      setCopiedMode('bundle');
-                      window.setTimeout(() => {
-                        setCopiedMode(null);
-                        setMenuOpen(false);
-                      }, 1500);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#FAF5E9] hover:bg-[#D4AF37]/15 hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer text-left"
-                  >
-                    <FileJson className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                    <span>Download Offline Bundle (.json)</span>
-                  </button>
-                </>
-              )}
-
-              {device.os === 'ios' && (
-                <div className="px-4 py-2 border-t border-white/10 text-[10px] leading-snug text-[#CFC7B6]">
-                  iPhones use Link, QR code, or Safari → Add to Home Screen (no signed .ipa download).
-                </div>
-              )}
-
-              {device.os === 'android' && !device.isNativeApp && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void copyText(directApkUrl, 'apk')}
-                  className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs text-[#FAF5E9] hover:bg-[#D4AF37]/15 hover:text-[#F5E7BA] transition-colors whitespace-nowrap cursor-pointer text-left"
-                >
-                  {copiedMode === 'apk' ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                      <span>APK link copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Download className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                      <span>Copy Android APK link</span>
-                    </>
-                  )}
-                </button>
-              )}
             </div>
           </>,
           document.body
         )}
-
-      <FellowshipInviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
     </div>
   );
 }

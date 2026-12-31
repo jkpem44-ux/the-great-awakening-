@@ -12,12 +12,6 @@
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
 
-/assets/calendar/*.ics
-  Content-Type: text/calendar; charset=utf-8
-  Content-Disposition: inline
-  Access-Control-Allow-Origin: *
-  Cache-Control: public, max-age=3600
-
 /assets/video/*.mp4
   Content-Type: video/mp4
   Accept-Ranges: bytes
