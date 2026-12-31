@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import { Cloud, Loader2, LogIn, LogOut, Mail, UserRound, X } from 'lucide-react';
 import {
   formatMemberAuthError,
+  logMemberAuthError,
   setGuestModePreference,
   signInMemberWithGoogle,
   signOutMember,
@@ -45,6 +46,7 @@ export function MemberChoiceBanner({
       const signedInUser = await signInMemberWithGoogle();
       onSignedIn?.(signedInUser);
     } catch (err) {
+      logMemberAuthError(err, 'Google sign-in');
       setGoogleError(formatMemberAuthError(err, 'google'));
     } finally {
       setBusyGoogle(false);
@@ -85,7 +87,7 @@ export function MemberChoiceBanner({
       {googleError && !showAuthForm && (
         <div
           role="alert"
-          className={`text-xs px-3.5 py-2.5 border leading-relaxed ${
+          className={`text-xs px-3.5 py-2.5 border leading-relaxed whitespace-pre-wrap break-words ${
             isNight
               ? 'bg-[#2A1710] border-[#D97706]/45 text-[#FDE68A]'
               : 'bg-[#FFF7ED] border-[#9A3412]/35 text-[#7C2D12]'

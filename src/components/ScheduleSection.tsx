@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, CalendarCheck, CalendarPlus, ChevronDown, QrCode } from 'lucide-react';
-import { FellowshipInviteModal } from './FellowshipInviteModal';
+import { Bell, CalendarCheck, CalendarPlus, ChevronDown } from 'lucide-react';
 import {
   FELLOWSHIP_META,
   FELLOWSHIP_SCHEDULE,
@@ -14,11 +13,14 @@ import {
 } from '../utils/timezone';
 import {
   cancelAllFiveDaysReminders,
+  cancelSingleNightLocally,
   getFiveDayScheduleStatus,
   isNativeNotificationPlatform,
+  isSingleNightReminderScheduled,
   scheduleAllFiveDaysLocally,
   scheduleSingleNightLocally,
 } from '../utils/fellowshipNotifications';
+import { detectDeviceContext } from '../utils/deviceAndClipboard';
 import { OPEN_SETTINGS_EVENT } from './AppSettingsModal';
 
 type ScheduleFilter = 'all' | 'revival' | 'fasting' | 'clinic';
@@ -33,7 +35,6 @@ const FILTER_OPTIONS: { id: ScheduleFilter; label: string }[] = [
 export function ScheduleSection() {
   const [filter, setFilter] = useState<ScheduleFilter>('all');
   const [now, setNow] = useState<Date>(() => new Date());
-  const [inviteOpen, setInviteOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [fiveDayBusy, setFiveDayBusy] = useState(false);
   const [fiveDayStatus, setFiveDayStatus] = useState(() => getFiveDayScheduleStatus());
@@ -41,6 +42,7 @@ export function ScheduleSection() {
   const [nightBusyId, setNightBusyId] = useState<string | null>(null);
   const [nightFeedback, setNightFeedback] = useState<{ id: string; ok: boolean; text: string } | null>(null);
   const isNativeApk = useMemo(() => isNativeNotificationPlatform(), []);
+  const isAppExperience = useMemo(() => detectDeviceContext().isAppMode, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
@@ -122,7 +124,7 @@ export function ScheduleSection() {
               </span>
             </div>
 
-            {/* In-app / browser local reminders (never redirects to calendar app) */}
+            {/* Local reminders for browser or installed experience */}
             <div className="mt-4 space-y-2.5">
               <div className="flex flex-wrap items-center gap-3">
                 <button
@@ -145,14 +147,6 @@ export function ScheduleSection() {
                       ? '5-Day Alerts Active'
                       : 'Add All 5 Nights'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setInviteOpen(true)}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2.5 text-xs text-[#EED486] border border-[#D4AF37]/45 hover:border-[#EED486] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <QrCode className="w-3.5 h-3.5 shrink-0" />
-                  Invite / QR Code
-                </button>
               </div>
 
               {(fiveDayStatus.active || fiveDayFeedback) && (
@@ -166,16 +160,18 @@ export function ScheduleSection() {
                   >
                     {fiveDayFeedback
                       ? fiveDayFeedback.text
-                      : `All ${fiveDayStatus.scheduledCount || 5} weekly fellowship reminders are scheduled right inside GA Fellowship.`}
+                      : `All ${fiveDayStatus.scheduledCount || 5} weekly reminders are active.`}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT))}
-                      className="text-[11px] font-medium text-[#D4AF37] hover:text-[#F5E7BA] underline underline-offset-4 cursor-pointer"
-                    >
-                      Manage Alerts
-                    </button>
+                    {isAppExperience && (
+                      <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT))}
+                        className="text-[11px] font-medium text-[#D4AF37] hover:text-[#F5E7BA] underline underline-offset-4 cursor-pointer"
+                      >
+                        Manage Alerts
+                      </button>
+                    )}
                     {fiveDayStatus.active && (
                       <button
                         type="button"
@@ -199,7 +195,9 @@ export function ScheduleSection() {
               <p className="flex items-start gap-1.5 text-[11px] leading-snug text-[#A99F8D]">
                 <Bell className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0 mt-0.5" />
                 <span>
-                  Schedules gentle reminders 30 minutes before all 5 nights directly inside the app or browser — never redirects to calendar apps or external calendar links.
+                  {isNativeApk
+                    ? 'Schedules device reminders 30 minutes before each gathering.'
+                    : 'Schedules browser reminders 30 minutes before each gathering. Keep this page open if notifications are unavailable.'}
                 </span>
               </p>
             </div>
@@ -291,21 +289,54 @@ export function ScheduleSection() {
                           </p>
                         )}
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
-                          <button
-                            type="button"
-                            disabled={nightBusyId === item.id}
-                            onClick={async () => {
-                              setNightBusyId(item.id);
-                              setNightFeedback(null);
-                              const res = await scheduleSingleNightLocally(item);
-                              setNightFeedback({ id: item.id, ok: res.ok, text: res.message });
-                              setNightBusyId(null);
-                            }}
-                            className="inline-flex items-center gap-1.5 text-xs text-[#EED486] hover:text-white transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
-                          >
-                            <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
-                            {nightBusyId === item.id ? 'Scheduling...' : 'Set 30-Min Reminder'}
-                          </button>
+                          {nightFeedback?.id === item.id && nightFeedback.ok ? (
+                            <button
+                              type="button"
+                              disabled={nightBusyId === item.id}
+                              onClick={async () => {
+                                setNightBusyId(item.id);
+                                await cancelSingleNightLocally(item.id);
+                                setNightFeedback({ id: item.id, ok: true, text: `Reminder cancelled for ${item.title}.` });
+                                setNightBusyId(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 text-xs text-[#EED486] hover:text-white transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                            >
+                              <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
+                              {nightBusyId === item.id ? 'Cancelling...' : 'Cancel Reminder'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={nightBusyId === item.id}
+                              onClick={async () => {
+                                setNightBusyId(item.id);
+                                setNightFeedback(null);
+                                const res = await scheduleSingleNightLocally(item);
+                                setNightFeedback({ id: item.id, ok: res.ok, text: res.message });
+                                setNightBusyId(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 text-xs text-[#EED486] hover:text-white transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                            >
+                              <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
+                              {nightBusyId === item.id
+                                ? 'Scheduling...'
+                                : isSingleNightReminderScheduled(item.id)
+                                  ? 'Reminder Set'
+                                  : 'Set 30-Min Reminder'}
+                            </button>
+                          )}
+                          {isSingleNightReminderScheduled(item.id) && nightFeedback?.id !== item.id && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await cancelSingleNightLocally(item.id);
+                                setNightFeedback({ id: item.id, ok: true, text: `Reminder cancelled for ${item.title}.` });
+                              }}
+                              className="text-xs text-[#CFC7B6] hover:text-white underline underline-offset-4 cursor-pointer"
+                            >
+                              Cancel Reminder
+                            </button>
+                          )}
                         </div>
                         {nightFeedback?.id === item.id && (
                           <p className={`text-[11px] ${nightFeedback.ok ? 'text-[#F5E7BA]' : 'text-amber-200'}`}>
@@ -325,7 +356,6 @@ export function ScheduleSection() {
         </div>
       </div>
 
-      <FellowshipInviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
     </section>
   );
 }

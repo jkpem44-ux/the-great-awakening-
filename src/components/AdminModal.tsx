@@ -6,6 +6,8 @@ import {
   BookMarked,
   BookOpen,
   Check,
+  Download,
+  Eye,
   HeartHandshake,
   Home,
   LayoutDashboard,
@@ -31,6 +33,7 @@ import {
   FIREBASE_CONSOLE_DB_URL,
   PRIMARY_OWNER_EMAIL,
 } from '../lib/firebase';
+import { ANDROID_APK_DOWNLOAD_URL } from '../data/appAccess';
 import { formatFriendlyFirestoreError, isQuotaExceededError } from '../lib/firestoreErrors';
 import {
   loadMemberProfile,
@@ -76,6 +79,7 @@ interface AdminModalProps {
   open: boolean;
   onClose: () => void;
   onApprovedChanged: () => void;
+  onOpenAppPreview?: () => void;
 }
 
 type AdminTab = 'overview' | 'testimonies' | 'prayers' | 'devotions' | 'archives' | 'admins';
@@ -98,7 +102,7 @@ function detectAppLikeMode(): boolean {
   return detectDeviceContext().isAppMode;
 }
 
-export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps) {
+export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview }: AdminModalProps) {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -693,6 +697,26 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
               </div>
 
               <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                {onOpenAppPreview && (
+                  <button
+                    type="button"
+                    onClick={onOpenAppPreview}
+                    disabled={busyAction}
+                    className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-full bg-[#1C1A15] border border-[#D4AF37]/45 hover:border-[#EED486] text-xs text-[#EED486] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">App Preview</span>
+                  </button>
+                )}
+                <a
+                  href={ANDROID_APK_DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-full bg-[#1C1A15] border border-[#3A3429] hover:border-[#D4AF37]/60 text-xs text-[#EED486] transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Android APK</span>
+                </a>
                 <button
                   type="button"
                   onClick={() => void loadDashboardData()}
@@ -1560,202 +1584,4 @@ export function AdminModal({ open, onClose, onApprovedChanged }: AdminModalProps
                 }}
               />
             </div>
-          ) : (
-            <div className="py-10 px-5 sm:px-10 max-w-xl mx-auto">
-              <div className="text-center">
-                <div className="mx-auto w-16 h-16 rounded-full overflow-hidden border-2 border-[#D4AF37]/60 bg-[#0B0A08] flex items-center justify-center text-[#EED486] font-display text-2xl shadow-sm">
-                  {user.photoURL ? (
-                    <img
-                      src={user.photoURL}
-                      alt={profileName || user.displayName || 'Member profile'}
-                      className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    ((profileName || user.displayName || user.email || 'G')[0]).toUpperCase()
-                  )}
-                </div>
-
-                <h3 className="mt-3.5 font-display text-2xl tracking-[0.04em] text-[#1C1917]">
-                  Welcome, {(profileName || user.displayName || 'Friend').split(' ')[0]}
-                </h3>
-                <p className="mt-1 text-sm text-[#6B6257] break-all">{user.email}</p>
-              </div>
-
-              {!user.emailVerified && (
-                <div className="mt-5 border border-[#D4AF37]/50 bg-[#FFFDF4] px-4 py-3 text-left space-y-2">
-                  <p className="text-xs leading-relaxed text-[#5C4818]">
-                    Please verify your email address using the link we sent to{' '}
-                    <span className="font-medium">{user.email}</span> so your account stays secure.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => void handleResendVerification()}
-                      disabled={verifyBusy}
-                      className="text-xs font-medium text-[#7F5E10] hover:underline cursor-pointer disabled:opacity-60"
-                    >
-                      {verifyBusy ? 'Sending...' : 'Resend Link'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleRefreshVerification()}
-                      disabled={verifyBusy}
-                      className="text-xs font-medium text-[#1C1917] hover:underline cursor-pointer disabled:opacity-60"
-                    >
-                      I&apos;ve Verified
-                    </button>
-                  </div>
-                  {verifyNotice && <p className="text-xs text-[#166534]">{verifyNotice}</p>}
-                </div>
-              )}
-
-              <form
-                onSubmit={(e) => void handleSaveProfile(e)}
-                className="mt-6 bg-[#FFFDF8] border border-[#E4DAC6] p-4 sm:p-5 space-y-3.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#7F5E10]">
-                    Your Saved Info
-                  </h4>
-                  <span className="text-[11px] text-[#7B7266]">Synced privately to your account</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="member-profile-name"
-                      className="block text-[11px] font-medium uppercase tracking-[0.08em] text-[#575049] mb-1"
-                    >
-                      Display Name
-                    </label>
-                    <input
-                      id="member-profile-name"
-                      type="text"
-                      required
-                      minLength={2}
-                      maxLength={80}
-                      value={profileName}
-                      onChange={(e) => setProfileName(e.target.value)}
-                      className="w-full px-3 py-2 text-sm bg-white border border-[#D5CCBC] text-[#1C1917] focus:border-[#9A7418] outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="member-profile-phone"
-                      className="block text-[11px] font-medium uppercase tracking-[0.08em] text-[#575049] mb-1"
-                    >
-                      Phone Number
-                    </label>
-                    <input
-                      id="member-profile-phone"
-                      type="tel"
-                      maxLength={30}
-                      value={profilePhone}
-                      onChange={(e) => setProfilePhone(e.target.value)}
-                      placeholder="Optional"
-                      className="w-full px-3 py-2 text-sm bg-white border border-[#D5CCBC] text-[#1C1917] focus:border-[#9A7418] outline-none"
-                    />
-                  </div>
-                </div>
-
-                {profileError && (
-                  <p role="alert" className="text-xs text-[#9A3412]">
-                    {profileError}
-                  </p>
-                )}
-                {profileNotice && (
-                  <p role="status" className="text-xs text-[#166534]">
-                    {profileNotice}
-                  </p>
-                )}
-
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={profileSaving}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium tracking-[0.04em] bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-70"
-                  >
-                    {profileSaving ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Check className="w-3.5 h-3.5" />
-                    )}
-                    <span>{profileSaving ? 'Saving...' : 'Save Info'}</span>
-                  </button>
-                </div>
-              </form>
-
-              <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left">
-                <button
-                  type="button"
-                  onClick={() => navigateFromAccount('#daily-scripture')}
-                  className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
-                >
-                  <Sun className="w-4 h-4 text-[#9A7418] shrink-0" />
-                  <span>Daily Scripture</span>
-                </button>
-                {isAppLike && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => navigateFromAccount('#bible')}
-                      className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
-                    >
-                      <BookMarked className="w-4 h-4 text-[#9A7418] shrink-0" />
-                      <span>Bible &amp; Study</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateFromAccount('#prayer-request')}
-                      className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
-                    >
-                      <HeartHandshake className="w-4 h-4 text-[#9A7418] shrink-0" />
-                      <span>Prayer Request</span>
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => navigateFromAccount('#share-testimony')}
-                  className="flex items-center gap-3 px-4 py-3 bg-[#FFFDF8] border border-[#E4DAC6] hover:border-[#9A7418] text-sm font-medium text-[#1C1917] transition-colors cursor-pointer"
-                >
-                  <PenLine className="w-4 h-4 text-[#9A7418] shrink-0" />
-                  <span>Share a Testimony</span>
-                </button>
-              </div>
-
-              {error && (
-                <div
-                  role="alert"
-                  className="mt-5 border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12] text-left"
-                >
-                  {error}
-                </div>
-              )}
-
-              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer"
-                >
-                  Done
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  disabled={authActionLoading}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm border border-[#C9C0B0] text-[#1C1917] hover:border-[#1C1917] transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                  Sign Out
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
+     

@@ -134,7 +134,7 @@ export function setGuestModePreference(enabled: boolean): void {
 }
 
 // ---------- Auth Error Formatting ----------
-export function formatMemberAuthError(
+function formatMemberAuthErrorFriendly(
   error: unknown,
   method: 'google' | 'email' | 'reset' = 'google'
 ): string {
@@ -253,10 +253,43 @@ export function formatMemberAuthError(
   return 'Could not complete sign-in right now. Please try Email & Password or Continue as Guest, or retry in a full browser tab.';
 }
 
+export function getMemberAuthErrorDetails(error: unknown): { code: string; message: string } {
+  const errorRecord = typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : null;
+  const code = typeof errorRecord?.code === 'string' ? errorRecord.code : '';
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : typeof errorRecord?.message === 'string'
+          ? errorRecord.message
+          : '';
+  return { code, message };
+}
+
+export function logMemberAuthError(error: unknown, context = 'Google sign-in'): void {
+  const details = getMemberAuthErrorDetails(error);
+  console.error(`${context} failed`, {
+    code: details.code || '(no error code)',
+    message: details.message || '(no error message)',
+  });
+}
+
+export function formatMemberAuthError(
+  error: unknown,
+  method: 'google' | 'email' | 'reset' = 'google'
+): string {
+  const friendlyMessage = formatMemberAuthErrorFriendly(error, method);
+  if (method !== 'google') return friendlyMessage;
+  const { code, message } = getMemberAuthErrorDetails(error);
+  return `${friendlyMessage}\n\nCode: ${code || '(none)'}\nMessage: ${message || '(none)'}`;
+}
+
 // ---------- Google Sign-In (Web Popup + Native Android Credential Manager) ----------
 export async function signInMemberWithGoogle(): Promise<User> {
   if (isNativeAndroidApp()) {
     const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+    console.info('[Google sign-in] Requesting the Android Google credential.');
     const result = await FirebaseAuthentication.signInWithGoogle({
       skipNativeAuth: true,
     });
@@ -267,6 +300,7 @@ export async function signInMemberWithGoogle(): Promise<User> {
       throw err;
     }
     const credential = GoogleAuthProvider.credential(idToken);
+    console.info('[Google sign-in] Exchanging the credential with Firebase Authentication.');
     const userCredential = await signInWithCredential(auth, credential);
     setGuestModePreference(false);
     return userCredential.user;
@@ -1067,4 +1101,3 @@ export async function flushPendingSyncQueue(
   }
   return { flushed, remaining: loadSyncQueue().length };
 }
-
