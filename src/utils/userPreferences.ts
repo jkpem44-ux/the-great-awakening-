@@ -50,6 +50,8 @@ export interface UserPreferences {
 
   // Sync & Cache
   backgroundSync: boolean;
+  autoBackgroundUpdates: boolean;
+  autoUpdatePrompted: boolean;
   wifiOnlyAudio: boolean;
 
   updatedAt?: string;
@@ -69,6 +71,8 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   lessPopups: false,
   gamesEnabled: true,
   backgroundSync: true,
+  autoBackgroundUpdates: false,
+  autoUpdatePrompted: false,
   wifiOnlyAudio: false,
 };
 
@@ -121,6 +125,14 @@ export function sanitizePreferences(raw: Partial<UserPreferences>): UserPreferen
       typeof raw.backgroundSync === 'boolean'
         ? raw.backgroundSync
         : DEFAULT_USER_PREFERENCES.backgroundSync,
+    autoBackgroundUpdates:
+      typeof raw.autoBackgroundUpdates === 'boolean'
+        ? raw.autoBackgroundUpdates
+        : DEFAULT_USER_PREFERENCES.autoBackgroundUpdates,
+    autoUpdatePrompted:
+      typeof raw.autoUpdatePrompted === 'boolean'
+        ? raw.autoUpdatePrompted
+        : DEFAULT_USER_PREFERENCES.autoUpdatePrompted,
     wifiOnlyAudio:
       typeof raw.wifiOnlyAudio === 'boolean'
         ? raw.wifiOnlyAudio

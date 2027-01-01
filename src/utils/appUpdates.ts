@@ -22,7 +22,35 @@ export interface AppUpdateInfo {
   downloadUrl: string;
   publishedAt: string | null;
   checkedAt: number;
-  mode?: 'live-refresh' | 'up-to-date';
+  mode?: 'live-refresh' | 'native-required' | 'up-to-date';
+  bundleHash?: string | null;
+  nativeRequired?: boolean;
+  notes?: string | null;
+}
+
+interface VersionManifest {
+  version?: string;
+  builtAt?: string;
+  bundleHash?: string;
+  nativeRequired?: boolean;
+  minNativeVersion?: string;
+  notes?: string;
+}
+
+function validateManifestIntegrity(data: unknown): VersionManifest | null {
+  if (!data || typeof data !== 'object') return null;
+  const obj = data as Record<string, unknown>;
+  if (typeof obj.version !== 'string' || !/^[vV]?\d+(?:\.\d+)*$/.test(obj.version.trim())) {
+    return null;
+  }
+  return {
+    version: obj.version.trim().replace(/^v/i, ''),
+    builtAt: typeof obj.builtAt === 'string' ? obj.builtAt : undefined,
+    bundleHash: typeof obj.bundleHash === 'string' ? obj.bundleHash.slice(0, 64) : undefined,
+    nativeRequired: Boolean(obj.nativeRequired),
+    minNativeVersion: typeof obj.minNativeVersion === 'string' ? obj.minNativeVersion.trim() : undefined,
+    notes: typeof obj.notes === 'string' ? obj.notes.slice(0, 280) : undefined,
+  };
 }
 
 export function isApkUpdateSupported(): boolean {
@@ -151,12 +179,23 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
   const now = Date.now();
   const isNative = isApkUpdateSupported();
 
-  // Always signal live content refresh (e.g., approved testimonies & daily data) when online
-  if (typeof navigator === 'undefined' || navigator.onLine) {
-    triggerLiveContentRefresh();
+  // Fail gracefully when offline without throwing or stalling UI
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      hasUpdate: false,
+      currentVersion: CURRENT_APP_VERSION,
+      latestVersion: CURRENT_APP_VERSION,
+      downloadUrl: '',
+      publishedAt: null,
+      checkedAt: now,
+      mode: 'up-to-date',
+    };
   }
 
-  // Web / PWA: let the Service Worker auto-update cleanly in the background
+  // Signal live content refresh (e.g., approved testimonies & daily data) when online
+  triggerLiveContentRefresh();
+
+  // Web / PWA: verify manifest integrity and stage Service Worker update silently in background
   if (!isNative) {
     let swHasWaiting = false;
     try {
@@ -172,40 +211,47 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
       // non-fatal
     }
 
-    let latestVersion: string | null = CURRENT_APP_VERSION;
-    let builtAt: string | null = null;
+    let manifest: VersionManifest | null = null;
     try {
       const res = await fetch(`/version.json?t=${now}`, { cache: 'no-store' });
       if (res.ok) {
-        const data = (await res.json()) as { version?: string; builtAt?: string };
-        if (data.version) latestVersion = data.version;
-        if (data.builtAt) builtAt = data.builtAt;
+        manifest = validateManifestIntegrity(await res.json());
       }
     } catch {
       // Offline or dev server without version.json
     }
 
-    const newer = Boolean(
-      latestVersion && isVersionNewer(latestVersion, CURRENT_APP_VERSION)
-    );
+    const latestVersion = manifest?.version || CURRENT_APP_VERSION;
+    const newer = Boolean(manifest?.version && isVersionNewer(manifest.version, CURRENT_APP_VERSION));
+    const hasUpdate = swHasWaiting || newer;
+
+    if (hasUpdate && manifest?.version) {
+      void import('./fellowshipNotifications')
+        .then(({ sendUpdateReadyLocalNotification }) =>
+          sendUpdateReadyLocalNotification(manifest!.version!, false)
+        )
+        .catch(() => {});
+    }
 
     return {
-      hasUpdate: swHasWaiting || newer,
+      hasUpdate,
       currentVersion: CURRENT_APP_VERSION,
       latestVersion,
       downloadUrl: '',
-      publishedAt: builtAt,
+      publishedAt: manifest?.builtAt ?? null,
       checkedAt: now,
-      mode: swHasWaiting || newer ? 'live-refresh' : 'up-to-date',
+      bundleHash: manifest?.bundleHash ?? null,
+      nativeRequired: false,
+      notes: manifest?.notes ?? null,
+      mode: hasUpdate ? 'live-refresh' : 'up-to-date',
     };
   }
 
-  // Native Android: NEVER prompt browser APK re-downloads!
-  // Silently check remote version manifest and sync live online content inside the app.
+  // Native Android: NEVER redirect users out to Chrome!
+  // Silently check remote version manifest, verify integrity, and notify in-app if a rare native APK update is required.
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 5000);
-  let latestVersion: string | null = CURRENT_APP_VERSION;
-  let builtAt: string | null = null;
+  let manifest: VersionManifest | null = null;
 
   try {
     const res = await fetch(`${LIVE_VERSION_URL}?t=${now}`, {
@@ -213,9 +259,7 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
       signal: controller.signal,
     });
     if (res.ok) {
-      const data = (await res.json()) as { version?: string; builtAt?: string };
-      if (data.version) latestVersion = data.version;
-      if (data.builtAt) builtAt = data.builtAt;
+      manifest = validateManifestIntegrity(await res.json());
     }
   } catch {
     // Graceful when offline or CORS-restricted
@@ -229,14 +273,32 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
     // non-fatal
   }
 
+  const latestVersion = manifest?.version || CURRENT_APP_VERSION;
+  const requiresNativeApk = Boolean(
+    manifest &&
+      ((manifest.nativeRequired && manifest.version && isVersionNewer(manifest.version, CURRENT_APP_VERSION)) ||
+        (manifest.minNativeVersion && isVersionNewer(manifest.minNativeVersion, CURRENT_APP_VERSION)))
+  );
+
+  if (requiresNativeApk && manifest?.version) {
+    void import('./fellowshipNotifications')
+      .then(({ sendUpdateReadyLocalNotification }) =>
+        sendUpdateReadyLocalNotification(manifest!.version!, true)
+      )
+      .catch(() => {});
+  }
+
   return {
-    hasUpdate: false,
+    hasUpdate: requiresNativeApk,
     currentVersion: CURRENT_APP_VERSION,
     latestVersion,
     downloadUrl: '',
-    publishedAt: builtAt,
+    publishedAt: manifest?.builtAt ?? null,
     checkedAt: now,
-    mode: 'up-to-date',
+    bundleHash: manifest?.bundleHash ?? null,
+    nativeRequired: requiresNativeApk,
+    notes: manifest?.notes ?? null,
+    mode: requiresNativeApk ? 'native-required' : 'up-to-date',
   };
 }
 

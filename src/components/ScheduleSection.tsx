@@ -133,10 +133,18 @@ export function ScheduleSection() {
                   onClick={async () => {
                     setFiveDayBusy(true);
                     setFiveDayFeedback(null);
-                    const res = await scheduleAllFiveDaysLocally();
-                    setFiveDayStatus(getFiveDayScheduleStatus());
-                    setFiveDayFeedback({ ok: res.ok, text: res.message });
-                    setFiveDayBusy(false);
+                    try {
+                      const res = await scheduleAllFiveDaysLocally();
+                      setFiveDayStatus(getFiveDayScheduleStatus());
+                      setFiveDayFeedback({ ok: res.ok, text: res.message });
+                    } catch {
+                      setFiveDayFeedback({
+                        ok: false,
+                        text: 'Could not schedule reminders right now. Please try again.',
+                      });
+                    } finally {
+                      setFiveDayBusy(false);
+                    }
                   }}
                   className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-xs sm:text-sm font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
                 >
@@ -176,12 +184,22 @@ export function ScheduleSection() {
                       <button
                         type="button"
                         onClick={async () => {
-                          await cancelAllFiveDaysReminders();
-                          setFiveDayStatus(getFiveDayScheduleStatus());
-                          setFiveDayFeedback({
-                            ok: true,
-                            text: 'All 5-day local reminders were cancelled.',
-                          });
+                          setFiveDayBusy(true);
+                          try {
+                            await cancelAllFiveDaysReminders();
+                            setFiveDayStatus(getFiveDayScheduleStatus());
+                            setFiveDayFeedback({
+                              ok: true,
+                              text: 'All 5-day local reminders were cancelled.',
+                            });
+                          } catch {
+                            setFiveDayFeedback({
+                              ok: false,
+                              text: 'Could not cancel reminders right now.',
+                            });
+                          } finally {
+                            setFiveDayBusy(false);
+                          }
                         }}
                         className="text-[11px] text-[#CFC7B6] hover:text-white underline underline-offset-4 cursor-pointer"
                       >
@@ -295,9 +313,14 @@ export function ScheduleSection() {
                               disabled={nightBusyId === item.id}
                               onClick={async () => {
                                 setNightBusyId(item.id);
-                                await cancelSingleNightLocally(item.id);
-                                setNightFeedback({ id: item.id, ok: true, text: `Reminder cancelled for ${item.title}.` });
-                                setNightBusyId(null);
+                                try {
+                                  await cancelSingleNightLocally(item.id);
+                                  setNightFeedback({ id: item.id, ok: true, text: `Reminder cancelled for ${item.title}.` });
+                                } catch {
+                                  setNightFeedback({ id: item.id, ok: false, text: 'Could not cancel reminder right now.' });
+                                } finally {
+                                  setNightBusyId(null);
+                                }
                               }}
                               className="inline-flex items-center gap-1.5 text-xs text-[#EED486] hover:text-white transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
                             >
@@ -311,9 +334,14 @@ export function ScheduleSection() {
                               onClick={async () => {
                                 setNightBusyId(item.id);
                                 setNightFeedback(null);
-                                const res = await scheduleSingleNightLocally(item);
-                                setNightFeedback({ id: item.id, ok: res.ok, text: res.message });
-                                setNightBusyId(null);
+                                try {
+                                  const res = await scheduleSingleNightLocally(item);
+                                  setNightFeedback({ id: item.id, ok: res.ok, text: res.message });
+                                } catch {
+                                  setNightFeedback({ id: item.id, ok: false, text: 'Could not schedule reminder right now.' });
+                                } finally {
+                                  setNightBusyId(null);
+                                }
                               }}
                               className="inline-flex items-center gap-1.5 text-xs text-[#EED486] hover:text-white transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
                             >

@@ -94,13 +94,13 @@ export default defineConfig(() => {
               },
             },
             {
-              // Offline Bible chapters, Study Bible commentaries & cross-references
+              // Offline Bible chapters, Study Bible commentaries & cross-references (immutable CacheFirst)
               urlPattern:
                 /^https:\/\/(bible\.helloao\.org|api\.midvash\.com|bolls\.life|cdn\.jsdelivr\.net\/gh\/aruljohn\/Bible-kjv)\/.*/i,
-              handler: 'StaleWhileRevalidate',
+              handler: 'CacheFirst',
               options: {
                 cacheName: 'bible-scripture-cache',
-                expiration: {maxEntries: 250, maxAgeSeconds: 60 * 60 * 24 * 60},
+                expiration: {maxEntries: 1500, maxAgeSeconds: 60 * 60 * 24 * 365},
                 cacheableResponse: {statuses: [0, 200]},
               },
             },
@@ -148,9 +148,17 @@ export default defineConfig(() => {
           }
           if (fs.existsSync(distDir)) {
             const appVersion = String(process.env.VITE_APP_VERSION || '').trim() || '1.0';
+            const builtAt = new Date().toISOString();
+            const bundleHash = Buffer.from(`${appVersion}:${builtAt}`).toString('base64url').slice(0, 16);
             fs.writeFileSync(
               path.join(distDir, 'version.json'),
-              JSON.stringify({version: appVersion, builtAt: new Date().toISOString()}),
+              JSON.stringify({
+                version: appVersion,
+                builtAt,
+                bundleHash,
+                nativeRequired: false,
+                minNativeVersion: '1.0',
+              }),
               'utf-8'
             );
           }

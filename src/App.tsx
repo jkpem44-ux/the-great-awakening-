@@ -1083,12 +1083,11 @@ export default function App() {
   };
 
   return (
-    <div id="top" className="min-h-screen bg-[#070705] text-[#1C1917]">
+    <div id="top" className="min-h-screen bg-[#FAF8F3] text-[#1C1917]">
       <Navbar
         onOpenBooklet={() => setPdfOpen(true)}
         isAdmin={isAdmin}
         onOpenAdmin={() => setAdminOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
         drawerOpen={drawerOpen}
         onDrawerOpenChange={setDrawerOpen}
         onSelectOverviewTab={openWebFellowship}
@@ -1096,13 +1095,13 @@ export default function App() {
       />
 
       <main>
-        {/* 1. Architectural Editorial Hero (sharp magazine style, distinct from the curved App Home) */}
-        <section className="relative bg-[#070705] text-[#F5EFE2] pt-[calc(5.75rem+env(safe-area-inset-top))] md:pt-[calc(6.75rem+env(safe-area-inset-top))] pb-9 md:pb-14 border-b border-[#D4AF37]/30 overflow-hidden">
+        {/* 1. Light Editorial Ministry Broadsheet Hero — unmistakably distinct from the dark curved App Shell */}
+        <section className="relative bg-[#FAF8F3] text-[#1C1917] pt-[calc(5.75rem+env(safe-area-inset-top))] md:pt-[calc(6.75rem+env(safe-area-inset-top))] pb-10 md:pb-16 border-b border-[#D9D1C2] overflow-hidden">
           <div className="max-w-6xl mx-auto px-5 md:px-10">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-10 items-center">
-              <div className="md:col-span-8 text-center md:text-left">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-12 items-center">
+              <div className="md:col-span-7 text-center md:text-left">
                 {activeSeason && (
-                  <div className="mb-3">
+                  <div className="mb-4">
                     <SeasonalGreetingStrip
                       season={activeSeason}
                       onOpenCard={() => setSeasonModalOpen(true)}
@@ -1110,17 +1109,22 @@ export default function App() {
                   </div>
                 )}
 
-                <p className="text-[11px] tracking-[0.2em] uppercase text-[#D4AF37]">
+                <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-[#8A6510]">
                   {FELLOWSHIP_META.fullTitle} · Est. {FELLOWSHIP_META.foundedDate}
                 </p>
 
-                <h1 className="mt-2.5 font-display text-[clamp(2rem,4vw,3.35rem)] font-medium leading-[1.06] tracking-[0.05em] text-[#FAF5E9] text-balance">
+                <h1 className="mt-3 font-display text-[clamp(2.25rem,4.4vw,3.65rem)] font-medium leading-[1.04] tracking-[0.04em] text-[#1C1917] text-balance">
                   Arise. Revive. Impact.
                 </h1>
 
-                <p className="mt-3 text-sm md:text-[15.5px] italic text-[#EED486] max-w-xl mx-auto md:mx-0">
+                <div
+                  aria-hidden="true"
+                  className="mt-4 h-[2px] w-16 bg-[#9A7418] mx-auto md:mx-0"
+                />
+
+                <p className="mt-4 font-serif text-base md:text-[17px] italic leading-relaxed text-[#3F3A34] max-w-xl mx-auto md:mx-0">
                   “{FELLOWSHIP_META.scriptureQuote}”{' '}
-                  <span className="not-italic text-xs text-[#BFB5A3]">
+                  <span className="not-italic font-sans text-xs font-medium tracking-[0.04em] text-[#6B6257]">
                     — {FELLOWSHIP_META.scriptureRef}
                   </span>
                 </p>
@@ -1129,48 +1133,61 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setWebModal('schedule')}
-                    className="mt-4 inline-flex items-center gap-2 text-xs text-[#E8DFCE] hover:text-[#EED486] border-b border-[#D4AF37]/40 pb-0.5 transition-colors cursor-pointer"
+                    className="mt-5 inline-flex items-center gap-2 text-xs font-medium text-[#1C1917] hover:text-[#7F5E10] border-b border-[#9A7418]/60 pb-1 transition-colors cursor-pointer"
                   >
                     <span className="tabular-nums">
                       {nextFellowship.state === 'live' ? 'Live Now · ' : 'Next Gathering · '}
                       {nextFellowship.compactText}
                     </span>
-                    <ArrowRight className="w-3.5 h-3.5 text-[#D4AF37]" />
+                    <ArrowRight className="w-3.5 h-3.5 text-[#8A6510]" />
                   </button>
                 )}
 
-                <div className="mt-6 flex flex-wrap items-center justify-center md:justify-start gap-3">
+                <div className="mt-7 flex flex-wrap items-center justify-center md:justify-start gap-3">
                   <button
                     type="button"
                     onClick={() => setPdfOpen(true)}
-                    className="inline-flex items-center gap-1.5 min-h-[46px] px-5 py-2.5 text-sm tracking-[0.04em] border border-[#D4AF37]/50 text-[#F5E7BA] hover:border-[#EED486] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-2 min-h-[46px] px-6 py-2.5 text-sm font-medium tracking-[0.04em] bg-[#1C1917] text-[#FAF5E9] hover:bg-[#3A332C] transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <BookOpen className="w-4 h-4" />
+                    <BookOpen className="w-4 h-4 text-[#EED486]" />
                     <span>Read Booklet</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWebModal('schedule')}
+                    className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 text-sm font-medium tracking-[0.04em] border border-[#C7BCA8] text-[#1C1917] hover:border-[#8A6510] hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>Weekly Schedule</span>
                   </button>
                 </div>
               </div>
 
-              {/* Clean Framed Emblem Plate */}
-              <div className="md:col-span-4 flex justify-center md:justify-end">
-                <div className="border border-[#D4AF37]/30 p-3 bg-[#0C0B08]">
-                  {emblemFailed ? (
-                    <div className="w-36 h-36 sm:w-48 sm:h-48 flex flex-col items-center justify-center text-center">
-                      <span className="font-display text-4xl text-[#D4AF37] tracking-[0.1em]">GA</span>
-                      <span className="mt-1 text-[10px] tracking-[0.16em] text-[#EED486]">
-                        {FELLOWSHIP_META.appShortName}
-                      </span>
-                    </div>
-                  ) : (
-                    <img
-                      src={FELLOWSHIP_META.emblemImage}
-                      alt="The Great Awakening Fellowship official gold emblem"
-                      referrerPolicy="no-referrer"
-                      onError={() => setEmblemFailed(true)}
-                      className="w-36 sm:w-48 md:w-52 h-auto object-contain select-none"
-                    />
-                  )}
-                </div>
+              {/* Clean Broadsheet Framed Crest Plate */}
+              <div className="md:col-span-5 flex justify-center md:justify-end">
+                <figure className="border border-[#CFC5B2] bg-white p-3 sm:p-4 shadow-[0_14px_34px_rgba(28,25,23,0.08)]">
+                  <div className="bg-[#0B0A08] p-4 sm:p-5 border border-[#D4AF37]/30">
+                    {emblemFailed ? (
+                      <div className="w-40 h-40 sm:w-52 sm:h-52 flex flex-col items-center justify-center text-center">
+                        <span className="font-display text-4xl text-[#D4AF37] tracking-[0.1em]">GA</span>
+                        <span className="mt-1 text-[10px] tracking-[0.16em] text-[#EED486]">
+                          {FELLOWSHIP_META.appShortName}
+                        </span>
+                      </div>
+                    ) : (
+                      <img
+                        src={FELLOWSHIP_META.emblemImage}
+                        alt="The Great Awakening Fellowship official gold emblem"
+                        referrerPolicy="no-referrer"
+                        onError={() => setEmblemFailed(true)}
+                        className="w-40 sm:w-52 md:w-56 h-auto object-contain select-none"
+                      />
+                    )}
+                  </div>
+                  <figcaption className="mt-2.5 flex items-center justify-between gap-2 text-[10.5px] tracking-[0.14em] uppercase text-[#6B6257]">
+                    <span>Official Crest</span>
+                    <span className="tabular-nums text-[#8A6510]">Joel 2:28</span>
+                  </figcaption>
+                </figure>
               </div>
             </div>
           </div>

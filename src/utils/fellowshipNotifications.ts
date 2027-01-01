@@ -19,8 +19,62 @@ const GATHERING_IDS = [
   2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015,
 ];
 const STREAK_ID = 3001;
-const TEST_ID = 9001;
+const UPDATE_READY_ID = 8001;
+const TEST_ID_BASE = 9001;
+const TEST_ID_SLOTS = 9;
 const TWENTY_HOURS_MS = 20 * 60 * 60 * 1000;
+const NATIVE_IPC_TIMEOUT_MS = 4500;
+const NATIVE_SCHEDULE_TIMEOUT_MS = 6000;
+const TEST_ALERT_COOLDOWN_MS = 900;
+
+let testIdCursor = 0;
+let lastTestAlertAtMs = 0;
+let testAlertInFlight = false;
+let nativeQueue: Promise<unknown> = Promise.resolve();
+const initializedChannelIds = new Set<string>();
+const pendingChannelPromises = new Map<string, Promise<void>>();
+let startupInitPromise: Promise<void> | null = null;
+const UPDATE_NOTIFIED_VERSION_KEY = 'ga_update_notified_ver_v1';
+
+function nextTestNotificationId(): number {
+  const id = TEST_ID_BASE + (testIdCursor % TEST_ID_SLOTS);
+  testIdCursor = (testIdCursor + 1) % TEST_ID_SLOTS;
+  return id;
+}
+
+function withNativeTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`Notification timeout: ${label}`));
+    }, ms);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function runSerializedNative<T>(task: () => Promise<T>): Promise<T> {
+  const run = nativeQueue.then(task, task);
+  nativeQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
 
 function resolveSelectedSound(kind: 'daily' | 'fellowship'): NotificationSoundFile {
   const userPrefs = loadUserPreferences();
@@ -159,7 +213,11 @@ export async function getNotificationPermissionState(): Promise<
   if (isNativeNotificationPlatform()) {
     try {
       const { LocalNotifications } = await import('@capacitor/local-notifications');
-      const perm = await LocalNotifications.checkPermissions();
+      const perm = await withNativeTimeout(
+        LocalNotifications.checkPermissions(),
+        NATIVE_IPC_TIMEOUT_MS,
+        'checkPermissions'
+      );
       if (perm.display === 'granted') return 'granted';
       if (perm.display === 'denied') return 'denied';
       return 'default';
@@ -169,6 +227,45 @@ export async function getNotificationPermissionState(): Promise<
   }
   if (!isWebNotificationSupported()) return 'unsupported';
   return Notification.permission;
+}
+
+async function ensureSingleChannel(
+  LocalNotifications: typeof import('@capacitor/local-notifications').LocalNotifications,
+  ch: {
+    id: string;
+    name: string;
+    description: string;
+    importance: 4;
+    visibility: 1;
+    sound: string;
+    vibration: boolean;
+    lights: boolean;
+    lightColor: string;
+  }
+): Promise<void> {
+  if (initializedChannelIds.has(ch.id)) return;
+  const inflight = pendingChannelPromises.get(ch.id);
+  if (inflight) {
+    await inflight;
+    return;
+  }
+  const creation = (async () => {
+    try {
+      await withNativeTimeout(
+        LocalNotifications.createChannel(ch),
+        NATIVE_IPC_TIMEOUT_MS,
+        `createChannel:${ch.id}`
+      );
+      initializedChannelIds.add(ch.id);
+    } catch {
+      // Mark attempted only on success? Keep safe by caching after attempt so repeated taps never stall HyperOS IPC.
+      initializedChannelIds.add(ch.id);
+    } finally {
+      pendingChannelPromises.delete(ch.id);
+    }
+  })();
+  pendingChannelPromises.set(ch.id, creation);
+  await creation;
 }
 
 async function ensureNativeChannels() {
@@ -200,22 +297,24 @@ async function ensureNativeChannels() {
     },
   ];
   for (const ch of channels) {
-    try {
-      await LocalNotifications.createChannel(ch);
-    } catch {
-      // Non-fatal on older Android / iOS
-    }
+    await ensureSingleChannel(LocalNotifications, ch);
   }
   return LocalNotifications;
 }
+
+
 
 async function cancelManagedNativeNotifications() {
   const { LocalNotifications } = await import('@capacitor/local-notifications');
   const ids = [...DAILY_IDS, ...GATHERING_IDS, STREAK_ID].map((id) => ({ id }));
   try {
-    await LocalNotifications.cancel({ notifications: ids });
+    await withNativeTimeout(
+      LocalNotifications.cancel({ notifications: ids }),
+      NATIVE_IPC_TIMEOUT_MS,
+      'cancelManaged'
+    );
   } catch {
-    // ignore if none pending
+    // ignore if none pending or bridge timed out
   }
 }
 
@@ -255,41 +354,50 @@ export async function applyNotificationPrefs(
 
   // ---------- Native Android APK (@capacitor/local-notifications) ----------
   if (isNativeNotificationPlatform()) {
-    try {
-      const LocalNotifications = await ensureNativeChannels();
+    return runSerializedNative(async () => {
+      try {
+        const LocalNotifications = await ensureNativeChannels();
 
-      if (!anyEnabled) {
+        if (!anyEnabled) {
+          saveNotificationPrefs(prefs);
+          await cancelManagedNativeNotifications();
+          return {
+            ok: true,
+            permission: 'granted' as const,
+            scheduledCount: 0,
+            message: 'All reminders turned off.',
+          };
+        }
+
+        let perm = await withNativeTimeout(
+          LocalNotifications.checkPermissions(),
+          NATIVE_IPC_TIMEOUT_MS,
+          'checkPermissions'
+        );
+        if (perm.display === 'prompt' && requestPermission) {
+          perm = await withNativeTimeout(
+            LocalNotifications.requestPermissions(),
+            NATIVE_SCHEDULE_TIMEOUT_MS,
+            'requestPermissions'
+          );
+        }
+        if (perm.display !== 'granted') {
+          return {
+            ok: false,
+            permission: 'denied' as const,
+            scheduledCount: 0,
+            message:
+              'Notifications are blocked. Open phone Settings → Apps → GA Fellowship → Notifications to allow them.',
+          };
+        }
+
+        try {
+          window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
+        } catch {
+          // ignore storage errors
+        }
         saveNotificationPrefs(prefs);
         await cancelManagedNativeNotifications();
-        return {
-          ok: true,
-          permission: 'granted',
-          scheduledCount: 0,
-          message: 'All reminders turned off.',
-        };
-      }
-
-      let perm = await LocalNotifications.checkPermissions();
-      if (perm.display !== 'granted' && requestPermission) {
-        perm = await LocalNotifications.requestPermissions();
-      }
-      if (perm.display !== 'granted') {
-        return {
-          ok: false,
-          permission: 'denied',
-          scheduledCount: 0,
-          message:
-            'Notifications are blocked. Open phone Settings → Apps → GA Fellowship → Notifications to allow them.',
-        };
-      }
-
-      try {
-        window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
-      } catch {
-        // ignore storage errors
-      }
-      saveNotificationPrefs(prefs);
-      await cancelManagedNativeNotifications();
 
       const dailySound = resolveSelectedSound('daily');
       const dailyChannelId = resolveNotificationChannelId('daily', dailySound);
@@ -381,28 +489,33 @@ export async function applyNotificationPrefs(
       }
 
       if (notifications.length > 0) {
-        await LocalNotifications.schedule({ notifications });
+        await withNativeTimeout(
+          LocalNotifications.schedule({ notifications }),
+          NATIVE_SCHEDULE_TIMEOUT_MS,
+          'scheduleManaged'
+        );
       }
 
       return {
         ok: true,
-        permission: 'granted',
+        permission: 'granted' as const,
         scheduledCount: notifications.length,
         message: prefs.dailyVerseEnabled
           ? `Saved! Daily Scripture set for ${formatTime12Hour(prefs.dailyVerseTime)} (${notifications.length} alerts scheduled).`
           : `Saved! ${notifications.length} phone reminders scheduled.`,
       };
-    } catch {
-      return {
-        ok: false,
-        permission: 'denied',
-        scheduledCount: 0,
-        message: 'Could not update phone reminders right now. Please try again.',
-      };
-    }
+      } catch {
+        return {
+          ok: false,
+          permission: 'denied' as const,
+          scheduledCount: 0,
+          message: 'Could not update phone reminders right now. Please try again.',
+        };
+      }
+    });
   }
 
-  // ---------- Web Browser / iPhone Safari PWA Fallback ----------
+  // ---------- Web Browser Fallback ----------
   if (!anyEnabled) {
     saveNotificationPrefs(prefs);
     return {
@@ -423,7 +536,7 @@ export async function applyNotificationPrefs(
       permission: 'unsupported',
       scheduledCount: 0,
       message:
-        'This browser cannot show system alerts. Install GA Fellowship on Android for full background phone reminders.',
+        'This browser cannot show system alerts. Page reminders will appear while this page is open.',
     };
   }
 
@@ -612,57 +725,86 @@ export async function sendTestNotification(
   const targetHash = isFellowship ? '#schedule' : '#daily-scripture';
 
   if (isNativeNotificationPlatform()) {
-    try {
-      const LocalNotifications = await ensureNativeChannels();
-      let perm = await LocalNotifications.checkPermissions();
-      if (perm.display !== 'granted') {
-        perm = await LocalNotifications.requestPermissions();
-      }
-      if (perm.display !== 'granted') {
-        return {
-          ok: false,
-          mode: 'toast',
-          previewTitle: title,
-          previewBody: body,
-          message:
-            'Notifications are currently blocked. Allow them in Android Settings → Apps → GA Fellowship → Notifications.',
-        };
-      }
-      const channelId = resolveNotificationChannelId(kind, soundFile);
-      // Omit `schedule` so Capacitor calls notify() immediately instead of relying on AlarmManager.
-      // `foreground: true` ensures the heads-up banner appears right away while inside the app.
-      await LocalNotifications.schedule({
-        notifications: [
-          {
-            id: TEST_ID + (isFellowship ? 1 : 0),
-            title,
-            body,
-            sound: soundFile,
-            channelId,
-            foreground: true,
-            autoCancel: true,
-            extra: {
-              targetHash,
-              channel: channelId,
-            },
-          },
-        ],
-      });
+    const nowMs = Date.now();
+    if (testAlertInFlight || nowMs - lastTestAlertAtMs < TEST_ALERT_COOLDOWN_MS) {
       return {
         ok: true,
-        mode: 'native',
-        previewTitle: title,
-        previewBody: body,
-        message: 'Test alert sent! Look at your notification bar.',
-      };
-    } catch {
-      return {
-        ok: false,
         mode: 'toast',
         previewTitle: title,
         previewBody: body,
-        message: 'Could not trigger Android notification right now. Please check app permissions.',
+        message: 'Test alert sent — wait a moment before tapping again.',
       };
+    }
+    testAlertInFlight = true;
+    lastTestAlertAtMs = nowMs;
+    try {
+      return await runSerializedNative(async () => {
+        try {
+          const LocalNotifications = await ensureNativeChannels();
+          let perm = await withNativeTimeout(
+            LocalNotifications.checkPermissions(),
+            NATIVE_IPC_TIMEOUT_MS,
+            'checkPermissions:test'
+          );
+          if (perm.display === 'prompt') {
+            perm = await withNativeTimeout(
+              LocalNotifications.requestPermissions(),
+              NATIVE_SCHEDULE_TIMEOUT_MS,
+              'requestPermissions:test'
+            );
+          }
+          if (perm.display !== 'granted') {
+            return {
+              ok: false,
+              mode: 'toast' as const,
+              previewTitle: title,
+              previewBody: body,
+              message:
+                'Notifications are currently blocked. Allow them in Android Settings → Apps → GA Fellowship → Notifications.',
+            };
+          }
+          const channelId = resolveNotificationChannelId(kind, soundFile);
+          const testId = nextTestNotificationId();
+          await withNativeTimeout(
+            LocalNotifications.schedule({
+              notifications: [
+                {
+                  id: testId,
+                  title,
+                  body,
+                  sound: soundFile,
+                  channelId,
+                  foreground: true,
+                  autoCancel: true,
+                  extra: {
+                    targetHash,
+                    channel: channelId,
+                  },
+                },
+              ],
+            }),
+            NATIVE_SCHEDULE_TIMEOUT_MS,
+            'schedule:test'
+          );
+          return {
+            ok: true,
+            mode: 'native' as const,
+            previewTitle: title,
+            previewBody: body,
+            message: 'Test alert sent! Look at your notification bar.',
+          };
+        } catch {
+          return {
+            ok: false,
+            mode: 'toast' as const,
+            previewTitle: title,
+            previewBody: body,
+            message: 'Could not trigger Android notification right now. Please check app permissions.',
+          };
+        }
+      });
+    } finally {
+      testAlertInFlight = false;
     }
   }
 
@@ -980,9 +1122,22 @@ function startWebReminderMonitor(): void {
   void checkDueReminders();
 }
 
+/**
+ * Call once on startup: creates Android 8+ notification channels safely (memoized, serialized)
+ * or starts the lightweight web reminder monitor on browsers.
+ */
 export async function initializeFellowshipNotifications(): Promise<void> {
   if (isNativeNotificationPlatform()) {
-    await ensureNativeChannels();
+    if (!startupInitPromise) {
+      startupInitPromise = runSerializedNative(async () => {
+        try {
+          await ensureNativeChannels();
+        } catch {
+          // Non-fatal
+        }
+      });
+    }
+    await startupInitPromise;
     return;
   }
   startWebReminderMonitor();
@@ -1127,53 +1282,71 @@ export async function scheduleAllFiveDaysLocally(): Promise<SyncNotificationsRes
           : 'All 5 reminders are set while this page is open. This browser does not support notifications.',
     };
   }
-  try {
-    const LocalNotifications = await ensureNativeChannels();
-    let perm = await LocalNotifications.checkPermissions();
-    if (perm.display !== 'granted') {
-      perm = await LocalNotifications.requestPermissions();
-    }
-    if (perm.display !== 'granted') {
+  return runSerializedNative(async () => {
+    try {
+      const LocalNotifications = await ensureNativeChannels();
+      let perm = await withNativeTimeout(
+        LocalNotifications.checkPermissions(),
+        NATIVE_IPC_TIMEOUT_MS,
+        'checkPermissions:5day'
+      );
+      if (perm.display === 'prompt') {
+        perm = await withNativeTimeout(
+          LocalNotifications.requestPermissions(),
+          NATIVE_SCHEDULE_TIMEOUT_MS,
+          'requestPermissions:5day'
+        );
+      }
+      if (perm.display !== 'granted') {
+        return {
+          ok: false,
+          permission: 'denied' as const,
+          scheduledCount: 0,
+          message:
+            'Notification permission is required. Open Settings → Apps → GA Fellowship → Notifications to allow alerts.',
+        };
+      }
+
+      await withNativeTimeout(
+        LocalNotifications.cancel({
+          notifications: FIVE_DAY_IDS.map((id) => ({ id })),
+        }),
+        NATIVE_IPC_TIMEOUT_MS,
+        'cancel:5day'
+      ).catch(() => {});
+
+      const notifications = buildFiveDayNotifications();
+      await withNativeTimeout(
+        LocalNotifications.schedule({ notifications }),
+        NATIVE_SCHEDULE_TIMEOUT_MS,
+        'schedule:5day'
+      );
+      saveFiveDayScheduleStatus({
+        active: true,
+        scheduledCount: notifications.length,
+        updatedAt: new Date().toISOString(),
+      });
+      const currentPrefs = loadNotificationPrefs();
+      saveNotificationPrefs({
+        ...currentPrefs,
+        gatheringReminderEnabled: true,
+      });
+
+      return {
+        ok: true,
+        permission: 'granted' as const,
+        scheduledCount: notifications.length,
+        message: `All ${notifications.length} weekly reminders are set on this device for 30 minutes before each gathering.`,
+      };
+    } catch {
       return {
         ok: false,
-        permission: 'denied',
+        permission: 'denied' as const,
         scheduledCount: 0,
-        message:
-          'Notification permission is required. Open Settings → Apps → GA Fellowship → Notifications to allow alerts.',
+        message: 'Could not schedule local 5-day alerts right now. Please try again.',
       };
     }
-
-    await LocalNotifications.cancel({
-      notifications: FIVE_DAY_IDS.map((id) => ({ id })),
-    }).catch(() => {});
-
-    const notifications = buildFiveDayNotifications();
-    await LocalNotifications.schedule({ notifications });
-    saveFiveDayScheduleStatus({
-      active: true,
-      scheduledCount: notifications.length,
-      updatedAt: new Date().toISOString(),
-    });
-    const currentPrefs = loadNotificationPrefs();
-    saveNotificationPrefs({
-      ...currentPrefs,
-      gatheringReminderEnabled: true,
-    });
-
-    return {
-      ok: true,
-      permission: 'granted',
-      scheduledCount: notifications.length,
-      message: `All ${notifications.length} weekly reminders are set on this device for 30 minutes before each gathering.`,
-    };
-  } catch {
-    return {
-      ok: false,
-      permission: 'denied',
-      scheduledCount: 0,
-      message: 'Could not schedule local 5-day alerts right now. Please try again.',
-    };
-  }
+  });
 }
 
 export async function cancelAllFiveDaysReminders(): Promise<void> {
@@ -1295,66 +1468,166 @@ export async function scheduleSingleNightLocally(item: {
     };
   }
 
-  try {
-    const LocalNotifications = await ensureNativeChannels();
-    let perm = await LocalNotifications.checkPermissions();
-    if (perm.display !== 'granted') {
-      perm = await LocalNotifications.requestPermissions();
-    }
-    if (perm.display !== 'granted') {
+  return runSerializedNative(async () => {
+    try {
+      const LocalNotifications = await ensureNativeChannels();
+      let perm = await withNativeTimeout(
+        LocalNotifications.checkPermissions(),
+        NATIVE_IPC_TIMEOUT_MS,
+        'checkPermissions:single'
+      );
+      if (perm.display === 'prompt') {
+        perm = await withNativeTimeout(
+          LocalNotifications.requestPermissions(),
+          NATIVE_SCHEDULE_TIMEOUT_MS,
+          'requestPermissions:single'
+        );
+      }
+      if (perm.display !== 'granted') {
+        return {
+          ok: false,
+          permission: 'denied' as const,
+          scheduledCount: 0,
+          message: 'Notification permission is required to set reminders. Please allow alerts in phone settings.',
+        };
+      }
+
+      const now = new Date();
+      const { start } = getNextFellowshipOccurrence(item.dayIndex, now);
+      let remindAt = new Date(start.getTime() - 30 * 60 * 1000);
+      if (remindAt.getTime() <= now.getTime() + 10_000) {
+        remindAt = new Date(start.getTime() + 7 * 86_400_000 - 30 * 60 * 1000);
+      }
+      const notifId = getSingleNightNotificationId(item.id);
+      const fellowshipSound = resolveSelectedSound('fellowship');
+      const fellowshipChannelId = resolveNotificationChannelId('fellowship', fellowshipSound);
+
+      await withNativeTimeout(
+        LocalNotifications.schedule({
+          notifications: [
+            {
+              id: notifId,
+              title: `${item.title} · In 30 min`,
+              body: `Join at ${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} for prayer and the Word.`,
+              sound: fellowshipSound,
+              channelId: fellowshipChannelId,
+              schedule: {
+                at: remindAt,
+                allowWhileIdle: true,
+              },
+              extra: {
+                targetHash: '#schedule',
+                channel: fellowshipChannelId,
+              },
+            },
+          ],
+        }),
+        NATIVE_SCHEDULE_TIMEOUT_MS,
+        'schedule:single'
+      );
+
+      saveScheduledSingleNightIds([...loadScheduledSingleNightIds(), item.id]);
+
+      return {
+        ok: true,
+        permission: 'granted' as const,
+        scheduledCount: 1,
+        message: `Reminder scheduled for ${item.title}! (Rings 30 min before gathering)`,
+      };
+    } catch {
       return {
         ok: false,
-        permission: 'denied',
+        permission: 'denied' as const,
         scheduledCount: 0,
-        message: 'Notification permission is required to set reminders. Please allow alerts in phone settings.',
+        message: 'Could not schedule reminder right now. Please try again.',
       };
     }
+  });
+}
 
-    const now = new Date();
-    const { start } = getNextFellowshipOccurrence(item.dayIndex, now);
-    let remindAt = new Date(start.getTime() - 30 * 60 * 1000);
-    if (remindAt.getTime() <= now.getTime() + 10_000) {
-      remindAt = new Date(start.getTime() + 7 * 86_400_000 - 30 * 60 * 1000);
-    }
-    const notifId = getSingleNightNotificationId(item.id);
-    const fellowshipSound = resolveSelectedSound('fellowship');
-    const fellowshipChannelId = resolveNotificationChannelId('fellowship', fellowshipSound);
-
-    await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: notifId,
-          title: `${item.title} · In 30 min`,
-          body: `Join at ${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} for prayer and the Word.`,
-          sound: fellowshipSound,
-          channelId: fellowshipChannelId,
-          schedule: {
-            at: remindAt,
-            allowWhileIdle: true,
-          },
-          extra: {
-            targetHash: '#schedule',
-            channel: fellowshipChannelId,
-          },
-        },
-      ],
-    });
-
-    saveScheduledSingleNightIds([...loadScheduledSingleNightIds(), item.id]);
-
-    return {
-      ok: true,
-      permission: 'granted',
-      scheduledCount: 1,
-      message: `Reminder scheduled for ${item.title}! (Rings 30 min before gathering)`,
-    };
+/**
+ * Fires a single lightweight local notification when a background update is staged and ready.
+ * Never prompts for permission if undecided or denied, and notifies at most once per version.
+ */
+export async function sendUpdateReadyLocalNotification(
+  version: string,
+  nativeRequired = false
+): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if (window.localStorage.getItem(UPDATE_NOTIFIED_VERSION_KEY) === version) return;
   } catch {
-    return {
-      ok: false,
-      permission: 'denied',
-      scheduledCount: 0,
-      message: 'Could not schedule reminder right now. Please try again.',
-    };
+    // proceed
+  }
+
+  const title = nativeRequired
+    ? `${FELLOWSHIP_META.appShortName} Update Ready`
+    : `${FELLOWSHIP_META.appShortName} v${version} Ready`;
+  const body = nativeRequired
+    ? 'A new app update is available. Open the app to install over your current version (do not uninstall).'
+    : 'A refreshed experience has been staged silently in the background. Open the app to apply.';
+
+  try {
+    window.localStorage.setItem(UPDATE_NOTIFIED_VERSION_KEY, version);
+  } catch {
+    // non-fatal
+  }
+
+  if (isNativeNotificationPlatform()) {
+    await runSerializedNative(async () => {
+      try {
+        const LocalNotifications = await ensureNativeChannels();
+        const perm = await withNativeTimeout(
+          LocalNotifications.checkPermissions(),
+          NATIVE_IPC_TIMEOUT_MS,
+          'checkPermissions:update'
+        );
+        if (perm.display !== 'granted') return;
+        const dailySound = resolveSelectedSound('daily');
+        const dailyChannelId = resolveNotificationChannelId('daily', dailySound);
+        await withNativeTimeout(
+          LocalNotifications.schedule({
+            notifications: [
+              {
+                id: UPDATE_READY_ID,
+                title,
+                body,
+                sound: dailySound,
+                channelId: dailyChannelId,
+                foreground: true,
+                autoCancel: true,
+                extra: {
+                  targetHash: '#top',
+                  channel: dailyChannelId,
+                },
+              },
+            ],
+          }),
+          NATIVE_SCHEDULE_TIMEOUT_MS,
+          'schedule:update'
+        );
+      } catch {
+        // Non-fatal
+      }
+    });
+    return;
+  }
+
+  if (!isWebNotificationSupported() || Notification.permission !== 'granted') return;
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    if (registration && 'showNotification' in registration) {
+      await registration.showNotification(title, {
+        body,
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
+      });
+    } else {
+      new Notification(title, { body, icon: '/pwa-192x192.png' });
+    }
+  } catch {
+    // Non-fatal
   }
 }
+
 

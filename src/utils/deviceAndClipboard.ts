@@ -82,34 +82,28 @@ export function detectDeviceContext(): DeviceContext {
   const isStandalonePwa = isStandaloneAppDisplay();
 
   let isIosWebFallback = false;
-  if (typeof window !== 'undefined' && os === 'ios' && !isNativeApp && !isStandalonePwa) {
+  // Never allow regular mobile browser visits (Android/iOS/desktop) to enter the App Shell via URL query params.
+  // Clear any legacy browser fallback marker so public visitors stay strictly on the editorial website.
+  if (typeof window !== 'undefined' && !isNativeApp && !isStandalonePwa) {
     try {
-      const viewParam = new URLSearchParams(window.location.search).get('view');
-      if (viewParam === 'app') {
-        window.localStorage.setItem(IOS_WEBAPP_FALLBACK_KEY, '1');
-        isIosWebFallback = true;
-      } else if (viewParam === 'web') {
-        window.localStorage.removeItem(IOS_WEBAPP_FALLBACK_KEY);
-        isIosWebFallback = false;
-      } else {
-        isIosWebFallback = window.localStorage.getItem(IOS_WEBAPP_FALLBACK_KEY) === '1';
-      }
+      window.localStorage.removeItem(IOS_WEBAPP_FALLBACK_KEY);
     } catch {
-      isIosWebFallback = false;
+      // ignore storage errors
     }
+    isIosWebFallback = false;
   }
 
   const isMobile =
     isNativeApp ||
     os !== 'desktop' ||
     (typeof window !== 'undefined' && navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
-  const isAppMode = isNativeApp || isStandalonePwa || isIosWebFallback;
+  const isAppMode = isNativeApp || isStandalonePwa;
 
   const saveLabel = isMobile ? 'Save to Phone' : 'Save to Computer';
   const platformLabel = isNativeApp
     ? 'Android App'
     : os === 'ios'
-      ? isStandalonePwa || isIosWebFallback
+      ? isStandalonePwa
         ? 'iPhone Web App'
         : 'iPhone / iPad'
       : os === 'android'

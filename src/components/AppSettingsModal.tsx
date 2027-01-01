@@ -124,6 +124,7 @@ export function AppSettingsModal({
   );
   const [permState, setPermState] = useState<string>('prompt');
   const [permBusy, setPermBusy] = useState(false);
+  const [testGatheringBusy, setTestGatheringBusy] = useState(false);
   const [cacheBusy, setCacheBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [bgCheckBusy, setBgCheckBusy] = useState(false);
@@ -211,11 +212,16 @@ export function AppSettingsModal({
 
   const handleRequestPermission = async () => {
     setPermBusy(true);
-    const res = await enableAllRemindersWithPermission();
-    const nextState = await getNotificationPermissionState();
-    setPermState(nextState);
-    flashFeedback(res.message);
-    setPermBusy(false);
+    try {
+      const res = await enableAllRemindersWithPermission();
+      const nextState = await getNotificationPermissionState();
+      setPermState(nextState);
+      flashFeedback(res.message);
+    } catch {
+      flashFeedback('Could not update notification permissions right now. Please try again.');
+    } finally {
+      setPermBusy(false);
+    }
   };
 
   const handleFontSizeChange = (next: BibleFontSize) => {
@@ -246,19 +252,29 @@ export function AppSettingsModal({
 
   const handleSafeRefreshCache = async () => {
     setCacheBusy(true);
-    const res = await safeRefreshAppCache();
-    flashFeedback(res.message);
-    setCacheBusy(false);
+    try {
+      const res = await safeRefreshAppCache();
+      flashFeedback(res.message);
+    } catch {
+      flashFeedback('Could not refresh cache right now; offline Bible remains safe.');
+    } finally {
+      setCacheBusy(false);
+    }
   };
 
   const handleSafeBundleRollback = async () => {
     setCacheBusy(true);
-    const res = await performSafeBundleRollback(false);
-    await refreshBackgroundStatus();
-    flashFeedback(
-      `Cleared ${res.clearedCaches} UI cache${res.clearedCaches === 1 ? '' : 's'} & reset ${res.unregisteredWorkers} worker${res.unregisteredWorkers === 1 ? '' : 's'} (stable v${res.restoredVersion}; Bible & account untouched).`
-    );
-    setCacheBusy(false);
+    try {
+      const res = await performSafeBundleRollback(false);
+      await refreshBackgroundStatus();
+      flashFeedback(
+        `Cleared ${res.clearedCaches} UI cache${res.clearedCaches === 1 ? '' : 's'} & reset ${res.unregisteredWorkers} worker${res.unregisteredWorkers === 1 ? '' : 's'} (stable v${res.restoredVersion}; Bible & account untouched).`
+      );
+    } catch {
+      flashFeedback('Could not reset UI caches right now.');
+    } finally {
+      setCacheBusy(false);
+    }
   };
 
   const handleManualSyncNow = async () => {
@@ -268,14 +284,19 @@ export function AppSettingsModal({
       return;
     }
     setSyncBusy(true);
-    const res = await flushPendingSyncQueue(user.uid, loadUserPreferences(), loadFaithGrowthState());
-    setQueueCount(res.remaining);
-    flashFeedback(
-      res.remaining === 0
-        ? 'All changes are backed up to your account.'
-        : `${res.remaining} item${res.remaining === 1 ? '' : 's'} still waiting to sync (check internet).`
-    );
-    setSyncBusy(false);
+    try {
+      const res = await flushPendingSyncQueue(user.uid, loadUserPreferences(), loadFaithGrowthState());
+      setQueueCount(res.remaining);
+      flashFeedback(
+        res.remaining === 0
+          ? 'All changes are backed up to your account.'
+          : `${res.remaining} item${res.remaining === 1 ? '' : 's'} still waiting to sync (check internet).`
+      );
+    } catch {
+      flashFeedback('Sync paused while offline. Changes remain queued safely.');
+    } finally {
+      setSyncBusy(false);
+    }
   };
 
   const handleBackgroundCheckAndSync = async () => {
@@ -458,13 +479,26 @@ export function AppSettingsModal({
                 </div>
                 <button
                   type="button"
+                  disabled={testGatheringBusy}
                   onClick={async () => {
-                    const res = await sendTestNotification('fellowship');
-                    flashFeedback(res.message);
+                    if (testGatheringBusy) return;
+                    setTestGatheringBusy(true);
+                    try {
+                      const res = await sendTestNotification('fellowship');
+                      flashFeedback(res.message);
+                    } catch {
+                      flashFeedback('Could not send test gathering alert right now.');
+                    } finally {
+                      setTestGatheringBusy(false);
+                    }
                   }}
-                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-[#D9D1C2] bg-[#FAF8F3] hover:border-[#9A7418] text-xs font-medium text-[#1C1917] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-[#D9D1C2] bg-[#FAF8F3] hover:border-[#9A7418] text-xs font-medium text-[#1C1917] cursor-pointer disabled:opacity-60"
                 >
-                  <Bell className="w-3.5 h-3.5 text-[#9A7418]" />
+                  {testGatheringBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#9A7418]" />
+                  ) : (
+                    <Bell className="w-3.5 h-3.5 text-[#9A7418]" />
+                  )}
                   <span>Test Gathering</span>
                 </button>
               </div>
@@ -724,13 +758,26 @@ export function AppSettingsModal({
             <div className="space-y-4">
               <div className="rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] p-4 space-y-3">
                 <ToggleRow
-                  title="Background Sync & Live Updates"
-                  description="Silently check for fresh content and app updates while online."
-                  checked={prefs.backgroundSync}
+                  title="Automatic Background Updates"
+                  description="Silently check, verify, and stage app updates in the background—never opening a browser."
+                  checked={prefs.autoBackgroundUpdates}
                   onToggle={() =>
-                    updateUserPreferences((p) => ({ backgroundSync: !p.backgroundSync }))
+                    updateUserPreferences((p) => ({
+                      autoBackgroundUpdates: !p.autoBackgroundUpdates,
+                      autoUpdatePrompted: true,
+                    }))
                   }
                 />
+                <div className="pt-2 border-t border-[#EAE2D3]">
+                  <ToggleRow
+                    title="Background Sync & Live Content"
+                    description="Refresh approved testimonies and member sync queue when online."
+                    checked={prefs.backgroundSync}
+                    onToggle={() =>
+                      updateUserPreferences((p) => ({ backgroundSync: !p.backgroundSync }))
+                    }
+                  />
+                </div>
                 <div className="pt-2 border-t border-[#EAE2D3]">
                   <ToggleRow
                     title="Wi-Fi-Only Background Audio"

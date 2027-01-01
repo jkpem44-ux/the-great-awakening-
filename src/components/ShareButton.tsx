@@ -5,7 +5,7 @@ import { FELLOWSHIP_META } from '../data/fellowshipData';
 import { copyTextWithFallback, detectDeviceContext } from '../utils/deviceAndClipboard';
 
 interface ShareButtonProps {
-  variant?: 'hero' | 'closing';
+  variant?: 'hero' | 'closing' | 'light';
   className?: string;
 }
 
@@ -32,9 +32,10 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
     if (!rect || typeof window === 'undefined') return;
     const menuWidth = Math.min(264, window.innerWidth - 24);
     const margin = 12;
-    const alignLeft = variant !== 'hero' && window.innerWidth - rect.left - margin >= menuWidth;
+    const isTopAnchored = variant === 'hero' || variant === 'light';
+    const alignLeft = !isTopAnchored && window.innerWidth - rect.left - margin >= menuWidth;
     const nextPos: { top?: number; bottom?: number; left?: number; right?: number } = {};
-    if (variant === 'hero' || rect.top < 220) {
+    if (isTopAnchored || rect.top < 220) {
       nextPos.top = Math.max(margin, Math.min(window.innerHeight - 160, rect.bottom + 8));
     } else {
       nextPos.bottom = Math.max(margin, window.innerHeight - rect.top + 8);
@@ -99,7 +100,11 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
   const buttonClasses =
     variant === 'hero'
       ? 'inline-flex items-center justify-center gap-1.5 min-h-[36px] min-w-[36px] px-1.5 sm:px-2 text-xs text-[#D4AF37] hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 cursor-pointer'
-      : 'inline-flex items-center gap-2 min-h-[44px] px-6 py-3 text-sm tracking-[0.04em] text-[#E8DFCE] border border-white/20 hover:border-[#D4AF37]/60 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer';
+      : variant === 'light'
+        ? 'inline-flex items-center justify-center gap-1.5 min-h-[36px] min-w-[36px] px-2 text-xs font-medium text-[#575049] hover:text-[#1C1917] border border-[#D9D1C2] hover:border-[#8A6510] transition-colors whitespace-nowrap shrink-0 cursor-pointer'
+        : 'inline-flex items-center gap-2 min-h-[44px] px-6 py-3 text-sm tracking-[0.04em] text-[#E8DFCE] border border-white/20 hover:border-[#D4AF37]/60 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer';
+
+  const compactLabel = variant === 'hero' || variant === 'light';
 
   return (
     <div className={`relative inline-flex flex-col items-center sm:items-start ${className}`}>
@@ -112,9 +117,13 @@ export function ShareButton({ variant = 'hero', className = '' }: ShareButtonPro
         aria-haspopup="menu"
         className={buttonClasses}
       >
-        {copied ? <Check className="w-3.5 h-3.5 text-[#EED486]" /> : <Share2 className="w-3.5 h-3.5" />}
-        <span className={variant === 'hero' ? 'hidden min-[400px]:inline' : ''}>
-          {copied ? 'Copied' : variant === 'hero' ? 'Share' : 'Share Fellowship'}
+        {copied ? (
+          <Check className={`w-3.5 h-3.5 ${variant === 'light' ? 'text-[#166534]' : 'text-[#EED486]'}`} />
+        ) : (
+          <Share2 className="w-3.5 h-3.5" />
+        )}
+        <span className={compactLabel ? 'hidden min-[400px]:inline' : ''}>
+          {copied ? 'Copied' : compactLabel ? 'Share' : 'Share Fellowship'}
         </span>
       </button>
 

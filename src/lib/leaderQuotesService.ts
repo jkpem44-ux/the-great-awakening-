@@ -1100,60 +1100,86 @@ function drawTexturedDiagonalCornerAccents(
   W: number,
   H: number
 ): void {
+  // Deterministic PRNG so brush bristles look organic and consistent across exports
+  let seed = 4219;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
   ctx.save();
-  ctx.lineCap = 'round';
+  ctx.lineCap = 'butt';
 
-  // Top-left gold brush bundle
-  const tlMain = ctx.createLinearGradient(0, 0, W * 0.2, H * 0.14);
-  tlMain.addColorStop(0, '#E8BE54');
-  tlMain.addColorStop(0.5, '#C49022');
-  tlMain.addColorStop(1, 'rgba(180, 128, 24, 0.2)');
-  ctx.strokeStyle = tlMain;
-  ctx.lineWidth = Math.max(10, W * 0.015);
-  ctx.beginPath();
-  ctx.moveTo(-W * 0.02, H * 0.092);
-  ctx.lineTo(W * 0.14, -H * 0.015);
-  ctx.stroke();
+  const drawBristleBand = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    spread: number,
+    strands: number,
+    baseColor: string
+  ) => {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
 
-  ctx.lineWidth = Math.max(3.5, W * 0.005);
-  ctx.strokeStyle = 'rgba(232, 190, 84, 0.72)';
-  ctx.beginPath();
-  ctx.moveTo(-W * 0.01, H * 0.114);
-  ctx.lineTo(W * 0.172, -H * 0.01);
-  ctx.stroke();
+    // Deep gold under-wash
+    const wash = ctx.createLinearGradient(x1, y1, x2, y2);
+    wash.addColorStop(0, '#F0CA65');
+    wash.addColorStop(0.55, '#C89220');
+    wash.addColorStop(1, 'rgba(154, 106, 16, 0.25)');
+    ctx.strokeStyle = wash;
+    ctx.lineWidth = spread * 0.72;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
 
-  ctx.lineWidth = Math.max(1.8, W * 0.0022);
-  ctx.strokeStyle = 'rgba(245, 224, 150, 0.52)';
-  ctx.beginPath();
-  ctx.moveTo(-W * 0.008, H * 0.128);
-  ctx.lineTo(W * 0.19, -H * 0.006);
-  ctx.stroke();
+    // Individual textured bristles & paint gaps
+    for (let i = 0; i < strands; i++) {
+      const offset = (rand() - 0.5) * spread * 1.15;
+      const startTrim = rand() * 0.08;
+      const endTrim = rand() * 0.22;
+      const sx = x1 + dx * startTrim + nx * offset;
+      const sy = y1 + dy * startTrim + ny * offset;
+      const ex = x2 - dx * endTrim + nx * (offset + (rand() - 0.5) * spread * 0.14);
+      const ey = y2 - dy * endTrim + ny * (offset + (rand() - 0.5) * spread * 0.14);
 
-  // Bottom-right richer multi-stroke diagonal gold brush bundle
-  const brGrad = ctx.createLinearGradient(W * 0.74, H, W, H * 0.84);
-  brGrad.addColorStop(0, 'rgba(192, 138, 28, 0.18)');
-  brGrad.addColorStop(0.45, '#D49E2A');
-  brGrad.addColorStop(1, '#F2CF6B');
-  ctx.strokeStyle = brGrad;
-  ctx.lineWidth = Math.max(14, W * 0.022);
-  ctx.beginPath();
-  ctx.moveTo(W * 0.76, H + H * 0.015);
-  ctx.lineTo(W + W * 0.02, H * 0.855);
-  ctx.stroke();
+      ctx.globalAlpha = 0.28 + rand() * 0.65;
+      ctx.lineWidth = Math.max(1.2, (0.0018 + rand() * 0.0068) * W);
+      ctx.strokeStyle =
+        rand() > 0.68
+          ? '#F6DC8C'
+          : rand() > 0.35
+            ? baseColor
+            : '#8F6210';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
 
-  ctx.lineWidth = Math.max(4, W * 0.0065);
-  ctx.strokeStyle = 'rgba(242, 207, 107, 0.78)';
-  ctx.beginPath();
-  ctx.moveTo(W * 0.72, H + H * 0.01);
-  ctx.lineTo(W + W * 0.015, H * 0.832);
-  ctx.stroke();
+    // Subtle dark dry-brush scratch lines to match authentic painted canvas edge
+    for (let j = 0; j < Math.round(strands * 0.32); j++) {
+      const offset = (rand() - 0.5) * spread * 0.9;
+      ctx.globalAlpha = 0.35 + rand() * 0.45;
+      ctx.lineWidth = Math.max(1, (0.001 + rand() * 0.0026) * W);
+      ctx.strokeStyle = '#070604';
+      ctx.beginPath();
+      ctx.moveTo(x1 + nx * offset, y1 + ny * offset);
+      ctx.lineTo(x2 - dx * (0.05 + rand() * 0.2) + nx * offset, y2 - dy * (0.05 + rand() * 0.2) + ny * offset);
+      ctx.stroke();
+    }
+  };
 
-  ctx.lineWidth = Math.max(2, W * 0.0026);
-  ctx.strokeStyle = 'rgba(250, 232, 175, 0.45)';
-  ctx.beginPath();
-  ctx.moveTo(W * 0.83, H + H * 0.012);
-  ctx.lineTo(W + W * 0.012, H * 0.895);
-  ctx.stroke();
+  // Top-left diagonal gold brush slash
+  drawBristleBand(-W * 0.03, H * 0.095, W * 0.19, -H * 0.02, W * 0.046, 36, '#D9A62E');
+
+  // Bottom-right richer diagonal gold brush slash
+  drawBristleBand(W * 0.70, H + H * 0.025, W + W * 0.03, H * 0.835, W * 0.068, 46, '#D9A62E');
 
   ctx.restore();
 }
@@ -1315,18 +1341,65 @@ async function compositeReferenceEmblemLockup(
   ctx: CanvasRenderingContext2D,
   W: number,
   H: number,
-  aspect: QuoteAspectRatio
+  aspect: QuoteAspectRatio,
+  wallpaperMode = false
 ): Promise<void> {
-  const boxX = aspect === '1:1' ? W * 0.025 : W * 0.012;
-  const boxY = aspect === '9:16' ? H * 0.14 : aspect === '4:5' ? H * 0.07 : H * 0.095;
-  const boxW = aspect === '1:1' ? W * 0.41 : W * 0.465;
+  const boxX = aspect === '1:1' ? W * 0.022 : W * 0.012;
+  const boxY = wallpaperMode
+    ? H * 0.21
+    : aspect === '9:16'
+      ? H * 0.145
+      : aspect === '4:5'
+        ? H * 0.075
+        : H * 0.095;
+  const boxW = aspect === '1:1' ? W * 0.425 : W * 0.47;
+
+  // Prefer the high-resolution standalone official GA crest (pure black bg, screen-blended cleanly with zero blur or seam).
+  try {
+    const crestImg = await loadImageElement(OFFICIAL_CREST_PATH);
+    const iw = crestImg.naturalWidth;
+    const ih = crestImg.naturalHeight;
+
+    // Crop cleanly above "I WILL POUR OUT MY SPIRIT..." while keeping the full crest, GREAT AWAKENING, and ARISE · REVIVE · IMPACT
+    const sx = 0;
+    const sy = 0;
+    const sw = iw;
+    const sh = Math.round(ih * 0.852);
+
+    const drawW = Math.round(boxW);
+    const drawH = Math.round((drawW * sh) / sw);
+
+    const off = document.createElement('canvas');
+    off.width = drawW;
+    off.height = drawH;
+    const octx = off.getContext('2d');
+    if (!octx) throw new Error('Offscreen canvas unavailable');
+
+    octx.drawImage(crestImg, sx, sy, sw, sh, 0, 0, drawW, drawH);
+
+    // Subtle feather along bottom edge only so tagline settles seamlessly with zero hard line
+    octx.globalCompositeOperation = 'destination-in';
+    const bottomFade = octx.createLinearGradient(0, drawH * 0.94, 0, drawH);
+    bottomFade.addColorStop(0, 'rgba(0,0,0,1)');
+    bottomFade.addColorStop(1, 'rgba(0,0,0,0)');
+    octx.fillStyle = bottomFade;
+    octx.fillRect(0, drawH * 0.94, drawW, drawH * 0.06);
+
+    ctx.save();
+    // Screen blend makes pure black background pixels completely invisible on the warm obsidian-amber lighting
+    ctx.globalCompositeOperation = 'screen';
+    ctx.drawImage(off, Math.round(boxX), Math.round(boxY));
+    ctx.restore();
+    return;
+  } catch {
+    // Fall back to reference poster emblem crop or crisp vector crest
+  }
 
   try {
     const refImg = await loadImageElement(REFERENCE_POSTER_PATH);
     const iw = refImg.naturalWidth;
     const ih = refImg.naturalHeight;
 
-    // Extract the authentic left emblem + wordmark ("GA" crest + "GREAT AWAKENING / ARISE · REVIVE · IMPACT")
     const sx = Math.round(iw * 0.005);
     const sy = Math.round(ih * 0.08);
     const sw = Math.round(iw * 0.485);
@@ -1342,8 +1415,6 @@ async function compositeReferenceEmblemLockup(
     if (!octx) throw new Error('Offscreen canvas unavailable');
 
     octx.drawImage(refImg, sx, sy, sw, sh, 0, 0, drawW, drawH);
-
-    // Feathered alpha mask on top, right, and bottom edges so emblem melts invisibly into #070604
     octx.globalCompositeOperation = 'destination-in';
     const rightMask = octx.createLinearGradient(drawW * 0.8, 0, drawW, 0);
     rightMask.addColorStop(0, 'rgba(0,0,0,1)');
@@ -1351,19 +1422,12 @@ async function compositeReferenceEmblemLockup(
     octx.fillStyle = rightMask;
     octx.fillRect(0, 0, drawW, drawH);
 
-    const vertMask = octx.createLinearGradient(0, 0, 0, drawH);
-    vertMask.addColorStop(0, 'rgba(0,0,0,0)');
-    vertMask.addColorStop(0.08, 'rgba(0,0,0,1)');
-    vertMask.addColorStop(0.88, 'rgba(0,0,0,1)');
-    vertMask.addColorStop(1, 'rgba(0,0,0,0)');
-    octx.fillStyle = vertMask;
-    octx.fillRect(0, 0, drawW, drawH);
-
     ctx.save();
+    ctx.globalCompositeOperation = 'screen';
     ctx.drawImage(off, Math.round(boxX), Math.round(boxY));
     ctx.restore();
   } catch {
-    // Pure vector fallback if asset cannot be read
+    // Pure vector fallback if assets cannot be read
     const cx = boxX + boxW * 0.5;
     const cy = boxY + boxW * 0.46;
     const r = boxW * 0.36;
@@ -1397,7 +1461,7 @@ async function compositeSunriseOpenBibleHorizon(
   aspect: QuoteAspectRatio
 ): Promise<void> {
   const horizonH = Math.round(
-    aspect === '9:16' ? H * 0.32 : aspect === '1:1' ? H * 0.28 : aspect === '4:5' ? H * 0.34 : H * 0.37
+    aspect === '9:16' ? H * 0.33 : aspect === '1:1' ? H * 0.30 : aspect === '4:5' ? H * 0.35 : H * 0.375
   );
   const destY = H - horizonH;
 
@@ -1408,7 +1472,7 @@ async function compositeSunriseOpenBibleHorizon(
 
     // Lower horizon slice (sunlit mountain horizon + glowing open Bible + warm clouds)
     const sx = 0;
-    const sy = Math.round(ih * 0.625);
+    const sy = Math.round(ih * 0.632);
     const sw = iw;
     const sh = ih - sy;
 
@@ -1420,23 +1484,26 @@ async function compositeSunriseOpenBibleHorizon(
 
     octx.drawImage(refImg, sx, sy, sw, sh, 0, 0, W, horizonH);
 
-    // Paint clean obsidian feathered veil over right-upper pocket (where reference's signature sat)
-    // so new cards NEVER show ghosted signature text, while preserving bottom-right brush band and left open Bible!
-    const sigMask = octx.createRadialGradient(
-      W * 0.74,
-      horizonH * 0.32,
-      W * 0.04,
-      W * 0.74,
-      horizonH * 0.32,
-      W * 0.31
-    );
-    sigMask.addColorStop(0, 'rgba(7, 6, 4, 1)');
-    sigMask.addColorStop(0.62, 'rgba(7, 6, 4, 0.96)');
-    sigMask.addColorStop(1, 'rgba(7, 6, 4, 0)');
-    octx.fillStyle = sigMask;
-    octx.fillRect(W * 0.43, 0, W * 0.57, horizonH * 0.74);
+    // Paint completely opaque feathered obsidian veil over right-upper pocket (where reference's signature sat)
+    // so generated cards NEVER display ghosted signature text, while keeping the open Bible crisp!
+    octx.fillStyle = '#070604';
+    octx.fillRect(Math.round(W * 0.56), 0, W, Math.round(horizonH * 0.58));
 
-    // Soft top-edge blend gradient so horizon fades smoothly from pure obsidian above
+    const sigFeather = octx.createRadialGradient(
+      W * 0.72,
+      horizonH * 0.30,
+      W * 0.08,
+      W * 0.72,
+      horizonH * 0.30,
+      W * 0.36
+    );
+    sigFeather.addColorStop(0, 'rgba(7, 6, 4, 1)');
+    sigFeather.addColorStop(0.68, 'rgba(7, 6, 4, 0.98)');
+    sigFeather.addColorStop(1, 'rgba(7, 6, 4, 0)');
+    octx.fillStyle = sigFeather;
+    octx.fillRect(W * 0.38, 0, W * 0.62, horizonH * 0.80);
+
+    // Soft top-edge blend gradient so horizon rises naturally from pure obsidian above
     octx.globalCompositeOperation = 'destination-in';
     const topFade = octx.createLinearGradient(0, 0, 0, horizonH);
     topFade.addColorStop(0, 'rgba(0,0,0,0)');
@@ -1447,13 +1514,24 @@ async function compositeSunriseOpenBibleHorizon(
 
     ctx.drawImage(off, 0, destY);
   } catch {
-    const sunGlow = ctx.createRadialGradient(W * 0.18, H * 0.79, 10, W * 0.18, H * 0.79, W * 0.55);
-    sunGlow.addColorStop(0, 'rgba(255, 212, 110, 0.45)');
-    sunGlow.addColorStop(0.5, 'rgba(198, 138, 34, 0.18)');
+    const sunGlow = ctx.createRadialGradient(W * 0.16, H * 0.79, 10, W * 0.16, H * 0.79, W * 0.58);
+    sunGlow.addColorStop(0, 'rgba(255, 212, 110, 0.50)');
+    sunGlow.addColorStop(0.5, 'rgba(198, 138, 34, 0.22)');
     sunGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = sunGlow;
     ctx.fillRect(0, destY, W, horizonH);
   }
+
+  // Add subtle golden volumetric sun bloom above open Bible spine to match reference radiance
+  const spineGlow = ctx.createRadialGradient(W * 0.17, destY + horizonH * 0.44, 6, W * 0.17, destY + horizonH * 0.44, W * 0.28);
+  spineGlow.addColorStop(0, 'rgba(255, 224, 128, 0.32)');
+  spineGlow.addColorStop(0.5, 'rgba(214, 152, 36, 0.10)');
+  spineGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  ctx.fillStyle = spineGlow;
+  ctx.fillRect(0, destY, W * 0.65, horizonH);
+  ctx.restore();
 }
 
 export async function renderTextQuoteCardOnCanvas(options: {
@@ -1462,6 +1540,7 @@ export async function renderTextQuoteCardOnCanvas(options: {
   author: string;
   reference: string;
   aspectRatio: QuoteAspectRatio;
+  wallpaperMode?: boolean;
 }): Promise<{
   dataUrl: string;
   compactThumbnailUrl: string;
@@ -1470,9 +1549,21 @@ export async function renderTextQuoteCardOnCanvas(options: {
   height: number;
   detectedHighlights: string[];
 }> {
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    try {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise((resolve) => setTimeout(resolve, 1200)),
+      ]);
+    } catch {
+      // Proceed immediately with installed/fallback fonts when offline
+    }
+  }
+
   const spec = ASPECT_RATIO_DIMENSIONS[options.aspectRatio];
   const W = spec.width;
   const H = spec.height;
+  const wallpaperMode = Boolean(options.wallpaperMode);
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -1483,51 +1574,52 @@ export async function renderTextQuoteCardOnCanvas(options: {
   // 1. Canonical Obsidian & Warm Amber Volumetric Lighting Backdrop
   const baseGrad = ctx.createLinearGradient(0, 0, W, H);
   baseGrad.addColorStop(0, '#070604');
-  baseGrad.addColorStop(0.5, '#080705');
+  baseGrad.addColorStop(0.48, '#080705');
   baseGrad.addColorStop(1, '#140E05');
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // Top-center warm golden cloud light above crest
-  const topCloudGlow = ctx.createRadialGradient(W * 0.25, H * 0.04, 10, W * 0.26, H * 0.08, W * 0.46);
-  topCloudGlow.addColorStop(0, 'rgba(218, 165, 55, 0.26)');
-  topCloudGlow.addColorStop(0.5, 'rgba(165, 114, 28, 0.10)');
+  // Top-left warm amber cloud glow behind dove/cross above crest
+  const topCloudGlow = ctx.createRadialGradient(W * 0.24, H * (wallpaperMode ? 0.14 : 0.05), 10, W * 0.24, H * (wallpaperMode ? 0.16 : 0.08), W * 0.44);
+  topCloudGlow.addColorStop(0, 'rgba(222, 168, 56, 0.30)');
+  topCloudGlow.addColorStop(0.52, 'rgba(165, 114, 28, 0.12)');
   topCloudGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = topCloudGlow;
-  ctx.fillRect(0, 0, W, H * 0.45);
+  ctx.fillRect(0, 0, W, H * 0.48);
 
   // Subtle right-hand warm amber ambient glow behind quote zone (matches reference poster warmth)
-  const rightAmbient = ctx.createRadialGradient(W * 0.85, H * 0.38, 12, W * 0.82, H * 0.4, W * 0.55);
-  rightAmbient.addColorStop(0, 'rgba(205, 145, 38, 0.17)');
+  const rightAmbient = ctx.createRadialGradient(W * 0.88, H * 0.36, 12, W * 0.84, H * 0.38, W * 0.56);
+  rightAmbient.addColorStop(0, 'rgba(208, 148, 40, 0.18)');
   rightAmbient.addColorStop(0.55, 'rgba(145, 98, 22, 0.07)');
   rightAmbient.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = rightAmbient;
-  ctx.fillRect(W * 0.35, 0, W * 0.65, H);
+  ctx.fillRect(W * 0.34, 0, W * 0.66, H);
 
-  // 2. Luminous Sunrise & Open Bible Lower Horizon + Right Signature Pocket Mask
+  // 2. Luminous Sunrise & Open Bible Lower Horizon + Zero-Ghost Signature Mask
   await compositeSunriseOpenBibleHorizon(ctx, W, H, options.aspectRatio);
 
-  // 3. Left Emblem Zone ("GA" Circular Crest + GREAT AWAKENING / ARISE · REVIVE · IMPACT)
-  await compositeReferenceEmblemLockup(ctx, W, H, options.aspectRatio);
+  // 3. Left Emblem Zone (high-res standalone GA crest + GREAT AWAKENING / ARISE · REVIVE · IMPACT)
+  await compositeReferenceEmblemLockup(ctx, W, H, options.aspectRatio, wallpaperMode);
 
-  // 4. Diagonal Gold Corner Brush Accents (Top-Left + Bottom-Right)
+  // 4. Textured Multi-Bristle Diagonal Gold Corner Brush Accents (Top-Left + Bottom-Right)
   drawTexturedDiagonalCornerAccents(ctx, W, H);
 
   // 5. Right Editorial Serif Typography Column + Auto Gold Highlights + Underlined Focal Word + Cursive Signature
-  const rightZoneX = options.aspectRatio === '1:1' ? W * 0.46 : W * 0.51;
-  const maxTextW = options.aspectRatio === '1:1' ? W * 0.48 : W * 0.43;
+  const rightZoneX = options.aspectRatio === '1:1' ? W * 0.475 : W * 0.52;
+  const maxTextW = options.aspectRatio === '1:1' ? W * 0.47 : W * 0.425;
 
   const cleanQuote = options.quoteText.trim().replace(/^["“]+/, '').replace(/["”]+$/, '');
   const quoteWords = `${cleanQuote}”`.split(/\s+/).filter(Boolean);
 
-  // Auto-size serif font so short, medium, and long quotes balance cleanly inside the right column
+  // Auto-size serif font so short, medium, and long quotes balance boldly like the reference poster
   const targetMaxLines = options.aspectRatio === '1:1' ? 8 : options.aspectRatio === '4:5' ? 9 : 11;
-  let fontSize = options.aspectRatio === '1:1' ? 48 : options.aspectRatio === '4:5' ? 54 : 60;
-  if (cleanQuote.length > 160) fontSize -= 10;
-  else if (cleanQuote.length > 110) fontSize -= 5;
+  let fontSize = options.aspectRatio === '1:1' ? 50 : options.aspectRatio === '4:5' ? 58 : 66;
+  if (cleanQuote.length > 165) fontSize -= 12;
+  else if (cleanQuote.length > 115) fontSize -= 6;
 
+  const serifFamily = '"Playfair Display", Georgia, "Times New Roman", serif';
   const computeLines = (size: number) => {
-    ctx.font = `700 ${size}px Georgia, "Playfair Display", "Times New Roman", serif`;
+    ctx.font = `700 ${size}px ${serifFamily}`;
     const result: string[][] = [];
     let currentLine: string[] = [];
     for (const word of quoteWords) {
@@ -1544,19 +1636,19 @@ export async function renderTextQuoteCardOnCanvas(options: {
   };
 
   let lines = computeLines(fontSize);
-  while (lines.length > targetMaxLines && fontSize > 32) {
+  while (lines.length > targetMaxLines && fontSize > 34) {
     fontSize -= 3;
     lines = computeLines(fontSize);
   }
 
-  const lineHeight = Math.round(fontSize * 1.18);
+  const lineHeight = Math.round(fontSize * 1.15);
   const blockTextHeight = lines.length * lineHeight;
-  const signatureBlockH = options.reference.trim() ? 195 : 155;
+  const signatureBlockH = options.reference.trim() ? 200 : 158;
   const totalBlockH = blockTextHeight + signatureBlockH;
 
-  // Vertical balance inside right column above bottom-right brush band
-  const availableTop = options.aspectRatio === '9:16' ? H * 0.16 : H * 0.13;
-  const availableBottom = H * (options.aspectRatio === '1:1' ? 0.85 : 0.84);
+  // Vertical balance inside right column above bottom-right brush band (extra top headroom in wallpaper mode)
+  const availableTop = wallpaperMode ? H * 0.24 : options.aspectRatio === '9:16' ? H * 0.16 : H * 0.12;
+  const availableBottom = H * (options.aspectRatio === '1:1' ? 0.85 : 0.835);
   const startY = Math.max(
     availableTop + fontSize,
     Math.round((availableTop + availableBottom - totalBlockH) / 2) + fontSize
@@ -1564,10 +1656,10 @@ export async function renderTextQuoteCardOnCanvas(options: {
 
   // Opening Gold Quote Mark (“) tucked top-left of line 1
   ctx.save();
-  ctx.fillStyle = '#D9A732';
-  ctx.font = `700 ${Math.round(fontSize * 1.55)}px Georgia, serif`;
+  ctx.fillStyle = '#E5B842';
+  ctx.font = `700 ${Math.round(fontSize * 1.65)}px ${serifFamily}`;
   ctx.textAlign = 'left';
-  ctx.fillText('“', rightZoneX - Math.round(fontSize * 0.82), startY - Math.round(fontSize * 0.08));
+  ctx.fillText('“', rightZoneX - Math.round(fontSize * 0.86), startY - Math.round(fontSize * 0.08));
   ctx.restore();
 
   const emphasis = extractQuoteEmphasisPlan(cleanQuote, options.highlightWords);
@@ -1592,9 +1684,9 @@ export async function renderTextQuoteCardOnCanvas(options: {
     lineWords.forEach((w, wordIdx) => {
       const clean = cleanWordToken(w);
       const isGold = emphasis.highlightSet.has(clean);
-      const fontSpec = `${isGold ? 'italic ' : ''}700 ${fontSize}px Georgia, "Playfair Display", "Times New Roman", serif`;
+      const fontSpec = `${isGold ? 'italic ' : ''}700 ${fontSize}px ${serifFamily}`;
       ctx.font = fontSpec;
-      ctx.fillStyle = isGold ? '#E5B842' : '#FAF6EE';
+      ctx.fillStyle = isGold ? '#E8BA44' : '#FAF6EE';
 
       if (isGold) {
         ctx.save();
@@ -1643,14 +1735,14 @@ export async function renderTextQuoteCardOnCanvas(options: {
 
   // Cursive Gold Signature ("Joel Mugalya") + subtle curved upward brush sweep
   const authorText = options.author.trim() || 'Joel Mugalya';
-  const sigFontSize = options.aspectRatio === '1:1' ? 50 : 60;
-  const sigY = ruleY + Math.round(sigFontSize * 1.22);
+  const sigFontSize = options.aspectRatio === '1:1' ? 58 : 72;
+  const sigY = ruleY + Math.round(sigFontSize * 1.18);
 
   ctx.save();
-  ctx.fillStyle = '#E5B842';
-  ctx.shadowColor = 'rgba(212, 175, 55, 0.22)';
-  ctx.shadowBlur = 10;
-  ctx.font = `italic 600 ${sigFontSize}px "Brush Script MT", "Segoe Script", "Snell Roundhand", "Apple Chancery", Georgia, serif`;
+  ctx.fillStyle = '#E8BA44';
+  ctx.shadowColor = 'rgba(212, 175, 55, 0.25)';
+  ctx.shadowBlur = 12;
+  ctx.font = `400 ${sigFontSize}px "Great Vibes", "Brush Script MT", "Segoe Script", "Snell Roundhand", "Apple Chancery", Georgia, serif`;
   ctx.textAlign = 'left';
   ctx.fillText(authorText, rightZoneX + 2, sigY);
   const sigWidth = ctx.measureText(authorText).width;
@@ -1658,9 +1750,9 @@ export async function renderTextQuoteCardOnCanvas(options: {
 
   drawSignatureUnderlineSweep(
     ctx,
-    rightZoneX + 10,
-    rightZoneX + Math.min(sigWidth + 14, maxTextW * 0.96),
-    sigY + 14
+    rightZoneX + 8,
+    rightZoneX + Math.min(sigWidth + 18, maxTextW * 0.96),
+    sigY + 12
   );
 
   if (options.reference.trim()) {
@@ -1711,6 +1803,7 @@ export async function exportQuoteCardPreset(
       author: record.author || 'Joel Mugalya',
       reference: record.reference || '',
       aspectRatio: cfg.ratio,
+      wallpaperMode: preset === 'wallpaper',
     });
     return { dataUrl: rendered.dataUrl, filename, label: cfg.label };
   }

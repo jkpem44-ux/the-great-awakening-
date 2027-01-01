@@ -130,6 +130,111 @@ function makeChapterCacheKey(versionId: string, usfm: string, chapter: number): 
   return `${versionId}_${usfm}_${chapter}`;
 }
 
+const CHAPTER_IDB_NAME = 'ga_bible_offline_db_v1';
+const CHAPTER_IDB_STORE = 'chapters';
+let chapterIdbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openChapterIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (chapterIdbPromise) return chapterIdbPromise;
+  chapterIdbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    try {
+      const req = indexedDB.open(CHAPTER_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(CHAPTER_IDB_STORE)) {
+          db.createObjectStore(CHAPTER_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return chapterIdbPromise;
+}
+
+async function readIdbChapter(key: string): Promise<BibleChapterData | null> {
+  const db = await openChapterIdb();
+  if (!db) return null;
+  return new Promise<BibleChapterData | null>((resolve) => {
+    try {
+      const tx = db.transaction(CHAPTER_IDB_STORE, 'readonly');
+      const req = tx.objectStore(CHAPTER_IDB_STORE).get(key);
+      req.onsuccess = () => {
+        const val = req.result as BibleChapterData | undefined;
+        if (val && Array.isArray(val.verses) && val.verses.length > 0) {
+          chapterMemoryCache.set(key, val);
+          resolve(val);
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function writeIdbChapter(key: string, data: BibleChapterData): void {
+  void openChapterIdb().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(CHAPTER_IDB_STORE, 'readwrite');
+      tx.objectStore(CHAPTER_IDB_STORE).put(data, key);
+    } catch {
+      // Non-fatal
+    }
+  });
+}
+
+async function loadAllOfflineChapters(): Promise<BibleChapterData[]> {
+  const found = new Map<string, BibleChapterData>();
+  chapterMemoryCache.forEach((val, key) => found.set(key, val));
+  try {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith(CHAPTER_CACHE_PREFIX)) continue;
+      const raw = window.localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as BibleChapterData;
+      if (parsed && Array.isArray(parsed.verses) && parsed.verses.length > 0) {
+        found.set(k.slice(CHAPTER_CACHE_PREFIX.length), parsed);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const db = await openChapterIdb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(CHAPTER_IDB_STORE, 'readonly');
+        const store = tx.objectStore(CHAPTER_IDB_STORE);
+        const req = store.openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) {
+            resolve();
+            return;
+          }
+          const val = cursor.value as BibleChapterData | undefined;
+          if (val && Array.isArray(val.verses) && val.verses.length > 0) {
+            found.set(String(cursor.key), val);
+          }
+          cursor.continue();
+        };
+        req.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+  return Array.from(found.values());
+}
+
 function readCachedChapter(key: string): BibleChapterData | null {
   const mem = chapterMemoryCache.get(key);
   if (mem) return mem;
@@ -147,6 +252,7 @@ function readCachedChapter(key: string): BibleChapterData | null {
 
 function writeCachedChapter(key: string, data: BibleChapterData): void {
   chapterMemoryCache.set(key, data);
+  writeIdbChapter(key, data);
   try {
     if (!legacyPruned) {
       legacyPruned = true;
@@ -164,7 +270,7 @@ function writeCachedChapter(key: string, data: BibleChapterData): void {
     window.localStorage.setItem(`${CHAPTER_CACHE_PREFIX}${key}`, JSON.stringify(data));
     window.localStorage.setItem(CHAPTER_CACHE_INDEX_KEY, JSON.stringify(nextIdx));
   } catch {
-    // If quota is still tight, evict half the cached chapters and retry once silently
+    // If quota is still tight, evict half the cached chapters and retry once silently (IndexedDB keeps the full library)
     try {
       const rawIndex = window.localStorage.getItem(CHAPTER_CACHE_INDEX_KEY);
       const idx: string[] = rawIndex ? (JSON.parse(rawIndex) as string[]) : [];
@@ -175,7 +281,7 @@ function writeCachedChapter(key: string, data: BibleChapterData): void {
       window.localStorage.setItem(CHAPTER_CACHE_INDEX_KEY, JSON.stringify([key, ...keep]));
       window.localStorage.setItem(`${CHAPTER_CACHE_PREFIX}${key}`, JSON.stringify(data));
     } catch {
-      // Keep in-memory cache working without interrupting reading
+      // Keep in-memory + IndexedDB cache working without interrupting reading
     }
   }
 }
@@ -382,8 +488,20 @@ export async function fetchBibleChapter(
     };
   }
 
-  const cached = readCachedChapter(cacheKey);
+  const cached = readCachedChapter(cacheKey) || (await readIdbChapter(cacheKey));
   if (cached) return cached;
+
+  // Offline-first guard: avoid slow multi-provider timeout cascade when device is offline
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (version.id !== 'KJV') {
+      const kjvFallbackKey = makeChapterCacheKey('KJV', book.usfm, safeChapter);
+      const kjvCached = readCachedChapter(kjvFallbackKey) || (await readIdbChapter(kjvFallbackKey));
+      if (kjvCached) {
+        return { ...kjvCached, source: 'KJV offline library' };
+      }
+    }
+    throw new Error('This chapter is not saved offline yet. Connect once to download it for offline reading.');
+  }
 
   const providers: Array<() => Promise<BibleChapterData>> = [];
   if (version.helloaoId) providers.push(() => fetchFromHelloao(version, book, safeChapter));
@@ -406,14 +524,14 @@ export async function fetchBibleChapter(
   // Last resort: if a non-KJV version couldn't load at all, try KJV cache before failing
   if (version.id !== 'KJV') {
     const kjvFallbackKey = makeChapterCacheKey('KJV', book.usfm, safeChapter);
-    const kjvCached = readCachedChapter(kjvFallbackKey);
+    const kjvCached = readCachedChapter(kjvFallbackKey) || (await readIdbChapter(kjvFallbackKey));
     if (kjvCached) {
       return { ...kjvCached, source: 'KJV offline cache' };
     }
   }
 
   throw lastError instanceof Error
-    ? new Error('Could not reach the Bible text right now. Please check your connection and tap Retry.')
+    ? new Error('Could not load this chapter offline yet. Reconnect once to cache it on this device.')
     : new Error('Could not load this chapter right now. Please tap Retry.');
 }
 
@@ -670,6 +788,43 @@ export async function searchWholeBible(
     }
   }
 
+  const runOfflineLocalSearch = async (): Promise<BibleSearchHit[]> => {
+    const lowerQuery = trimmed.toLowerCase();
+    const terms = contentTerms.length > 0 ? contentTerms : [lowerQuery];
+    const chapters = await loadAllOfflineChapters();
+    const localHits: BibleSearchHit[] = [];
+    for (const ch of chapters) {
+      for (const v of ch.verses) {
+        const txtLower = v.text.toLowerCase();
+        const matchesPhrase = lowerQuery.length >= 2 && txtLower.includes(lowerQuery);
+        const matchesTerm = terms.some((t) => t.length >= 2 && txtLower.includes(t));
+        if (!matchesPhrase && !matchesTerm) continue;
+        localHits.push({
+          book: ch.book,
+          chapter: ch.chapter,
+          verse: v.verse,
+          ref: `${ch.book} ${ch.chapter}:${v.verse}`,
+          text: v.text,
+          translation: ch.versionId,
+          source: 'search',
+        });
+      }
+    }
+    return rankSearchHits(localHits, trimmed, contentTerms, topicRefs).slice(0, 60);
+  };
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    const offlineHits = await runOfflineLocalSearch();
+    result.verses = offlineHits;
+    result.totalMatches = offlineHits.length;
+    result.hasMore = false;
+    if (offlineHits.length === 0 && topics.length === 0 && !parsedRef) {
+      result.searchError =
+        'Offline search checked saved chapters and topics. Open a passage or browse topics offline.';
+    }
+    return result;
+  }
+
   try {
     let usedCode = searchVersionCode;
     let effectiveQuery = trimmed;
@@ -759,10 +914,13 @@ export async function searchWholeBible(
       result.usedFallbackTranslation = usedCode;
     }
   } catch {
-    // Do NOT block the user if live search endpoint is offline — topical matches & direct refs still work!
-    if (topics.length === 0 && !parsedRef) {
+    // Offline fallback: search saved chapters locally so users never hit a dead end
+    const offlineHits = await runOfflineLocalSearch();
+    result.verses = offlineHits;
+    result.totalMatches = offlineHits.length;
+    if (offlineHits.length === 0 && topics.length === 0 && !parsedRef) {
       result.searchError =
-        'Live full-Bible search could not connect right now. Check your internet connection or browse topics below.';
+        'Showing offline results only right now. Browse topics or cached chapters below.';
     }
   }
 

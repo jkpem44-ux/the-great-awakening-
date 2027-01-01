@@ -68,7 +68,13 @@ function scoreVoice(voice: SpeechSynthesisVoice): number {
   if (lang === 'en-us' || lang === 'en-gb') score += 20;
   else if (lang.startsWith('en-')) score += 10;
 
-  if (!voice.localService) score += 18;
+  const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (isOffline) {
+    if (voice.localService) score += 35;
+    else score -= 40;
+  } else if (!voice.localService) {
+    score += 18;
+  }
   if (
     /compact|espeak|robot|fluff|albert|bad news|bells|boing|bubbles|cellos|deranged|good news|hysterical|jester|organ|superstar|trinoids|whisper|zarvox/i.test(
       name

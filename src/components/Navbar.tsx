@@ -134,15 +134,21 @@ export function Navbar({
       {!hideHeader && (
       <header
         className={`fixed top-0 left-0 right-0 z-40 pt-[env(safe-area-inset-top)] transition-colors duration-200 ${
-          scrolled || isDrawerOpen
-            ? 'bg-[#070705]/95 backdrop-blur-md border-b border-[#D4AF37]/20'
-            : 'bg-[#070705]/85 backdrop-blur-sm border-b border-white/10'
+          isAppMode
+            ? scrolled || isDrawerOpen
+              ? 'bg-[#070705]/95 backdrop-blur-md border-b border-[#D4AF37]/20'
+              : 'bg-[#070705]/85 backdrop-blur-sm border-b border-white/10'
+            : scrolled || isDrawerOpen
+              ? 'bg-[#FAF8F3]/98 backdrop-blur-md border-b border-[#CFC5B2]'
+              : 'bg-[#FAF8F3] border-b border-[#DFD6C5]'
         }`}
       >
         {/* Whisper-thin reading depth indicator */}
         <div
           aria-hidden="true"
-          className="absolute bottom-0 left-0 h-[1.5px] bg-[#D4AF37] transition-[width] duration-150 ease-out"
+          className={`absolute bottom-0 left-0 h-[1.5px] transition-[width] duration-150 ease-out ${
+            isAppMode ? 'bg-[#D4AF37]' : 'bg-[#8A6510]'
+          }`}
           style={{ width: `${scrollProgress}%` }}
         />
 
@@ -154,16 +160,28 @@ export function Navbar({
               aria-label={isDrawerOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={isDrawerOpen}
               onClick={() => setDrawerOpen(!isDrawerOpen)}
-              className="md:hidden inline-flex items-center justify-center w-9 h-9 -ml-1 sm:ml-0 text-[#F5E7BA] hover:text-white transition-colors cursor-pointer shrink-0"
+              className={`md:hidden inline-flex items-center justify-center w-9 h-9 -ml-1 sm:ml-0 transition-colors cursor-pointer shrink-0 ${
+                isAppMode
+                  ? 'text-[#F5E7BA] hover:text-white'
+                  : 'text-[#1C1917] hover:text-[#8A6510]'
+              }`}
             >
               <Menu className="w-5 h-5" />
             </button>
 
             <a
               href="#top"
-              className="inline-flex items-center gap-2 sm:gap-2.5 font-display text-sm sm:text-base lg:text-lg tracking-[0.04em] sm:tracking-[0.06em] lg:tracking-[0.12em] text-[#F5E7BA] hover:text-white transition-colors min-w-0"
+              className={`inline-flex items-center gap-2 sm:gap-2.5 font-display text-sm sm:text-base lg:text-lg tracking-[0.04em] sm:tracking-[0.06em] lg:tracking-[0.1em] transition-colors min-w-0 ${
+                isAppMode
+                  ? 'text-[#F5E7BA] hover:text-white'
+                  : 'text-[#1C1917] hover:text-[#7F5E10]'
+              }`}
             >
-              <span className="w-8 h-8 lg:w-9 lg:h-9 rounded-full overflow-hidden border border-[#D4AF37]/55 bg-[#070705] shrink-0 block">
+              <span
+                className={`w-8 h-8 lg:w-9 lg:h-9 rounded-full overflow-hidden border bg-[#070705] shrink-0 block ${
+                  isAppMode ? 'border-[#D4AF37]/55' : 'border-[#9A7418]/65'
+                }`}
+              >
                 <img
                   src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
                   alt={`${FELLOWSHIP_META.fullTitle} logo`}
@@ -178,7 +196,9 @@ export function Navbar({
           {/* Zone 2: Desktop primary navigation links */}
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-3 lg:gap-5 xl:gap-6 text-xs lg:text-[13px] tracking-[0.03em] lg:tracking-[0.05em] text-[#CFC7B6]"
+            className={`hidden md:flex items-center gap-3 lg:gap-5 xl:gap-6 text-xs lg:text-[13px] tracking-[0.03em] lg:tracking-[0.05em] ${
+              isAppMode ? 'text-[#CFC7B6]' : 'text-[#4A443D]'
+            }`}
           >
             <div ref={menuRef} className="relative shrink-0">
               <button
@@ -186,20 +206,28 @@ export function Navbar({
                 aria-expanded={fellowshipMenuOpen}
                 aria-haspopup="true"
                 onClick={() => setFellowshipMenuOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1 hover:text-[#F5E7BA] transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 hover:underline decoration-[#D4AF37]/60"
+                className={`inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 hover:underline ${
+                  isAppMode
+                    ? 'hover:text-[#F5E7BA] decoration-[#D4AF37]/60'
+                    : 'hover:text-[#1C1917] decoration-[#8A6510]/60'
+                }`}
               >
                 <span>Fellowship</span>
                 <ChevronDown
-                  className={`w-3.5 h-3.5 text-[#D4AF37]/80 transition-transform duration-150 ${
-                    fellowshipMenuOpen ? 'rotate-180' : ''
-                  }`}
+                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                    isAppMode ? 'text-[#D4AF37]/80' : 'text-[#8A6510]'
+                  } ${fellowshipMenuOpen ? 'rotate-180' : ''}`}
                 />
               </button>
 
               {fellowshipMenuOpen && (
                 <div
                   role="menu"
-                  className="absolute left-0 top-full mt-3 w-48 bg-[#0C0B08] border border-[#D4AF37]/30 py-1.5 shadow-xl z-50"
+                  className={`absolute left-0 top-full mt-3 w-48 py-1.5 shadow-xl z-50 border ${
+                    isAppMode
+                      ? 'bg-[#0C0B08] border-[#D4AF37]/30'
+                      : 'bg-[#FFFDF8] border-[#CFC5B2]'
+                  }`}
                 >
                   {SECTION_LINKS.map((link) => (
                     <a
@@ -235,7 +263,11 @@ export function Navbar({
                           setFellowshipMenuOpen(false);
                         }
                       }}
-                      className="block px-4 py-2.5 text-xs lg:text-[13px] text-[#E6DEC9] hover:bg-[#D4AF37]/15 hover:text-[#FAF5E9] transition-colors whitespace-nowrap"
+                      className={`block px-4 py-2.5 text-xs lg:text-[13px] transition-colors whitespace-nowrap ${
+                        isAppMode
+                          ? 'text-[#E6DEC9] hover:bg-[#D4AF37]/15 hover:text-[#FAF5E9]'
+                          : 'text-[#3F3A34] hover:bg-[#F3EFE6] hover:text-[#1C1917]'
+                      }`}
                     >
                       {link.label}
                     </a>
@@ -246,7 +278,11 @@ export function Navbar({
 
             <a
               href="#daily-scripture"
-              className="text-[#EED486] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+              className={`transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline ${
+                isAppMode
+                  ? 'text-[#EED486] hover:text-white decoration-[#D4AF37]'
+                  : 'text-[#7F5E10] font-medium hover:text-[#1C1917] decoration-[#8A6510]'
+              }`}
             >
               <span className="xl:hidden">Scripture</span>
               <span className="hidden xl:inline">Daily Scripture</span>
@@ -275,10 +311,14 @@ export function Navbar({
             {isAdmin && (
               <a
                 href="#devotions"
-                className="inline-flex items-center gap-1 text-[#F5E7BA] hover:text-white transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline decoration-[#D4AF37]"
+                className={`inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 underline-offset-8 hover:underline ${
+                  isAppMode
+                    ? 'text-[#F5E7BA] hover:text-white decoration-[#D4AF37]'
+                    : 'text-[#7F5E10] hover:text-[#1C1917] decoration-[#8A6510]'
+                }`}
               >
                 <span>Devotions</span>
-                <Lock className="w-3 h-3 text-[#D4AF37]/80 shrink-0" />
+                <Lock className={`w-3 h-3 shrink-0 ${isAppMode ? 'text-[#D4AF37]/80' : 'text-[#8A6510]'}`} />
               </a>
             )}
 
@@ -286,24 +326,36 @@ export function Navbar({
               <button
                 type="button"
                 onClick={onOpenAdmin}
-                className={`inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 hover:underline decoration-[#D4AF37]/70 ${
-                  isAdmin ? 'text-[#F5E7BA] hover:text-white' : 'text-[#CFC7B6] hover:text-[#F5E7BA]'
+                className={`inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 hover:underline ${
+                  isAppMode
+                    ? isAdmin
+                      ? 'text-[#F5E7BA] hover:text-white decoration-[#D4AF37]/70'
+                      : 'text-[#CFC7B6] hover:text-[#F5E7BA] decoration-[#D4AF37]/70'
+                    : isAdmin
+                      ? 'text-[#7F5E10] font-medium hover:text-[#1C1917] decoration-[#8A6510]'
+                      : 'text-[#4A443D] hover:text-[#1C1917] decoration-[#8A6510]'
                 }`}
               >
                 <span>{isAdmin ? 'Admin Desk' : 'Sign In'}</span>
-                {isAdmin && <Lock className="w-3 h-3 text-[#D4AF37]/80 shrink-0" />}
+                {isAdmin && (
+                  <Lock className={`w-3 h-3 shrink-0 ${isAppMode ? 'text-[#D4AF37]/80' : 'text-[#8A6510]'}`} />
+                )}
               </button>
             )}
           </nav>
 
-          {/* Public website actions */}
+          {/* Header actions */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <BackgroundAudioPill compact tone="dark" />
-            <ShareButton variant="hero" className="hidden sm:inline-flex" />
+            <BackgroundAudioPill compact tone={isAppMode ? 'dark' : 'light'} />
+            <ShareButton variant={isAppMode ? 'hero' : 'light'} className="hidden sm:inline-flex" />
             <button
               type="button"
               onClick={onOpenBooklet}
-              className="hidden md:inline-flex items-center justify-center px-3.5 lg:px-5 py-2 text-xs lg:text-[13px] font-medium tracking-[0.04em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer"
+              className={`hidden md:inline-flex items-center justify-center px-3.5 lg:px-5 py-2 text-xs lg:text-[13px] font-medium tracking-[0.04em] transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
+                isAppMode
+                  ? 'bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486]'
+                  : 'bg-[#1C1917] text-[#FAF5E9] hover:bg-[#3A332C]'
+              }`}
             >
               Read Booklet
             </button>
@@ -326,34 +378,56 @@ export function Navbar({
             className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-[1px] flex"
           >
             <aside className="w-[82vw] max-w-[320px] h-full bg-white text-[#1C1917] shadow-2xl flex flex-col overflow-hidden">
-              {/* Branded Obsidian & Gold Header */}
+              {/* Header — distinct editorial paper header on public web, obsidian-gold in App Shell */}
               <div
-                className="px-6 pt-[max(1.75rem,env(safe-area-inset-top))] pb-6 text-[#FAF5E9] relative shrink-0"
-                style={{
-                  background:
-                    'linear-gradient(145deg, #1B150A 0%, #0D0B07 60%, #070705 100%)',
-                }}
+                className={`px-6 pt-[max(1.75rem,env(safe-area-inset-top))] pb-6 relative shrink-0 ${
+                  isAppMode
+                    ? 'text-[#FAF5E9]'
+                    : 'bg-[#FAF8F3] text-[#1C1917] border-b border-[#DFD6C5]'
+                }`}
+                style={
+                  isAppMode
+                    ? {
+                        background:
+                          'linear-gradient(145deg, #1B150A 0%, #0D0B07 60%, #070705 100%)',
+                      }
+                    : undefined
+                }
               >
                 <button
                   type="button"
                   onClick={() => setDrawerOpen(false)}
                   aria-label="Close menu"
-                  className="absolute top-3.5 right-3.5 p-1.5 text-[#CFC7B6] hover:text-white cursor-pointer"
+                  className={`absolute top-3.5 right-3.5 p-1.5 cursor-pointer ${
+                    isAppMode ? 'text-[#CFC7B6] hover:text-white' : 'text-[#575049] hover:text-[#1C1917]'
+                  }`}
                 >
                   <X className="w-5 h-5" />
                 </button>
 
-                <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-[#D4AF37] bg-[#070705] shadow-md">
+                <div
+                  className={`w-16 h-16 rounded-full overflow-hidden border-2 bg-[#070705] shadow-md ${
+                    isAppMode ? 'border-[#D4AF37]' : 'border-[#9A7418]/75'
+                  }`}
+                >
                   <img
                     src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
                     alt={`${FELLOWSHIP_META.fullTitle} emblem`}
                     className="w-full h-full object-cover object-top scale-[1.36] origin-[50%_4%]"
                   />
                 </div>
-                <p className="mt-4 font-display text-xl tracking-[0.04em] text-white leading-tight">
+                <p
+                  className={`mt-4 font-display text-xl tracking-[0.04em] leading-tight ${
+                    isAppMode ? 'text-white' : 'text-[#1C1917]'
+                  }`}
+                >
                   The Great Awakening
                 </p>
-                <p className="mt-1 text-[11px] tracking-[0.22em] uppercase text-[#EED486]">
+                <p
+                  className={`mt-1 text-[11px] tracking-[0.22em] uppercase ${
+                    isAppMode ? 'text-[#EED486]' : 'text-[#8A6510]'
+                  }`}
+                >
                   Fellowship
                 </p>
               </div>

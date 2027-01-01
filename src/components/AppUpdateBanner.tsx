@@ -10,6 +10,8 @@ interface AppUpdateBannerProps {
 export function AppUpdateBanner({ updateInfo, onDismiss }: AppUpdateBannerProps) {
   if (!updateInfo.hasUpdate) return null;
 
+  const isNativeRequired = updateInfo.mode === 'native-required' || Boolean(updateInfo.nativeRequired);
+
   const handleApplyUpdate = () => {
     try {
       void navigator.serviceWorker?.getRegistration().then((reg) => {
@@ -38,25 +40,38 @@ export function AppUpdateBanner({ updateInfo, onDismiss }: AppUpdateBannerProps)
         </span>
         <div className="min-w-0">
           <p className="font-display text-sm tracking-[0.04em] text-[#FAF5E9]">
-            Fresh Update Ready
+            {isNativeRequired ? 'App Package Update Required' : 'Fresh Update Ready'}
             {updateInfo.latestVersion ? ` · v${updateInfo.latestVersion}` : ''}
           </p>
           <p className="mt-0.5 text-xs text-[#D2C9B8] leading-relaxed">
-            New updates for <strong>{FELLOWSHIP_META.appShortName}</strong> are ready to apply
-            right here inside the app.
+            {isNativeRequired ? (
+              <>
+                This release includes new native components for{' '}
+                <strong>{FELLOWSHIP_META.appShortName}</strong>. Install the new signed APK directly{' '}
+                <strong>over your existing app</strong> using the same keystore—do not uninstall first, so
+                your offline Bible, notes, and highlights stay preserved.
+              </>
+            ) : (
+              <>
+                New updates for <strong>{FELLOWSHIP_META.appShortName}</strong> are staged and verified
+                right here inside the app.
+              </>
+            )}
           </p>
         </div>
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        <button
-          type="button"
-          onClick={handleApplyUpdate}
-          className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] text-xs font-semibold tracking-[0.03em] transition-colors whitespace-nowrap cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Refresh Now</span>
-        </button>
+        {!isNativeRequired && (
+          <button
+            type="button"
+            onClick={handleApplyUpdate}
+            className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] text-xs font-semibold tracking-[0.03em] transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Apply Now</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onDismiss}

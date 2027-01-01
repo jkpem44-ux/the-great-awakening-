@@ -59,6 +59,7 @@ import {
 import {
   loadUserPreferences,
   requestOpenAppTour,
+  updateUserPreferences,
 } from '../utils/userPreferences';
 import { BackgroundAudioPill } from './BackgroundAudioPill';
 import { QuotesStudioModal } from './QuotesStudioModal';
@@ -75,6 +76,7 @@ import {
   attachNotificationTapListener,
   autoPromptNotificationPermissionOnFirstLaunch,
   enableAllRemindersWithPermission,
+  initializeFellowshipNotifications,
   rescheduleStreakReminder,
   startWebForegroundReminderLoop,
   syncNotificationsIfEnabled,
@@ -197,6 +199,9 @@ export function AppHomeView({
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'error'>('idle');
   const [showNotifPrompt, setShowNotifPrompt] = useState(false);
   const [promptBusy, setPromptBusy] = useState(false);
+  const [showAutoUpdateConsent, setShowAutoUpdateConsent] = useState<boolean>(
+    () => !loadUserPreferences().autoUpdatePrompted
+  );
   const [quotesStudioOpen, setQuotesStudioOpen] = useState(false);
   const [adminQuotes, setAdminQuotes] = useState<LeaderQuoteRecord[]>(() =>
     isAdmin ? loadLocalQuotesVault() : []
@@ -240,11 +245,13 @@ export function AppHomeView({
     }
   };
 
-  // Check live updates immediately on open, focus, return from background, or reconnect
+  // Check live updates silently on open, focus, return from background, or reconnect (only when opted in)
   useEffect(() => {
     let lastCheckedAt = 0;
     const maybeCheck = () => {
-      if (!loadUserPreferences().backgroundSync) return;
+      const prefs = loadUserPreferences();
+      if (!prefs.autoBackgroundUpdates && !prefs.backgroundSync) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       const nowMs = Date.now();
       if (nowMs - lastCheckedAt < 30_000) return;
       lastCheckedAt = nowMs;
@@ -292,11 +299,13 @@ export function AppHomeView({
     };
   }, [nativeApk]);
 
-  // Prompt notification permission right away on launch, refresh reminders, and record visit
+  // Initialize Android notification channels once on startup, prompt permission once, refresh reminders, and record visit
   useEffect(() => {
     recordFellowshipActivity('app');
-    void rescheduleStreakReminder();
-    void syncNotificationsIfEnabled();
+    void initializeFellowshipNotifications().then(() => {
+      void rescheduleStreakReminder();
+      void syncNotificationsIfEnabled();
+    });
 
     void autoPromptNotificationPermissionOnFirstLaunch().then((outcome) => {
       if (outcome === 'prompt-banner') {
@@ -337,10 +346,26 @@ export function AppHomeView({
 
   const handleAllowNotificationsFromBar = async () => {
     setPromptBusy(true);
-    const res = await enableAllRemindersWithPermission();
-    setPromptBusy(false);
-    if (res.permission === 'granted' || res.permission === 'denied' || res.permission === 'unsupported') {
+    try {
+      const res = await enableAllRemindersWithPermission();
+      if (res.permission === 'granted' || res.permission === 'denied' || res.permission === 'unsupported') {
+        setShowNotifPrompt(false);
+      }
+    } catch {
       setShowNotifPrompt(false);
+    } finally {
+      setPromptBusy(false);
+    }
+  };
+
+  const handleAutoUpdateConsent = (enable: boolean) => {
+    updateUserPreferences(() => ({
+      autoBackgroundUpdates: enable,
+      autoUpdatePrompted: true,
+    }));
+    setShowAutoUpdateConsent(false);
+    if (enable) {
+      void runUpdateCheck(false);
     }
   };
 
@@ -631,8 +656,47 @@ export function AppHomeView({
           </section>
         )}
 
-        {/* Live In-App Refresh Banner (web/PWA only; Android refreshes live content silently with no APK download) */}
-        {!nativeApk && updateInfo?.hasUpdate && !updateBannerDismissed && (
+        {/* One-time Background Auto-Update Consent (App Shell only; never redirects to Chrome) */}
+        {showAutoUpdateConsent && !showNotifPrompt && (
+          <section
+            aria-label="Automatic background updates permission"
+            className="rounded-2xl border border-[#D4AF37]/50 bg-[#FFFDF8] px-4 py-3.5 shadow-[0_6px_18px_rgba(28,25,23,0.08)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <span className="w-9 h-9 rounded-full bg-[#FBF3DC] border border-[#D4AF37]/50 flex items-center justify-center shrink-0">
+                <RefreshCw className="w-4 h-4 text-[#8A6510]" />
+              </span>
+              <div className="min-w-0">
+                <p className="font-display text-sm tracking-[0.03em] text-[#1C1917]">
+                  Enable Automatic Background Updates?
+                </p>
+                <p className="text-xs text-[#575049] leading-relaxed">
+                  Silently verify and stage updates inside the app while online, keeping your Bible and notes
+                  100% offline. You will be notified when an update is ready.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleAutoUpdateConsent(true)}
+                className="inline-flex items-center justify-center min-h-[38px] px-4 rounded-xl bg-[#1C1917] text-[#EED486] hover:bg-[#322C25] text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                Enable Auto-Updates
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAutoUpdateConsent(false)}
+                className="inline-flex items-center justify-center min-h-[38px] px-3 rounded-xl border border-[#D9D1C2] text-[#575049] hover:text-[#1C1917] text-xs font-medium cursor-pointer whitespace-nowrap"
+              >
+                Not Now
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* In-App Update Banner (staged web refresh or native same-keystore APK notice; never opens Chrome) */}
+        {updateInfo?.hasUpdate && !updateBannerDismissed && (
           <AppUpdateBanner
             updateInfo={updateInfo}
             onDismiss={() => {

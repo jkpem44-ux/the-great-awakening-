@@ -62,12 +62,21 @@ export function NotificationSettingsCard() {
   const commitPrefs = async (next: NotificationPrefs, requestPermission = true) => {
     setSyncing(true);
     setStatus(null);
-    const result = await applyNotificationPrefs(next, requestPermission);
-    if (!result.ok) {
+    try {
+      const result = await applyNotificationPrefs(next, requestPermission);
+      if (!result.ok) {
+        setPrefs(loadNotificationPrefs());
+      }
+      setStatus({ ok: result.ok, text: result.message });
+    } catch {
       setPrefs(loadNotificationPrefs());
+      setStatus({
+        ok: false,
+        text: 'Could not update reminders right now. Please try again.',
+      });
+    } finally {
+      setSyncing(false);
     }
-    setStatus({ ok: result.ok, text: result.message });
-    setSyncing(false);
   };
 
   const handleToggle = (key: 'dailyVerseEnabled' | 'gatheringReminderEnabled') => {
@@ -120,19 +129,32 @@ export function NotificationSettingsCard() {
     }
   };
 
+  const lastTestTapRef = useRef<number>(0);
+
   const handleTest = async (kind: 'daily' | 'fellowship' = 'daily') => {
+    const nowMs = Date.now();
+    if (testing || nowMs - lastTestTapRef.current < 900) return;
+    lastTestTapRef.current = nowMs;
     setTesting(true);
     setStatus(null);
-    const result = await sendTestNotification(kind);
-    setStatus({ ok: result.ok, text: result.message });
-    if (result.previewTitle && result.previewBody && (result.mode === 'toast' || !result.ok)) {
-      setToastPreview({ title: result.previewTitle, body: result.previewBody });
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
+    try {
+      const result = await sendTestNotification(kind);
+      setStatus({ ok: result.ok, text: result.message });
+      if (result.previewTitle && result.previewBody && (result.mode === 'toast' || !result.ok)) {
+        setToastPreview({ title: result.previewTitle, body: result.previewBody });
+        if (toastTimerRef.current !== null) {
+          window.clearTimeout(toastTimerRef.current);
+        }
+        toastTimerRef.current = window.setTimeout(() => setToastPreview(null), 5000);
       }
-      toastTimerRef.current = window.setTimeout(() => setToastPreview(null), 5000);
+    } catch {
+      setStatus({
+        ok: false,
+        text: 'Could not trigger test alert right now. Please check permissions.',
+      });
+    } finally {
+      setTesting(false);
     }
-    setTesting(false);
   };
 
   const active = prefs.dailyVerseEnabled || prefs.gatheringReminderEnabled;
