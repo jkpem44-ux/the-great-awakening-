@@ -156,8 +156,11 @@ export function normalizeDateKey(value: string): string {
     return `${fullYear}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   }
 
+  // Normalize dotted month abbreviations like "27 Nov. 2026" or "Dec. 15 2026"
+  const alphaDateClean = cleaned.replace(/([a-z])\./g, '$1 ').replace(/\s+/g, ' ').trim();
+
   // DD Month YYYY (e.g. "15 December 2026" or "15 dec 2026")
-  const dMonthY = cleaned.match(/^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/);
+  const dMonthY = alphaDateClean.match(/^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/);
   if (dMonthY) {
     const month = MONTH_MAP[dMonthY[2]];
     if (month) {
@@ -166,7 +169,7 @@ export function normalizeDateKey(value: string): string {
   }
 
   // Month DD YYYY (e.g. "December 15 2026")
-  const monthDY = cleaned.match(/^([a-z]+)\s+(\d{1,2})\s+(\d{4})$/);
+  const monthDY = alphaDateClean.match(/^([a-z]+)\s+(\d{1,2})\s+(\d{4})$/);
   if (monthDY) {
     const month = MONTH_MAP[monthDY[1]];
     if (month) {
@@ -175,7 +178,7 @@ export function normalizeDateKey(value: string): string {
   }
 
   // Month YYYY (e.g. "June 2026" or "Oct 2026")
-  const monthY = cleaned.match(/^([a-z]+)\s+(\d{4})$/);
+  const monthY = alphaDateClean.match(/^([a-z]+)\s+(\d{4})$/);
   if (monthY) {
     const month = MONTH_MAP[monthY[1]];
     if (month) {

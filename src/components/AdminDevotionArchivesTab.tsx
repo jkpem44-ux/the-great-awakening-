@@ -1,5 +1,4 @@
-import { useMemo, useState } from 'react';
-import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowDownUp,
@@ -18,13 +17,12 @@ import {
   UserPlus,
 } from 'lucide-react';
 import {
-  auth,
   clearDriveAccessToken,
-  driveGoogleProvider,
+  connectGoogleDriveSession,
+  DRIVE_TOKEN_CHANGED_EVENT,
   getDriveAccessToken,
   getDriveTokenEmail,
   PRIMARY_OWNER_EMAIL,
-  setDriveAccessToken,
   TARGET_DEVOTION_DRIVE_EMAIL,
 } from '../lib/firebase';
 import {
@@ -110,10 +108,20 @@ export function AdminDevotionArchivesTab({
   const [collapsedYears, setCollapsedYears] = useState<Record<string, boolean>>({});
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
 
-  // In-memory Drive session state synced from firebase.ts cache
+  // In-memory Drive session state synced live with firebase.ts cache
   const [driveEmail, setDriveEmail] = useState<string | null>(() => getDriveTokenEmail());
   const [hasDriveToken, setHasDriveToken] = useState<boolean>(() => Boolean(getDriveAccessToken()));
   const [driveConnecting, setDriveConnecting] = useState(false);
+
+  useEffect(() => {
+    const syncDriveTokenState = () => {
+      setHasDriveToken(Boolean(getDriveAccessToken()));
+      setDriveEmail(getDriveTokenEmail());
+    };
+    syncDriveTokenState();
+    window.addEventListener(DRIVE_TOKEN_CHANGED_EVENT, syncDriveTokenState);
+    return () => window.removeEventListener(DRIVE_TOKEN_CHANGED_EVENT, syncDriveTokenState);
+  }, []);
 
   // Dry-run sync plan confirmation state (explicit user confirmation before bulk writes)
   const [syncPlan, setSyncPlan] = useState<DriveSyncPlan | null>(null);
@@ -181,14 +189,7 @@ export function AdminDevotionArchivesTab({
     onNotice(null);
     setSyncPlan(null);
     try {
-      const result = await signInWithPopup(auth, driveGoogleProvider);
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      const token = credential?.accessToken ?? null;
-      if (!token) {
-        throw new Error('Google did not return a Drive access token. Please try again.');
-      }
-      const signedEmail = result.user.email?.trim().toLowerCase() ?? null;
-      setDriveAccessToken(token, signedEmail);
+      const { token, email: signedEmail } = await connectGoogleDriveSession();
       setDriveEmail(signedEmail);
       setHasDriveToken(true);
 
@@ -207,12 +208,69 @@ export function AdminDevotionArchivesTab({
           ? ''
           : ` Note: target fellowship Drive email is ${TARGET_DEVOTION_DRIVE_EMAIL}.`;
 
-      onNotice(
-        syncCounts.unsynced > 0
-          ? `Connected Google Drive for ${signedEmail || 'your Google account'}.${mismatchNote} ${syncCounts.unsynced} pending devotion${syncCounts.unsynced === 1 ? '' : 's'} ready to auto-upload below.`
-          : `Connected Google Drive for ${signedEmail || 'your Google account'}.${mismatchNote} All devotions are already synced.`
+      const unsyncedItems = devotions.filter(
+        (d) => !(d.driveSyncStatus === 'synced' && d.driveFileId)
       );
+
+      if (unsyncedItems.length === 0) {
+        onNotice(
+          `Connected Google Drive for ${signedEmail || 'your Google account'}.${mismatchNote} All devotions are already synced.`
+        );
+        return;
+      }
+
+      setDriveConnecting(false);
+      setBusyAction(true);
+      setSyncProgress({
+        text: `Uploading ${unsyncedItems.length} pending devotion${
+          unsyncedItems.length === 1 ? '' : 's'
+        } into Year & Month subfolders...`,
+        done: 0,
+        total: unsyncedItems.length,
+      });
+
+      const res = await syncPendingDevotionsToDrive({
+        token,
+        devotions,
+        editionMap,
+        driveEmail: signedEmail,
+        callerEmail,
+        sharedArchiveState: archiveState,
+        onProgress: (text, done, total) => {
+          setSyncProgress({ text, done, total });
+        },
+      });
+
+      if (res.failedItems.length > 0) {
+        onError(
+          `Connected Google Drive (${signedEmail || 'Google account'}).${mismatchNote} Uploaded ${
+            res.uploadedCount
+          }, linked ${res.alreadyExistsCount} existing, and ${
+            res.failedItems.length
+          } failed (${res.failedItems
+            .slice(0, 2)
+            .map((f) => `${f.title}: ${f.error}`)
+            .join('; ')}).`
+        );
+      } else {
+        onNotice(
+          `Connected Google Drive for ${
+            signedEmail || 'your Google account'
+          }.${mismatchNote} Immediately uploaded ${res.uploadedCount} devotion${
+            res.uploadedCount === 1 ? '' : 's'
+          } into Year & Month subfolders${
+            res.alreadyExistsCount > 0
+              ? ` and linked ${res.alreadyExistsCount} existing without duplicates`
+              : ''
+          }.`
+        );
+      }
     } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        handleExpiredToken();
+        onError(err.message);
+        return;
+      }
       logMemberAuthError(err, 'Google sign-in for Drive access');
       const msg =
         err instanceof Error && !('code' in err)
@@ -221,6 +279,8 @@ export function AdminDevotionArchivesTab({
       onError(msg);
     } finally {
       setDriveConnecting(false);
+      setBusyAction(false);
+      setSyncProgress(null);
     }
   };
 
@@ -414,13 +474,13 @@ export function AdminDevotionArchivesTab({
     driveEmail?.toLowerCase() === TARGET_DEVOTION_DRIVE_EMAIL.toLowerCase();
 
   return (
-    <div className="p-5 sm:p-7 flex-1 space-y-6">
+    <div className="px-3.5 py-4 sm:p-7 flex-1 space-y-4 sm:space-y-6 min-w-0 w-full">
       {/* Privacy banner */}
-      <div className="bg-[#F3EFE6] border border-[#D4AF37]/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#3B352E]">
-        <div className="flex items-start gap-2">
+      <div className="bg-[#F3EFE6] border border-[#D4AF37]/40 px-3.5 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 text-xs text-[#3B352E]">
+        <div className="flex items-start gap-2.5 min-w-0 flex-1">
           <Lock className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
-          <p>
-            <span className="font-semibold text-[#1C1917]">Admin-Only Year & Month Clusters.</span>{' '}
+          <p className="min-w-0 flex-1 leading-relaxed break-words">
+            <span className="font-semibold text-[#1C1917]">Admin-Only Year &amp; Month Clusters.</span>{' '}
             Your regular list in the <span className="font-medium">Devotions</span> tab stays intact.
             Here, every devotion is neatly clustered by <span className="font-medium">Year</span>{' '}
             (<span className="tabular-nums">2026 Devotions</span>,{' '}
@@ -428,23 +488,26 @@ export function AdminDevotionArchivesTab({
             with chronological <span className="font-medium">month subfolders</span> inside.
           </p>
         </div>
-        <span className="shrink-0 tabular-nums text-[#6B6257]">
+        <span className="shrink-0 self-start sm:self-center tabular-nums font-medium text-[#6B6257] pl-6 sm:pl-0">
           {yearClusters.length} year{yearClusters.length === 1 ? '' : 's'} · {devotions.length} total
         </span>
       </div>
 
       {/* Google Drive Sync Section */}
-      <section className="bg-white border border-[#D9D1C2] p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.1em] text-[#7F5E10]">
-              <CloudUpload className="w-4 h-4" />
-              Google Drive Archive Sync
+      <section className="bg-white border border-[#D9D1C2] p-4 sm:p-6 space-y-4 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 sm:gap-4">
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <p className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.08em] text-[#7F5E10]">
+              <CloudUpload className="w-4 h-4 shrink-0" />
+              <span>Google Drive Archive Sync</span>
             </p>
-            <h3 className="font-display text-lg text-[#1C1917]">
-              Target Drive: {TARGET_DEVOTION_DRIVE_EMAIL}
+            <h3 className="font-display text-base sm:text-lg text-[#1C1917] leading-snug break-words">
+              <span className="block sm:inline text-[11px] sm:text-lg font-sans sm:font-display uppercase sm:normal-case tracking-[0.06em] sm:tracking-normal text-[#575049] sm:text-[#1C1917]">
+                Target Drive:
+              </span>{' '}
+              <span className="break-all text-[#1C1917]">{TARGET_DEVOTION_DRIVE_EMAIL}</span>
             </h3>
-            <p className="text-xs leading-relaxed text-[#575049] max-w-2xl">
+            <p className="text-xs leading-relaxed text-[#575049] max-w-2xl break-words">
               Syncs your clusters into{' '}
               <span className="font-medium text-[#1C1917]">{ROOT_DRIVE_FOLDER_NAME}</span> with
               matching year folders and month subfolders, saving each devotion as a formatted Google
@@ -454,15 +517,15 @@ export function AdminDevotionArchivesTab({
           </div>
 
           {hasDriveToken && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-[#3F6212] font-medium">
+            <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#EFE9DD] min-w-0">
+              <span className="text-xs text-[#3F6212] font-medium break-all min-w-0">
                 Connected: {driveEmail || 'Google account'}
               </span>
               <button
                 type="button"
                 disabled={busyAction}
                 onClick={handleDisconnectDrive}
-                className="px-2.5 py-1 text-[11px] border border-[#D9D1C2] text-[#575049] hover:text-[#1C1917] hover:border-[#7F5E10] cursor-pointer"
+                className="px-3 py-1.5 min-h-[36px] sm:min-h-0 text-[11px] border border-[#D9D1C2] text-[#575049] hover:text-[#1C1917] hover:border-[#7F5E10] cursor-pointer shrink-0 touch-manipulation"
               >
                 Disconnect
               </button>
@@ -471,25 +534,25 @@ export function AdminDevotionArchivesTab({
         </div>
 
         {/* Shared status visible to ALL admins even before connecting Drive in this browser */}
-        <div className="bg-[#FAF8F3] border border-[#E4DDD0] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#3B352E]">
-          <div className="space-y-1">
-            <p className="font-medium text-[#1C1917] flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+        <div className="bg-[#FAF8F3] border border-[#E4DDD0] px-3.5 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-[#3B352E]">
+          <div className="space-y-1 min-w-0 flex-1">
+            <p className="font-medium text-[#1C1917] flex flex-wrap items-center gap-x-3 gap-y-1.5 tabular-nums">
               <span className="inline-flex items-center gap-1 text-[#3F6212]">
-                <CheckCircle2 className="w-3.5 h-3.5" />
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                 {syncCounts.synced} in Drive
               </span>
               <span className="inline-flex items-center gap-1 text-[#7F5E10]">
-                <CloudUpload className="w-3.5 h-3.5" />
+                <CloudUpload className="w-3.5 h-3.5 shrink-0" />
                 {syncCounts.pending} pending
               </span>
               {syncCounts.failed > 0 && (
                 <span className="inline-flex items-center gap-1 text-[#9A3412]">
-                  <AlertCircle className="w-3.5 h-3.5" />
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                   {syncCounts.failed} need retry
                 </span>
               )}
             </p>
-            <p className="text-[11px] text-[#6B6257]">
+            <p className="text-[11px] leading-relaxed text-[#6B6257] break-words">
               {archiveState?.lastSyncedAt
                 ? `Shared archive last synced ${formatArchiveTime(archiveState.lastSyncedAt)}${
                     archiveState.lastConnectedEmail
@@ -504,52 +567,61 @@ export function AdminDevotionArchivesTab({
               href={lastSyncResult?.rootFolderUrl || archiveState?.rootFolderUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-[#D4AF37]/60 bg-white text-[#7F5E10] hover:bg-[#F3EFE6] transition-colors shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 w-full sm:w-auto px-3 py-2 sm:py-1.5 min-h-[42px] sm:min-h-0 text-xs sm:text-[11px] font-medium border border-[#D4AF37]/60 bg-white text-[#7F5E10] hover:bg-[#F3EFE6] transition-colors shrink-0 text-center touch-manipulation"
             >
-              Open Shared Drive Folder
-              <ExternalLink className="w-3 h-3" />
+              <span>Open Shared Drive Folder</span>
+              <ExternalLink className="w-3 h-3 shrink-0" />
             </a>
           )}
         </div>
 
-        {/* Helpful reminder if greatawakeningfellowship@gmail.com isn't in Admin Team yet */}
+        {/* Helpful reminder if greatawakeningfellowship1@gmail.com isn't in Admin Team yet */}
         {!isTargetEmailAdmin && (
-          <div className="bg-[#FAF8F3] border border-[#D4AF37]/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#3B352E]">
-            <p>
+          <div className="bg-[#FAF8F3] border border-[#D4AF37]/50 px-3.5 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-[#3B352E]">
+            <p className="min-w-0 flex-1 leading-relaxed break-words">
               To sign directly into the Admin Desk and upload to{' '}
-              <span className="font-semibold text-[#1C1917]">{TARGET_DEVOTION_DRIVE_EMAIL}</span>,
-              add it under <span className="font-medium">Admin Team</span> first.
+              <span className="font-semibold text-[#1C1917] break-all">
+                {TARGET_DEVOTION_DRIVE_EMAIL}
+              </span>
+              , add it under <span className="font-medium">Admin Team</span> first.
             </p>
             <button
               type="button"
               onClick={onOpenAdminTeam}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#1C1917] text-[#1C1917] bg-white hover:bg-[#F3EFE6] transition-colors cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 w-full sm:w-auto px-3.5 py-2 sm:py-1.5 min-h-[42px] sm:min-h-0 text-xs border border-[#1C1917] text-[#1C1917] bg-white hover:bg-[#F3EFE6] transition-colors cursor-pointer shrink-0 touch-manipulation"
             >
-              <UserPlus className="w-3.5 h-3.5" />
-              Open Admin Team
+              <UserPlus className="w-3.5 h-3.5 shrink-0" />
+              <span>Open Admin Team</span>
             </button>
           </div>
         )}
 
         {!hasDriveToken ? (
-          <div className="pt-2 flex flex-wrap items-center justify-between gap-4 border-t border-[#E4DDD0]">
-            <div className="space-y-1 max-w-2xl">
-              <p className="text-xs text-[#575049]">
-                Sign in with <span className="font-medium text-[#1C1917]">{TARGET_DEVOTION_DRIVE_EMAIL}</span>{' '}
-                to enable automatic Year &amp; Month subfolder creation and upload devotions saved from any device.
+          <div className="pt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-t border-[#E4DDD0]">
+            <div className="space-y-1.5 min-w-0 flex-1 max-w-2xl">
+              <p className="text-xs leading-relaxed text-[#575049] break-words">
+                Connect{' '}
+                <span className="font-medium text-[#1C1917] break-all">
+                  {TARGET_DEVOTION_DRIVE_EMAIL}
+                </span>{' '}
+                once — any pending devotions upload immediately into Year &amp; Month subfolders,
+                and every devotion saved afterward uploads automatically without pressing another
+                button.
               </p>
-              <p className="text-[11px] text-[#7A7063]">
-                For Google account security, browser sessions keep Drive access in memory only — after a full page refresh (~1 hour), one quick click reconnects while every folder link and uploaded status stays permanently shared across all admins.
+              <p className="text-[11px] leading-relaxed text-[#7A7063] break-words">
+                For Google account security, browser sessions keep Drive access in memory only —
+                after a full page refresh (~1 hour), one quick click reconnects while every folder
+                link and uploaded status stays permanently shared across all admins.
               </p>
             </div>
             <button
               type="button"
               disabled={driveConnecting || busyAction}
               onClick={() => void handleConnectDrive()}
-              className="inline-flex items-center gap-2.5 px-4 py-2.5 bg-white border border-[#747775] rounded-[4px] text-[13px] font-medium text-[#1F1F1F] hover:bg-[#F8F9FA] transition-colors cursor-pointer disabled:opacity-60 shrink-0"
+              className="inline-flex items-center justify-center gap-2.5 w-full sm:w-auto px-4 py-2.5 min-h-[44px] bg-white border border-[#747775] rounded-[4px] text-[13px] font-medium text-[#1F1F1F] hover:bg-[#F8F9FA] transition-colors cursor-pointer disabled:opacity-60 shrink-0 touch-manipulation"
             >
               {driveConnecting ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#1F1F1F]" />
+                <Loader2 className="w-4 h-4 animate-spin text-[#1F1F1F] shrink-0" />
               ) : (
                 <svg
                   width="18"
@@ -576,42 +648,43 @@ export function AdminDevotionArchivesTab({
                   />
                 </svg>
               )}
-              Reconnect Google Drive
+              <span>Reconnect Google Drive</span>
             </button>
           </div>
         ) : (
-          <div className="space-y-4 pt-2 border-t border-[#E4DDD0]">
+          <div className="space-y-4 pt-3 border-t border-[#E4DDD0] min-w-0">
             {!driveMatchesTarget && (
-              <div className="bg-[#FAF8F3] border border-[#D4AF37]/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#575049]">
-                <span>
+              <div className="bg-[#FAF8F3] border border-[#D4AF37]/60 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-[#575049]">
+                <span className="min-w-0 leading-relaxed break-words">
                   Currently connected as{' '}
-                  <span className="font-medium text-[#1C1917]">{driveEmail}</span> (not{' '}
-                  {TARGET_DEVOTION_DRIVE_EMAIL}). Uploads will go into the connected account’s Drive.
+                  <span className="font-medium text-[#1C1917] break-all">{driveEmail}</span> (not{' '}
+                  <span className="break-all">{TARGET_DEVOTION_DRIVE_EMAIL}</span>). Uploads will go
+                  into the connected account’s Drive.
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleConnectDrive()}
-                  className="text-xs font-medium text-[#7F5E10] hover:underline cursor-pointer"
+                  className="self-start sm:self-center text-xs font-medium text-[#7F5E10] hover:underline cursor-pointer shrink-0 py-1 touch-manipulation"
                 >
                   Switch Google Account
                 </button>
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-3">
-              {syncCounts.unsynced > 0 && (
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3">
+              {syncCounts.failed > 0 && (
                 <button
                   type="button"
                   disabled={busyAction}
                   onClick={() => void handleAutoUploadPending()}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-medium uppercase tracking-[0.06em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-4 sm:px-5 py-2.5 min-h-[44px] sm:min-h-0 text-xs font-medium uppercase tracking-[0.05em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer disabled:opacity-60 text-center leading-snug touch-manipulation"
                 >
                   {busyAction && syncProgress ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                   ) : (
-                    <CloudUpload className="w-3.5 h-3.5" />
+                    <CloudUpload className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  Auto-Upload Pending ({syncCounts.unsynced})
+                  <span>Retry Failed Uploads ({syncCounts.failed})</span>
                 </button>
               )}
 
@@ -619,14 +692,14 @@ export function AdminDevotionArchivesTab({
                 type="button"
                 disabled={busyAction || devotions.length === 0}
                 onClick={() => void handlePrepareSync()}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-medium uppercase tracking-[0.06em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-4 sm:px-5 py-2.5 min-h-[44px] sm:min-h-0 text-xs font-medium uppercase tracking-[0.05em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer disabled:opacity-60 text-center leading-snug touch-manipulation"
               >
                 {busyAction && !syncProgress ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                 ) : (
-                  <CloudUpload className="w-3.5 h-3.5" />
+                  <CloudUpload className="w-3.5 h-3.5 shrink-0" />
                 )}
-                Check &amp; Sync to Google Drive
+                <span>Check &amp; Sync to Google Drive</span>
               </button>
 
               {(lastSyncResult?.rootFolderUrl || archiveState?.rootFolderUrl) && (
@@ -634,39 +707,51 @@ export function AdminDevotionArchivesTab({
                   href={lastSyncResult?.rootFolderUrl || archiveState?.rootFolderUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs border border-[#D4AF37]/60 text-[#7F5E10] hover:bg-[#FAF8F3] transition-colors"
+                  className="inline-flex items-center justify-center gap-1.5 w-full sm:w-auto px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 text-xs border border-[#D4AF37]/60 text-[#7F5E10] hover:bg-[#FAF8F3] transition-colors text-center touch-manipulation"
                 >
-                  Open Folder in Google Drive
-                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open Folder in Google Drive</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 </a>
               )}
             </div>
-            <p className="text-[11px] text-[#6B6257]">
-              While connected here, every new devotion you save in the <span className="font-medium">Devotions</span> tab auto-uploads straight into its Year &amp; Month subfolder.
+            {syncCounts.pending > 0 && !syncProgress && (
+              <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#7F5E10]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span>
+                  Uploading {syncCounts.pending} pending devotion
+                  {syncCounts.pending === 1 ? '' : 's'} to Google Drive automatically...
+                </span>
+              </p>
+            )}
+            <p className="text-[11px] leading-relaxed text-[#6B6257] break-words">
+              Connected for this session — every devotion placed or saved in the{' '}
+              <span className="font-medium">Devotions</span> tab uploads immediately into its Year
+              &amp; Month subfolder without duplicate files.
             </p>
 
             {/* Live upload progress */}
             {syncProgress && (
-              <div className="bg-[#FAF8F3] border border-[#D9D1C2] px-4 py-3 text-xs text-[#3B352E] flex items-center gap-2.5">
-                <Loader2 className="w-4 h-4 animate-spin text-[#7F5E10] shrink-0" />
-                <span>{syncProgress.text}</span>
+              <div className="bg-[#FAF8F3] border border-[#D9D1C2] px-3.5 sm:px-4 py-3 text-xs text-[#3B352E] flex items-start gap-2.5">
+                <Loader2 className="w-4 h-4 animate-spin text-[#7F5E10] shrink-0 mt-0.5" />
+                <span className="min-w-0 flex-1 leading-relaxed break-words">{syncProgress.text}</span>
               </div>
             )}
 
             {/* Explicit user confirmation before creating folders & uploading docs */}
             {syncPlan && (
-              <div className="bg-[#FAF8F3] border border-[#7F5E10]/50 p-4 space-y-3 text-xs text-[#3B352E]">
-                <p className="font-semibold uppercase tracking-[0.08em] text-[#1C1917]">
-                  Confirm Upload to Google Drive ({driveEmail})
+              <div className="bg-[#FAF8F3] border border-[#7F5E10]/50 p-3.5 sm:p-4 space-y-3 text-xs text-[#3B352E] min-w-0">
+                <p className="font-semibold uppercase tracking-[0.06em] text-[#1C1917] leading-snug break-words">
+                  Confirm Upload to Google Drive{' '}
+                  <span className="normal-case font-medium break-all">({driveEmail})</span>
                 </p>
-                <p className="leading-relaxed">
+                <p className="leading-relaxed break-words">
                   Review what will happen inside{' '}
                   <span className="font-medium text-[#1C1917]">{syncPlan.rootFolderName}</span>.
                   Existing folders and already-uploaded devotions will not be overwritten or
                   duplicated.
                 </p>
 
-                <ul className="space-y-1 pl-4 list-disc text-[#2B2621]">
+                <ul className="space-y-1.5 pl-4 list-disc text-[#2B2621] leading-relaxed break-words">
                   <li>
                     New year folders to create:{' '}
                     <span className="font-medium">
@@ -700,44 +785,44 @@ export function AdminDevotionArchivesTab({
                 syncPlan.monthsToCreate.length === 0 ? (
                   <div className="flex flex-wrap items-center gap-3 pt-1">
                     <span className="inline-flex items-center gap-1.5 text-[#3F6212] font-medium">
-                      <Check className="w-4 h-4" />
-                      Everything is already up to date in Google Drive.
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>Everything is already up to date in Google Drive.</span>
                     </span>
                     {syncPlan.rootFolderId && (
                       <a
                         href={`https://drive.google.com/drive/folders/${syncPlan.rootFolderId}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[#7F5E10] hover:underline"
+                        className="inline-flex items-center gap-1 text-[#7F5E10] hover:underline py-1"
                       >
                         Open Drive Folder
-                        <ExternalLink className="w-3 h-3" />
+                        <ExternalLink className="w-3 h-3 shrink-0" />
                       </a>
                     )}
                     <button
                       type="button"
                       onClick={() => setSyncPlan(null)}
-                      className="text-[#6B6257] hover:text-[#1C1917] cursor-pointer"
+                      className="text-[#6B6257] hover:text-[#1C1917] cursor-pointer py-1 px-2"
                     >
                       Close
                     </button>
                   </div>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 pt-1">
                     <button
                       type="button"
                       disabled={busyAction}
                       onClick={() => void handleConfirmSync()}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium uppercase tracking-[0.06em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 w-full sm:w-auto px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 text-xs font-medium uppercase tracking-[0.06em] bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] cursor-pointer touch-manipulation"
                     >
-                      <Check className="w-3.5 h-3.5" />
-                      Confirm &amp; Upload
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>Confirm &amp; Upload</span>
                     </button>
                     <button
                       type="button"
                       disabled={busyAction}
                       onClick={() => setSyncPlan(null)}
-                      className="px-3 py-2 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer"
+                      className="w-full sm:w-auto px-3 py-2 min-h-[40px] sm:min-h-0 text-xs text-[#575049] hover:text-[#1C1917] cursor-pointer border border-[#D9D1C2] sm:border-0 bg-white sm:bg-transparent touch-manipulation"
                     >
                       Cancel
                     </button>
@@ -747,11 +832,11 @@ export function AdminDevotionArchivesTab({
             )}
 
             {/* Open a new Year folder or Month subfolder directly in Drive */}
-            <div className="pt-3 border-t border-[#E4DDD0] flex flex-wrap items-end gap-3">
-              <div>
+            <div className="pt-3 border-t border-[#E4DDD0] grid grid-cols-2 sm:flex sm:flex-wrap sm:items-end gap-3">
+              <div className="col-span-1">
                 <label
                   htmlFor="drive-new-year"
-                  className="block text-[11px] uppercase tracking-[0.08em] text-[#575049] mb-1"
+                  className="block text-[11px] uppercase tracking-[0.06em] text-[#575049] mb-1"
                 >
                   Open Year Folder
                 </label>
@@ -764,23 +849,23 @@ export function AdminDevotionArchivesTab({
                   onChange={(e) => setNewFolderYear(e.target.value.replace(/[^\d]/g, ''))}
                   placeholder="2027"
                   disabled={busyAction}
-                  className="w-24 bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-1.5 text-xs tabular-nums text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                  className="w-full sm:w-24 min-h-[42px] sm:min-h-0 bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2 sm:py-1.5 text-xs tabular-nums text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
                 />
               </div>
 
-              <div>
+              <div className="col-span-1 min-w-0">
                 <label
                   htmlFor="drive-new-month"
-                  className="block text-[11px] uppercase tracking-[0.08em] text-[#575049] mb-1"
+                  className="block text-[11px] uppercase tracking-[0.06em] text-[#575049] mb-1 truncate"
                 >
-                  Month Subfolder (Optional)
+                  Month (Optional)
                 </label>
                 <select
                   id="drive-new-month"
                   value={newFolderMonth}
                   onChange={(e) => setNewFolderMonth(e.target.value)}
                   disabled={busyAction}
-                  className="bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-1.5 text-xs text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                  className="w-full sm:w-auto min-h-[42px] sm:min-h-0 bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2 sm:py-1.5 text-xs text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
                 >
                   <option value="">Year folder only</option>
                   {MONTH_OPTIONS.map((m) => (
@@ -795,10 +880,10 @@ export function AdminDevotionArchivesTab({
                 type="button"
                 disabled={busyAction}
                 onClick={() => void handleCreateYearOrMonthFolder()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs border border-[#1C1917] text-[#1C1917] bg-white hover:bg-[#F3EFE6] transition-colors cursor-pointer disabled:opacity-60"
+                className="col-span-2 inline-flex items-center justify-center gap-1.5 w-full sm:w-auto px-3.5 py-2 sm:py-1.5 min-h-[44px] sm:min-h-0 text-xs border border-[#1C1917] text-[#1C1917] bg-white hover:bg-[#F3EFE6] transition-colors cursor-pointer disabled:opacity-60 touch-manipulation"
               >
-                <FolderPlus className="w-3.5 h-3.5" />
-                Create in Drive
+                <FolderPlus className="w-3.5 h-3.5 shrink-0" />
+                <span>Create in Drive</span>
               </button>
 
               {createdFolderLink && (
@@ -806,10 +891,10 @@ export function AdminDevotionArchivesTab({
                   href={createdFolderLink.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-[#7F5E10] hover:underline py-1.5"
+                  className="col-span-2 inline-flex items-center gap-1.5 text-xs text-[#7F5E10] hover:underline py-1.5 break-words"
                 >
-                  Open {createdFolderLink.label}
-                  <ExternalLink className="w-3 h-3" />
+                  <span>Open {createdFolderLink.label}</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
                 </a>
               )}
             </div>
@@ -818,25 +903,25 @@ export function AdminDevotionArchivesTab({
       </section>
 
       {/* Year -> Month Cluster View */}
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-display text-lg text-[#1C1917]">
+      <div className="space-y-4 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
+          <h3 className="font-display text-base sm:text-lg text-[#1C1917] leading-snug">
             Yearly &amp; Monthly Devotion Clusters
           </h3>
           {yearClusters.length > 0 && (
-            <div className="flex items-center gap-4 text-xs text-[#575049]">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#575049]">
               <button
                 type="button"
                 onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                className="inline-flex items-center gap-1.5 hover:text-[#1C1917] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 py-1.5 sm:py-0 min-h-[36px] sm:min-h-0 hover:text-[#1C1917] transition-colors cursor-pointer touch-manipulation"
               >
-                <ArrowDownUp className="w-3.5 h-3.5 text-[#7F5E10]" />
-                {sortOrder === 'asc' ? 'Oldest → Newest' : 'Newest → Oldest'}
+                <ArrowDownUp className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />
+                <span>{sortOrder === 'asc' ? 'Oldest → Newest' : 'Newest → Oldest'}</span>
               </button>
               <button
                 type="button"
                 onClick={toggleAllYears}
-                className="hover:text-[#1C1917] transition-colors cursor-pointer"
+                className="py-1.5 sm:py-0 min-h-[36px] sm:min-h-0 hover:text-[#1C1917] transition-colors cursor-pointer touch-manipulation"
               >
                 {allCollapsed ? 'Expand all years' : 'Collapse all years'}
               </button>
@@ -845,7 +930,7 @@ export function AdminDevotionArchivesTab({
         </div>
 
         {yearClusters.length === 0 ? (
-          <div className="bg-white border border-[#D9D1C2] p-10 text-center text-sm text-[#6B6257]">
+          <div className="bg-white border border-[#D9D1C2] p-6 sm:p-10 text-center text-sm leading-relaxed text-[#6B6257]">
             No devotion clusters yet. As soon as you add a devotion in the{' '}
             <span className="font-medium text-[#1C1917]">Devotions</span> tab, its Year folder
             (for example <span className="font-medium">2026 Devotions</span> or{' '}
@@ -853,13 +938,13 @@ export function AdminDevotionArchivesTab({
             here automatically.
           </div>
         ) : (
-          <div className="space-y-5">
+          <div className="space-y-4 sm:space-y-5">
             {yearClusters.map((yearCluster) => {
               const yearExpanded = !collapsedYears[yearCluster.yearKey];
               return (
                 <section
                   key={yearCluster.yearKey}
-                  className="bg-white border border-[#D9D1C2]"
+                  className="bg-white border border-[#D9D1C2] min-w-0"
                 >
                   <button
                     type="button"
@@ -870,41 +955,41 @@ export function AdminDevotionArchivesTab({
                       }))
                     }
                     aria-expanded={yearExpanded}
-                    className="w-full px-5 py-4 bg-[#0B0A08] text-[#FAF5E9] flex flex-wrap items-center justify-between gap-3 text-left cursor-pointer"
+                    className="w-full px-4 sm:px-5 py-3.5 sm:py-4 bg-[#0B0A08] text-[#FAF5E9] flex items-center justify-between gap-3 text-left cursor-pointer touch-manipulation"
                   >
-                    <span className="inline-flex items-center gap-3 min-w-0">
+                    <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                       {yearExpanded ? (
-                        <FolderOpen className="w-5 h-5 text-[#D4AF37] shrink-0" />
+                        <FolderOpen className="w-5 h-5 text-[#D4AF37] shrink-0 mt-0.5 sm:mt-0" />
                       ) : (
-                        <Folder className="w-5 h-5 text-[#D4AF37] shrink-0" />
+                        <Folder className="w-5 h-5 text-[#D4AF37] shrink-0 mt-0.5 sm:mt-0" />
                       )}
-                      <span className="font-display text-lg tracking-[0.04em] truncate">
-                        {yearCluster.yearLabel}
-                      </span>
-                    </span>
-                    <span className="inline-flex items-center gap-3 text-xs text-[#CFC7B6] tabular-nums shrink-0">
-                      <span>
-                        {yearCluster.months.length} month
-                        {yearCluster.months.length === 1 ? '' : 's'} · {yearCluster.totalCount}{' '}
-                        devotion{yearCluster.totalCount === 1 ? '' : 's'} ·{' '}
-                        {yearCluster.readyCount} ready
-                      </span>
-                      {yearExpanded ? (
-                        <ChevronDown className="w-4 h-4 text-[#D4AF37]" />
-                      ) : (
-                        <ChevronRight className="w-4 h-4 text-[#D4AF37]" />
-                      )}
-                    </span>
+                      <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-3">
+                        <span className="font-display text-base sm:text-lg tracking-[0.03em] leading-snug break-words">
+                          {yearCluster.yearLabel}
+                        </span>
+                        <span className="text-[11px] sm:text-xs text-[#CFC7B6] tabular-nums shrink-0">
+                          {yearCluster.months.length} month
+                          {yearCluster.months.length === 1 ? '' : 's'} · {yearCluster.totalCount}{' '}
+                          devotion{yearCluster.totalCount === 1 ? '' : 's'} ·{' '}
+                          {yearCluster.readyCount} ready
+                        </span>
+                      </div>
+                    </div>
+                    {yearExpanded ? (
+                      <ChevronDown className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                    )}
                   </button>
 
                   {yearExpanded && (
-                    <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="p-3 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
                       {yearCluster.months.map((monthFolder) => {
                         const monthExpanded = !collapsedMonths[monthFolder.monthKey];
                         return (
                           <div
                             key={monthFolder.monthKey}
-                            className="border border-[#D9D1C2] bg-[#FAF8F3]"
+                            className="border border-[#D9D1C2] bg-[#FAF8F3] min-w-0"
                           >
                             <button
                               type="button"
@@ -915,15 +1000,15 @@ export function AdminDevotionArchivesTab({
                                 }))
                               }
                               aria-expanded={monthExpanded}
-                              className="w-full px-4 py-3 bg-[#F3EFE6] hover:bg-[#ECE6D9] transition-colors flex items-center justify-between gap-2 text-left cursor-pointer"
+                              className="w-full px-3.5 sm:px-4 py-3 min-h-[44px] bg-[#F3EFE6] hover:bg-[#ECE6D9] transition-colors flex items-center justify-between gap-2 text-left cursor-pointer touch-manipulation"
                             >
-                              <span className="inline-flex items-center gap-2 min-w-0">
+                              <span className="inline-flex items-center gap-2 min-w-0 flex-1">
                                 {monthExpanded ? (
                                   <FolderOpen className="w-4 h-4 text-[#7F5E10] shrink-0" />
                                 ) : (
                                   <Folder className="w-4 h-4 text-[#7F5E10] shrink-0" />
                                 )}
-                                <span className="text-sm font-semibold tracking-[0.03em] text-[#1C1917] truncate">
+                                <span className="text-sm font-semibold tracking-[0.02em] text-[#1C1917] truncate">
                                   {monthFolder.monthLabel}
                                 </span>
                               </span>
@@ -942,14 +1027,17 @@ export function AdminDevotionArchivesTab({
                                 {monthFolder.items.map((item) => {
                                   const edition = editionMap[item.id];
                                   return (
-                                    <li key={item.id} className="px-4 py-3 hover:bg-white transition-colors space-y-1.5">
+                                    <li
+                                      key={item.id}
+                                      className="px-3.5 sm:px-4 py-3 hover:bg-white transition-colors space-y-1.5 min-w-0"
+                                    >
                                       <button
                                         type="button"
                                         onClick={() => onOpenDevotion(item.id)}
-                                        className="w-full text-left cursor-pointer space-y-1"
+                                        className="w-full text-left cursor-pointer space-y-1 min-w-0 touch-manipulation"
                                       >
-                                        <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.07em]">
-                                          <span className="text-[#7F5E10] truncate">
+                                        <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.06em] min-w-0">
+                                          <span className="text-[#7F5E10] truncate min-w-0 flex-1">
                                             {item.seriesLabel || item.scriptureRef}
                                           </span>
                                           <span
@@ -962,20 +1050,20 @@ export function AdminDevotionArchivesTab({
                                             {item.status === 'ready' ? 'Ready' : 'Draft'}
                                           </span>
                                         </div>
-                                        <p className="font-display text-sm text-[#1C1917] leading-snug">
+                                        <p className="font-display text-sm text-[#1C1917] leading-snug break-words">
                                           {item.title}
                                         </p>
-                                        <p className="text-[11px] text-[#6B6257] tabular-nums">
+                                        <p className="text-[11px] text-[#6B6257] tabular-nums leading-relaxed break-words">
                                           {item.devotionDate} · {item.author}
                                         </p>
                                         {edition && (
-                                          <p className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.07em] text-[#7F5E10]">
+                                          <p className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.06em] text-[#7F5E10]">
                                             <GitCompare className="w-3 h-3 shrink-0" />
                                             Edition {edition.editionNumber} of {edition.groupSize}
                                           </p>
                                         )}
                                       </button>
-                                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[10px] uppercase tracking-[0.07em]">
+                                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[10px] uppercase tracking-[0.06em]">
                                         {item.driveSyncStatus === 'synced' && item.driveFileId ? (
                                           <>
                                             <span className="inline-flex items-center gap-1 text-[#3F6212]">
@@ -987,10 +1075,10 @@ export function AdminDevotionArchivesTab({
                                                 href={item.driveDocUrl}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="inline-flex items-center gap-1 text-[#7F5E10] hover:underline"
+                                                className="inline-flex items-center gap-1 text-[#7F5E10] hover:underline py-1"
                                               >
                                                 Open Doc
-                                                <ExternalLink className="w-2.5 h-2.5" />
+                                                <ExternalLink className="w-2.5 h-2.5 shrink-0" />
                                               </a>
                                             )}
                                           </>

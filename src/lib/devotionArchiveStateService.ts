@@ -43,15 +43,23 @@ function normalizeFolderUrl(raw: string): string {
   return DRIVE_FOLDER_URL_PATTERN.test(trimmed) ? trimmed : '';
 }
 
+const LEGACY_DRIVE_EMAIL_TYPO = 'greatawakeningfellowship@gmail.com';
+
+function normalizeTargetDriveEmail(raw: unknown): string {
+  if (typeof raw !== 'string') return TARGET_DEVOTION_DRIVE_EMAIL;
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned || cleaned === LEGACY_DRIVE_EMAIL_TYPO) {
+    return TARGET_DEVOTION_DRIVE_EMAIL;
+  }
+  return cleaned;
+}
+
 function mapArchiveState(data: Record<string, unknown>): DevotionArchiveStateRecord {
   return {
     rootFolderId: typeof data.rootFolderId === 'string' ? data.rootFolderId : '',
     rootFolderName: typeof data.rootFolderName === 'string' ? data.rootFolderName : '',
     rootFolderUrl: typeof data.rootFolderUrl === 'string' ? data.rootFolderUrl : '',
-    targetDriveEmail:
-      typeof data.targetDriveEmail === 'string'
-        ? data.targetDriveEmail
-        : TARGET_DEVOTION_DRIVE_EMAIL,
+    targetDriveEmail: normalizeTargetDriveEmail(data.targetDriveEmail),
     lastConnectedEmail:
       typeof data.lastConnectedEmail === 'string' ? data.lastConnectedEmail : '',
     lastConnectedBy: typeof data.lastConnectedBy === 'string' ? data.lastConnectedBy : '',
@@ -146,7 +154,7 @@ export async function saveDevotionArchiveState(
     rootFolderName,
     rootFolderUrl,
     targetDriveEmail: clampString(
-      (input.targetDriveEmail ?? base?.targetDriveEmail ?? TARGET_DEVOTION_DRIVE_EMAIL).toLowerCase(),
+      normalizeTargetDriveEmail(input.targetDriveEmail ?? base?.targetDriveEmail),
       ARCHIVE_STATE_LIMITS.EMAIL_MAX
     ),
     lastConnectedEmail: clampString(

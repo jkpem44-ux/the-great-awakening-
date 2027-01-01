@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Archive,
@@ -32,12 +32,16 @@ import {
 import {
   auth,
   clearDriveAccessToken,
+  DRIVE_TOKEN_CHANGED_EVENT,
   FIREBASE_CONSOLE_DB_URL,
+  getDriveAccessToken,
+  getDriveTokenEmail,
   PRIMARY_OWNER_EMAIL,
 } from '../lib/firebase';
 import { ANDROID_APK_DOWNLOAD_URL } from '../data/appAccess';
 import { formatFriendlyFirestoreError, isQuotaExceededError } from '../lib/firestoreErrors';
 import {
+  isNativeAndroidApp,
   loadMemberProfile,
   resendMemberVerificationEmail,
   saveMemberProfile,
@@ -80,6 +84,11 @@ import {
   subscribeDevotionArchiveState,
   type DevotionArchiveStateRecord,
 } from '../lib/devotionArchiveStateService';
+import {
+  DriveAuthExpiredError,
+  syncPendingDevotionsToDrive,
+} from '../lib/driveDevotionsSync';
+import { buildThemeEditionMap } from '../utils/devotionMatching';
 import { AdminPrayerRequestsTab } from './AdminPrayerRequestsTab';
 import { AdminDevotionsTab } from './AdminDevotionsTab';
 import { AdminDevotionArchivesTab } from './AdminDevotionArchivesTab';
@@ -158,6 +167,17 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [, setVerifyTick] = useState(0);
   const [apkLinkCopied, setApkLinkCopied] = useState(false);
+  const [hasDriveToken, setHasDriveToken] = useState<boolean>(() => Boolean(getDriveAccessToken()));
+  const bgDriveSyncingRef = useRef(false);
+
+  useEffect(() => {
+    const syncDriveToken = () => {
+      setHasDriveToken(Boolean(getDriveAccessToken()));
+    };
+    syncDriveToken();
+    window.addEventListener(DRIVE_TOKEN_CHANGED_EVENT, syncDriveToken);
+    return () => window.removeEventListener(DRIVE_TOKEN_CHANGED_EVENT, syncDriveToken);
+  }, []);
 
   // Sync Firebase Auth readiness
   useEffect(() => {
@@ -277,6 +297,54 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
       unsubArchive();
     };
   }, [open, authReady, user, isAdmin]);
+
+  // Automatically upload pending devotions (e.g. newly arrived from another admin or saved before connecting)
+  // whenever Drive is connected in this session — without requiring a manual Auto-Upload button press.
+  useEffect(() => {
+    if (!open || !authReady || !user || !isAdmin || !hasDriveToken || isNativeAndroidApp()) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return;
+    }
+    if (bgDriveSyncingRef.current) {
+      return;
+    }
+    const pendingItems = devotions.filter(
+      (d) =>
+        !(d.driveSyncStatus === 'synced' && d.driveFileId) &&
+        d.driveSyncStatus !== 'failed'
+    );
+    if (pendingItems.length === 0) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const token = getDriveAccessToken();
+      if (!token || bgDriveSyncingRef.current) return;
+      bgDriveSyncingRef.current = true;
+      const editionMap = buildThemeEditionMap(devotions);
+      void syncPendingDevotionsToDrive({
+        token,
+        devotions: pendingItems,
+        editionMap,
+        driveEmail: getDriveTokenEmail(),
+        callerEmail: user.email || '',
+        sharedArchiveState: archiveState,
+        onlyPendingWithoutErrors: true,
+      })
+        .catch((err) => {
+          if (err instanceof DriveAuthExpiredError) {
+            clearDriveAccessToken();
+          }
+        })
+        .finally(() => {
+          bgDriveSyncingRef.current = false;
+        });
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [open, authReady, user, isAdmin, hasDriveToken, devotions, archiveState]);
 
   // Load personal profile for signed-in non-admin member
   useEffect(() => {
@@ -776,15 +844,15 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
           </header>
 
           {/* Scrollable Active Section Content */}
-          <div className="flex-1 overflow-y-auto pb-24 lg:pb-8">
-            <div className="max-w-6xl mx-auto">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden pb-24 lg:pb-8">
+            <div className="max-w-6xl mx-auto w-full min-w-0">
               {/* Alerts */}
               {(error || notice) && (
-                <div className="px-4 sm:px-7 pt-4">
+                <div className="px-3.5 sm:px-7 pt-4">
                   {error && (
                     <div
                       role="alert"
-                      className="border border-[#9A3412]/35 bg-[#FFF7ED] px-4 py-3 text-sm text-[#7C2D12]"
+                      className="border border-[#9A3412]/35 bg-[#FFF7ED] px-3.5 sm:px-4 py-3 text-xs sm:text-sm leading-relaxed text-[#7C2D12] break-words"
                     >
                       <p>{error}</p>
                       {isQuotaError && (
@@ -802,10 +870,10 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
                   {!error && notice && (
                     <div
                       role="status"
-                      className="border border-[#3F6212]/30 bg-[#ECFCCB]/60 px-4 py-2.5 text-sm text-[#365314] flex items-center gap-2"
+                      className="border border-[#3F6212]/30 bg-[#ECFCCB]/60 px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm leading-relaxed text-[#365314] flex items-start gap-2 break-words"
                     >
-                      <Check className="w-4 h-4 shrink-0" />
-                      <span>{notice}</span>
+                      <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span className="min-w-0 flex-1">{notice}</span>
                     </div>
                   )}
                 </div>

@@ -1,11 +1,15 @@
 import { Capacitor } from '@capacitor/core';
-import { initializeApp } from 'firebase/app';
+import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
   indexedDBLocalPersistence,
   initializeAuth,
+  inMemoryPersistence,
   onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type Auth,
 } from 'firebase/auth';
 import {
   doc,
@@ -75,7 +79,8 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Least-privilege Google Drive scope — allows creating/managing only folders & files created by this app.
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
-export const TARGET_DEVOTION_DRIVE_EMAIL = 'greatawakeningfellowship@gmail.com';
+export const TARGET_DEVOTION_DRIVE_EMAIL = 'greatawakeningfellowship1@gmail.com';
+export const DRIVE_TOKEN_CHANGED_EVENT = 'ga-drive-token-changed';
 
 export const driveGoogleProvider = new GoogleAuthProvider();
 for (const scope of DRIVE_SCOPES) {
@@ -86,6 +91,26 @@ driveGoogleProvider.setCustomParameters({
   login_hint: TARGET_DEVOTION_DRIVE_EMAIL,
 });
 
+// Ephemeral secondary Firebase Auth instance (in-memory only) dedicated solely to Google Drive
+// OAuth popups so connecting the shared fellowship Drive account NEVER switches or logs out
+// the currently signed-in Admin Desk user on primary `auth`.
+const DRIVE_HELPER_APP_NAME = 'ga-drive-oauth-helper';
+let cachedDriveAuthInstance: Auth | null = null;
+
+function getDriveAuthInstance(): Auth {
+  if (cachedDriveAuthInstance) return cachedDriveAuthInstance;
+  const existingApp = getApps().find((app) => app.name === DRIVE_HELPER_APP_NAME);
+  const driveApp: FirebaseApp = existingApp ?? initializeApp(firebaseConfig, DRIVE_HELPER_APP_NAME);
+  try {
+    cachedDriveAuthInstance = initializeAuth(driveApp, {
+      persistence: inMemoryPersistence,
+    });
+  } catch {
+    cachedDriveAuthInstance = getAuth(driveApp);
+  }
+  return cachedDriveAuthInstance;
+}
+
 // In-memory Drive access token cache ONLY (never stored in localStorage or sessionStorage).
 // Google OAuth access tokens typically live 60 minutes; we treat them as stale after 55 minutes
 // so admins get a clean prompt before an upload starts instead of failing mid-batch.
@@ -94,10 +119,17 @@ let cachedDriveAccessToken: string | null = null;
 let cachedDriveEmail: string | null = null;
 let cachedDriveExpiresAt = 0;
 
+function notifyDriveTokenChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DRIVE_TOKEN_CHANGED_EVENT));
+  }
+}
+
 export function setDriveAccessToken(token: string | null, email: string | null): void {
   cachedDriveAccessToken = token;
   cachedDriveEmail = email ? email.trim().toLowerCase() : null;
   cachedDriveExpiresAt = token ? Date.now() + DRIVE_TOKEN_LIFETIME_MS : 0;
+  notifyDriveTokenChanged();
 }
 
 export function getDriveAccessToken(): string | null {
@@ -106,6 +138,7 @@ export function getDriveAccessToken(): string | null {
     cachedDriveAccessToken = null;
     cachedDriveEmail = null;
     cachedDriveExpiresAt = 0;
+    notifyDriveTokenChanged();
     return null;
   }
   return cachedDriveAccessToken;
@@ -125,9 +158,32 @@ export function isDriveTokenConnected(): boolean {
 }
 
 export function clearDriveAccessToken(): void {
+  if (!cachedDriveAccessToken && !cachedDriveEmail && cachedDriveExpiresAt === 0) {
+    return;
+  }
   cachedDriveAccessToken = null;
   cachedDriveEmail = null;
   cachedDriveExpiresAt = 0;
+  notifyDriveTokenChanged();
+}
+
+export async function connectGoogleDriveSession(): Promise<{
+  token: string;
+  email: string | null;
+}> {
+  const driveAuth = getDriveAuthInstance();
+  const result = await signInWithPopup(driveAuth, driveGoogleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  const token = credential?.accessToken ?? null;
+  const signedEmail = result.user.email?.trim().toLowerCase() ?? null;
+  await signOut(driveAuth).catch(() => {
+    // Ephemeral OAuth token already extracted; keep helper auth signed out
+  });
+  if (!token) {
+    throw new Error('Google did not return a Drive access token. Please try again and ensure Drive permission is checked.');
+  }
+  setDriveAccessToken(token, signedEmail);
+  return { token, email: signedEmail };
 }
 
 onAuthStateChanged(auth, (currentUser) => {

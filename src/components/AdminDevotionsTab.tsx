@@ -34,12 +34,19 @@ import {
   type DevotionRecord,
   type DevotionStatus,
 } from '../lib/devotionsService';
-import type { DevotionArchiveStateRecord } from '../lib/devotionArchiveStateService';
+import {
+  saveDevotionArchiveState,
+  type DevotionArchiveStateRecord,
+} from '../lib/devotionArchiveStateService';
 import {
   clearDriveAccessToken,
+  connectGoogleDriveSession,
+  DRIVE_TOKEN_CHANGED_EVENT,
   getDriveAccessToken,
   getDriveTokenEmail,
+  TARGET_DEVOTION_DRIVE_EMAIL,
 } from '../lib/firebase';
+import { isNativeAndroidApp } from '../lib/memberSyncService';
 import {
   autoUploadSingleDevotionToDrive,
   DriveAuthExpiredError,
@@ -128,7 +135,18 @@ export function AdminDevotionsTab({
 }: AdminDevotionsTabProps) {
   const [selectedId, setSelectedId] = useState<string>('new');
   const lastLoadedIdRef = useRef<string | null>(null);
+  const drivePromptDeclinedRef = useRef(false);
   const [driveUploadingId, setDriveUploadingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onDriveTokenChange = () => {
+      if (getDriveAccessToken()) {
+        drivePromptDeclinedRef.current = false;
+      }
+    };
+    window.addEventListener(DRIVE_TOKEN_CHANGED_EVENT, onDriveTokenChange);
+    return () => window.removeEventListener(DRIVE_TOKEN_CHANGED_EVENT, onDriveTokenChange);
+  }, []);
 
   useEffect(() => {
     if (externalSelectId) {
@@ -539,72 +557,132 @@ export function AdminDevotionsTab({
     setBusyAction(true);
     onError(null);
     onNotice(null);
-    try {
-      if (selectedId === 'new') {
-        const newId = await createDevotionAdmin(payload, callerEmail);
-        lastLoadedIdRef.current = newId;
-        setSelectedId(newId);
-        setIgnoredDuplicate(null);
-        await onRefresh();
 
-        const baseNotice =
+    try {
+      // Connect Google Drive BEFORE any async Firestore calls so mobile/desktop browsers
+      // still treat the OAuth popup as a direct response to clicking Save.
+      let driveToken = getDriveAccessToken();
+      if (
+        !driveToken &&
+        !isNativeAndroidApp() &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        !drivePromptDeclinedRef.current
+      ) {
+        try {
+          const conn = await connectGoogleDriveSession();
+          driveToken = conn.token;
+          drivePromptDeclinedRef.current = false;
+          void saveDevotionArchiveState(
+            {
+              targetDriveEmail: TARGET_DEVOTION_DRIVE_EMAIL,
+              lastConnectedEmail: conn.email || '',
+              lastConnectedBy: callerEmail,
+            },
+            archiveState
+          ).catch(() => {});
+        } catch (connectErr) {
+          const code =
+            typeof connectErr === 'object' && connectErr !== null && 'code' in connectErr
+              ? String((connectErr as { code?: unknown }).code)
+              : '';
+          if (
+            code === 'auth/popup-closed-by-user' ||
+            code === 'auth/cancelled-popup-request' ||
+            code === 'auth/popup-blocked'
+          ) {
+            drivePromptDeclinedRef.current = true;
+          }
+          // Still proceed to save safely to Firestore even if user skipped Drive sign-in
+        }
+      }
+
+      const wasEdit = selectedId !== 'new';
+      const existingBeforeSave = wasEdit
+        ? devotions.find((d) => d.id === selectedId) ?? null
+        : null;
+
+      let targetId: string;
+      let baseNotice: string;
+
+      if (!wasEdit) {
+        targetId = await createDevotionAdmin(payload, callerEmail);
+        lastLoadedIdRef.current = targetId;
+        setSelectedId(targetId);
+        baseNotice =
           screened.status === 'same_theme_variant'
             ? 'New edition saved privately — kept separate from existing same-theme devotion(s).'
             : 'Devotion saved privately for admins.';
+      } else {
+        targetId = selectedId;
+        await updateDevotionAdmin(targetId, payload);
+        baseNotice = 'Devotion updated.';
+      }
 
-        const driveToken = getDriveAccessToken();
-        if (driveToken) {
-          setDriveUploadingId(newId);
-          try {
-            const syntheticRecord: DevotionRecord = {
-              id: newId,
-              ...payload,
-              createdBy: callerEmail.trim().toLowerCase(),
-              createdAt: null,
-              updatedAt: null,
-              driveSyncStatus: 'pending',
-            };
-            const driveRes = await autoUploadSingleDevotionToDrive({
-              token: driveToken,
-              devotion: syntheticRecord,
-              edition: editionMap[newId],
-              driveEmail: getDriveTokenEmail(),
-              callerEmail,
-              sharedArchiveState: archiveState,
-            });
-            if (driveRes.status === 'uploaded') {
-              onNotice(`${baseNotice} Auto-uploaded to Google Drive (${driveRes.folderPath}).`);
-            } else if (driveRes.status === 'already_exists') {
-              onNotice(`${baseNotice} Already present in Google Drive (${driveRes.folderPath}) — no duplicate created.`);
-            } else {
-              onNotice(baseNotice);
-            }
-          } catch (driveErr) {
-            if (driveErr instanceof DriveAuthExpiredError) {
-              clearDriveAccessToken();
-              onNotice(
-                `${baseNotice} Marked "Pending Drive" — reconnect Google Drive in the Archives tab to auto-upload it.`
-              );
-            } else {
-              onNotice(
-                `${baseNotice} Marked "Pending Drive" (Drive upload will retry from Archives: ${
-                  driveErr instanceof Error ? driveErr.message : 'upload error'
-                })`
-              );
-            }
-          } finally {
-            setDriveUploadingId(null);
+      setIgnoredDuplicate(null);
+      await onRefresh();
+
+      const activeDriveToken = driveToken || getDriveAccessToken();
+      if (activeDriveToken) {
+        setDriveUploadingId(targetId);
+        try {
+          const recordForDrive: DevotionRecord = {
+            id: targetId,
+            ...payload,
+            createdBy: existingBeforeSave?.createdBy || callerEmail.trim().toLowerCase(),
+            createdAt: existingBeforeSave?.createdAt ?? null,
+            updatedAt: null,
+            driveSyncStatus: existingBeforeSave?.driveSyncStatus ?? 'pending',
+            driveFileId: existingBeforeSave?.driveFileId,
+            driveFolderId: existingBeforeSave?.driveFolderId,
+            driveFolderPath: existingBeforeSave?.driveFolderPath,
+            driveDocUrl: existingBeforeSave?.driveDocUrl,
+          };
+          const driveRes = await autoUploadSingleDevotionToDrive({
+            token: activeDriveToken,
+            devotion: recordForDrive,
+            edition: editionMap[targetId],
+            driveEmail: getDriveTokenEmail(),
+            callerEmail,
+            sharedArchiveState: archiveState,
+            updateContentIfSynced: wasEdit && Boolean(existingBeforeSave?.driveFileId),
+          });
+          await onRefresh().catch(() => {});
+          if (driveRes.status === 'uploaded') {
+            onNotice(
+              `${baseNotice} ${
+                wasEdit && existingBeforeSave?.driveFileId
+                  ? 'Updated in Google Drive'
+                  : 'Uploaded immediately to Google Drive'
+              } (${driveRes.folderPath}).`
+            );
+          } else if (driveRes.status === 'already_exists') {
+            onNotice(
+              `${baseNotice} Already present in Google Drive (${driveRes.folderPath}) — no duplicate created.`
+            );
+          } else {
+            onNotice(baseNotice);
           }
-        } else {
-          onNotice(
-            `${baseNotice} Marked "Pending Drive" — it will auto-upload into its Year & Month subfolder as soon as an admin connects Google Drive in Archives.`
-          );
+        } catch (driveErr) {
+          if (driveErr instanceof DriveAuthExpiredError) {
+            clearDriveAccessToken();
+            onNotice(
+              `${baseNotice} Marked "Pending Drive" — your Google Drive session expired, reconnect in Archives to sync it automatically.`
+            );
+          } else {
+            onNotice(
+              `${baseNotice} Saved safely, but Google Drive upload failed: ${
+                driveErr instanceof Error ? driveErr.message : 'upload error'
+              }`
+            );
+          }
+        } finally {
+          setDriveUploadingId(null);
         }
       } else {
-        await updateDevotionAdmin(selectedId, payload);
-        await onRefresh();
-        setIgnoredDuplicate(null);
-        onNotice('Devotion updated.');
+        onNotice(
+          `${baseNotice} Saved as "Pending Drive" — it will upload into its Year & Month subfolder automatically once Google Drive is connected.`
+        );
       }
     } catch (err) {
       onError(formatFriendlyFirestoreError(err));
@@ -614,16 +692,29 @@ export function AdminDevotionsTab({
   };
 
   const handleUploadExistingToDrive = async (record: DevotionRecord) => {
-    const driveToken = getDriveAccessToken();
-    if (!driveToken) {
-      onError('Connect Google Drive in the Archives tab first, then try again.');
-      return;
-    }
     setBusyAction(true);
     setDriveUploadingId(record.id);
     onError(null);
     onNotice(null);
     try {
+      let driveToken = getDriveAccessToken();
+      if (!driveToken) {
+        if (isNativeAndroidApp()) {
+          onError('Open the Admin Desk in Chrome or your web browser to connect Google Drive.');
+          return;
+        }
+        const conn = await connectGoogleDriveSession();
+        driveToken = conn.token;
+        void saveDevotionArchiveState(
+          {
+            targetDriveEmail: TARGET_DEVOTION_DRIVE_EMAIL,
+            lastConnectedEmail: conn.email || '',
+            lastConnectedBy: callerEmail,
+          },
+          archiveState
+        ).catch(() => {});
+      }
+
       const res = await autoUploadSingleDevotionToDrive({
         token: driveToken,
         devotion: record,

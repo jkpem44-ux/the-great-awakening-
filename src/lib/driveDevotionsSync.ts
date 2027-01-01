@@ -20,16 +20,43 @@ const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const DOC_MIME = 'application/vnd.google-apps.document';
 export const ROOT_DRIVE_FOLDER_NAME = 'The Great Awakening Devotions';
 
-const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
-const MAX_DRIVE_RETRIES = 2;
+const RETRYABLE_STATUSES = new Set([409, 429, 500, 502, 503, 504]);
+const RATE_LIMIT_403_REASONS = new Set([
+  'ratelimitexceeded',
+  'userratelimitexceeded',
+  'sharingratelimitexceeded',
+  'concurrentlimitexceeded',
+  'dailylimitexceeded',
+]);
+const AUTH_403_REASONS = new Set([
+  'insufficientpermissions',
+  'insufficientfilepermissions',
+  'insufficientscopes',
+  'autherror',
+]);
+const MAX_DRIVE_RETRIES = 4;
+const BATCH_UPLOAD_PACING_MS = 320;
 
-// Module-level mutex prevents concurrent/double uploads of the same devotion ID.
-const inFlightUploads = new Set<string>();
+// Module-level Promise mutexes prevent concurrent/double uploads or duplicate folder creation.
+const inFlightUploadPromises = new Map<string, Promise<SingleDriveUploadResult>>();
+const inFlightFolderPromises = new Map<string, Promise<string>>();
 
 export class DriveAuthExpiredError extends Error {
-  constructor() {
-    super('Your Google Drive session expired. Please reconnect with Google and try again.');
+  constructor(
+    message = 'Your Google Drive session expired. Please reconnect with Google and try again.'
+  ) {
+    super(message);
     this.name = 'DriveAuthExpiredError';
+  }
+}
+
+export class DriveConversionError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'DriveConversionError';
+    this.status = status;
   }
 }
 
@@ -80,12 +107,41 @@ interface DriveFileEntry {
   appProperties?: Record<string, string>;
 }
 
+/**
+ * Strips invisible ASCII control characters and unpaired UTF-16 surrogates
+ * (common when copy-pasting from WhatsApp/Word/PDFs) so Google Docs HTML
+ * conversion never rejects a devotion with HTTP 400 or 500.
+ */
+function sanitizeForDrive(value: string): string {
+  const withoutControls = value
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFE\uFFFF]/g, '');
+
+  let clean = '';
+  for (let i = 0; i < withoutControls.length; i++) {
+    const code = withoutControls.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < withoutControls.length ? withoutControls.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        clean += withoutControls[i] + withoutControls[i + 1];
+        i += 1;
+      }
+      // Drop lone high surrogate
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      // Drop lone low surrogate
+    } else {
+      clean += withoutControls[i];
+    }
+  }
+  return clean;
+}
+
 function escapeDriveQueryValue(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  return sanitizeForDrive(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
 function escapeHtml(value: string): string {
-  return value
+  return sanitizeForDrive(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -94,7 +150,7 @@ function escapeHtml(value: string): string {
 }
 
 function sanitizeFileSegment(value: string): string {
-  return value
+  return sanitizeForDrive(value)
     .replace(/[\\/:*?"<>|]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -115,7 +171,11 @@ function buildFolderUrl(folderId: string): string {
 }
 
 function resolveItemFolderPath(yearLabel: string, monthLabel: string): string {
-  return `${ROOT_DRIVE_FOLDER_NAME} / ${yearLabel} / ${monthLabel}`;
+  return `${ROOT_DRIVE_FOLDER_NAME} / ${yearLabel} / ${monthLabel}`.slice(0, 300);
+}
+
+function safeDevotionAppPropId(devotionId: string): string {
+  return sanitizeForDrive(devotionId).trim().slice(0, 100);
 }
 
 export function buildDriveDocFileName(
@@ -129,12 +189,15 @@ export function buildDriveDocFileName(
   const titlePart = sanitizeFileSegment(devotion.title || 'Untitled Devotion');
   const authorPart = sanitizeFileSegment(devotion.author || '');
   const editionPart = edition ? ` [Ed. ${edition.editionNumber}]` : '';
-  return [datePart, titlePart, authorPart].filter(Boolean).join(' — ') + editionPart;
+  const combined =
+    [datePart, titlePart, authorPart].filter(Boolean).join(' — ') + editionPart;
+  const trimmed = combined.trim() || 'Untitled Devotion';
+  return trimmed.slice(0, 180).trim();
 }
 
 export function buildDevotionDocHtml(devotion: DevotionRecord): string {
-  const sections = parseDevotionSections(devotion.body);
-  const studyRefs = splitFurtherStudyList(devotion.furtherStudy);
+  const sections = parseDevotionSections(sanitizeForDrive(devotion.body));
+  const studyRefs = splitFurtherStudyList(sanitizeForDrive(devotion.furtherStudy));
 
   const sectionHtml = sections
     .map((sec) => {
@@ -187,6 +250,50 @@ export function buildDevotionDocHtml(devotion: DevotionRecord): string {
 </html>`;
 }
 
+function buildSimpleFallbackHtml(devotion: DevotionRecord): string {
+  const safeBody = sanitizeForDrive(devotion.body).slice(0, 450000);
+  const paragraphs = safeBody
+    .split(/\n{2,}/)
+    .map((p) => `<p>${escapeHtml(p.trim()).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>` +
+    `<h1>${escapeHtml(devotion.title)}</h1>` +
+    `<p><strong>Date:</strong> ${escapeHtml(devotion.devotionDate)} | <strong>Scripture:</strong> ${escapeHtml(devotion.scriptureRef)} | <strong>Preacher:</strong> ${escapeHtml(devotion.author)}</p>` +
+    (devotion.scriptureQuote.trim()
+      ? `<p><em>"${escapeHtml(devotion.scriptureQuote)}"</em></p>`
+      : '') +
+    paragraphs +
+    (devotion.furtherStudy.trim()
+      ? `<h2>Further Study</h2><p>${escapeHtml(devotion.furtherStudy).replace(/\n/g, '<br>')}</p>`
+      : '') +
+    (devotion.prayerPoint.trim()
+      ? `<h2>Closing Prayer</h2><p>${escapeHtml(devotion.prayerPoint).replace(/\n/g, '<br>')}</p>`
+      : '') +
+    `</body></html>`;
+}
+
+function parseDriveErrorInfo(rawBody: string): { reason: string; message: string } {
+  if (!rawBody) return { reason: '', message: '' };
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      error?: {
+        message?: string;
+        errors?: Array<{ reason?: string; message?: string }>;
+      };
+    };
+    const reason = (parsed.error?.errors?.[0]?.reason ?? '').trim().toLowerCase();
+    const message = (
+      parsed.error?.errors?.[0]?.message ||
+      parsed.error?.message ||
+      rawBody
+    ).trim();
+    return { reason, message };
+  } catch {
+    return { reason: '', message: rawBody.trim() };
+  }
+}
+
 async function driveFetchJson<T>(url: string, token: string, init?: RequestInit): Promise<T> {
   let attempt = 0;
 
@@ -203,7 +310,7 @@ async function driveFetchJson<T>(url: string, token: string, init?: RequestInit)
     } catch (networkErr) {
       if (attempt < MAX_DRIVE_RETRIES) {
         attempt += 1;
-        await delay(500 * attempt);
+        await delay(750 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 300));
         continue;
       }
       throw new Error(
@@ -217,17 +324,66 @@ async function driveFetchJson<T>(url: string, token: string, init?: RequestInit)
       throw new DriveAuthExpiredError();
     }
 
-    if (RETRYABLE_STATUSES.has(res.status) && attempt < MAX_DRIVE_RETRIES) {
-      attempt += 1;
-      await delay(600 * attempt);
-      continue;
+    if (RETRYABLE_STATUSES.has(res.status)) {
+      if (attempt < MAX_DRIVE_RETRIES) {
+        attempt += 1;
+        await delay(850 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 350));
+        continue;
+      }
     }
 
     if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(
-        `Google Drive request failed (${res.status}). ${text ? text.slice(0, 180) : 'Please try again.'}`
-      );
+      const rawText = await res.text().catch(() => '');
+      const { reason, message } = parseDriveErrorInfo(rawText);
+      const lowerMsg = message.toLowerCase();
+
+      if (res.status === 403) {
+        if (
+          RATE_LIMIT_403_REASONS.has(reason) ||
+          lowerMsg.includes('rate limit') ||
+          lowerMsg.includes('too many requests')
+        ) {
+          if (attempt < MAX_DRIVE_RETRIES) {
+            attempt += 1;
+            await delay(950 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 400));
+            continue;
+          }
+          throw new Error(
+            'Google Drive temporarily slowed uploads because several files ran together. Retry safely — already uploaded devotions will be skipped.'
+          );
+        }
+
+        if (
+          AUTH_403_REASONS.has(reason) ||
+          lowerMsg.includes('insufficient authentication scopes') ||
+          lowerMsg.includes('insufficient permission')
+        ) {
+          throw new DriveAuthExpiredError(
+            'Google Drive permission was not granted for this session. Please reconnect Google Drive and ensure the Drive permission checkbox is checked.'
+          );
+        }
+
+        if (reason === 'storagequotaexceeded') {
+          throw new Error(
+            'Google Drive storage is full on this Google account. Free up Drive space and retry.'
+          );
+        }
+
+        if (reason === 'accessnotconfigured' || reason === 'servicedisabled') {
+          throw new Error(
+            'Google Drive API is not enabled on this project yet. Enable the Google Drive API in Google Cloud Console and retry.'
+          );
+        }
+      }
+
+      const detail = message ? message.slice(0, 200) : 'Please try again.';
+      if (res.status === 400 || res.status === 413) {
+        throw new DriveConversionError(
+          res.status,
+          `Google Drive request failed (${res.status}). ${detail}`
+        );
+      }
+      throw new Error(`Google Drive request failed (${res.status}). ${detail}`);
     }
 
     return (await res.json()) as T;
@@ -375,8 +531,10 @@ async function findExistingDocByDevotionId(
   token: string,
   devotionId: string
 ): Promise<DriveFileEntry | null> {
+  const safeId = safeDevotionAppPropId(devotionId);
+  if (!safeId) return null;
   const params = new URLSearchParams({
-    q: `mimeType = '${DOC_MIME}' and trashed = false and appProperties has { key='fellowshipApp' and value='gaf-devotions' } and appProperties has { key='devotionId' and value='${escapeDriveQueryValue(devotionId)}' }`,
+    q: `mimeType = '${DOC_MIME}' and trashed = false and appProperties has { key='fellowshipApp' and value='gaf-devotions' } and appProperties has { key='devotionId' and value='${escapeDriveQueryValue(safeId)}' }`,
     fields: 'files(id, name, parents, appProperties)',
     pageSize: '5',
     spaces: 'drive',
@@ -431,33 +589,12 @@ async function listDocsInFolder(
   return { ids, names };
 }
 
-/**
- * Uses Blob multipart assembly so UTF-8 characters (curly quotes, em-dashes,
- * non-breaking spaces) are encoded cleanly with accurate byte lengths.
- */
-async function uploadDevotionAsGoogleDoc(
-  token: string,
-  folderId: string,
-  fileName: string,
-  devotion: DevotionRecord
-): Promise<string> {
-  if (!folderId.trim()) {
-    throw new Error('Cannot upload devotion without a valid Month subfolder in Google Drive.');
-  }
-
+function buildMultipartDocBody(
+  metadata: Record<string, unknown>,
+  html: string
+): { boundary: string; body: Blob } {
   const boundary = `gaf_boundary_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-  const metadata = {
-    name: fileName,
-    mimeType: DOC_MIME,
-    parents: [folderId],
-    appProperties: {
-      fellowshipApp: 'gaf-devotions',
-      devotionId: devotion.id,
-    },
-  };
-  const html = buildDevotionDocHtml(devotion);
-
-  const multipartBlob = new Blob(
+  const body = new Blob(
     [
       `--${boundary}\r\n`,
       'Content-Type: application/json; charset=UTF-8\r\n\r\n',
@@ -471,22 +608,133 @@ async function uploadDevotionAsGoogleDoc(
     ],
     { type: `multipart/related; boundary=${boundary}` }
   );
+  return { boundary, body };
+}
 
-  const created = await driveFetchJson<{ id?: string }>(
-    `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&fields=id&supportsAllDrives=true`,
-    token,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': `multipart/related; boundary=${boundary}`,
-      },
-      body: multipartBlob,
-    }
-  );
-  if (!created.id) {
-    throw new Error(`Google Drive did not return a file ID for "${devotion.title}".`);
+/**
+ * Uses Blob multipart assembly with UTF-8 control-char sanitization and
+ * automatic simplified-HTML fallback if Google Docs rejects complex markup.
+ */
+async function uploadDevotionAsGoogleDoc(
+  token: string,
+  folderId: string,
+  fileName: string,
+  devotion: DevotionRecord
+): Promise<string> {
+  if (!folderId.trim()) {
+    throw new Error('Cannot upload devotion without a valid Month subfolder in Google Drive.');
   }
-  return created.id;
+
+  const metadata = {
+    name: sanitizeForDrive(fileName).trim().slice(0, 180) || 'Untitled Devotion',
+    mimeType: DOC_MIME,
+    parents: [folderId],
+    appProperties: {
+      fellowshipApp: 'gaf-devotions',
+      devotionId: safeDevotionAppPropId(devotion.id),
+    },
+  };
+
+  const tryCreate = async (html: string): Promise<string> => {
+    const { boundary, body } = buildMultipartDocBody(metadata, html);
+    const created = await driveFetchJson<{ id?: string }>(
+      `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&fields=id&supportsAllDrives=true`,
+      token,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body,
+      }
+    );
+    if (!created.id) {
+      throw new Error(`Google Drive did not return a file ID for "${devotion.title}".`);
+    }
+    return created.id;
+  };
+
+  try {
+    return await tryCreate(buildDevotionDocHtml(devotion));
+  } catch (err) {
+    if (err instanceof DriveConversionError) {
+      return await tryCreate(buildSimpleFallbackHtml(devotion));
+    }
+    throw err;
+  }
+}
+
+/**
+ * Updates an existing Google Doc in place when a devotion is edited, keeping the
+ * exact same fileId & URL so zero duplicates are ever created.
+ */
+async function updateDevotionGoogleDoc(
+  token: string,
+  fileId: string,
+  fileName: string,
+  devotion: DevotionRecord
+): Promise<string> {
+  const metadata = {
+    name: sanitizeForDrive(fileName).trim().slice(0, 180) || 'Untitled Devotion',
+    appProperties: {
+      fellowshipApp: 'gaf-devotions',
+      devotionId: safeDevotionAppPropId(devotion.id),
+    },
+  };
+
+  const tryPatch = async (html: string): Promise<string> => {
+    const { boundary, body } = buildMultipartDocBody(metadata, html);
+    const updated = await driveFetchJson<{ id?: string }>(
+      `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(fileId)}?uploadType=multipart&fields=id&supportsAllDrives=true`,
+      token,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body,
+      }
+    );
+    return updated.id || fileId;
+  };
+
+  try {
+    return await tryPatch(buildDevotionDocHtml(devotion));
+  } catch (err) {
+    if (err instanceof DriveConversionError) {
+      return await tryPatch(buildSimpleFallbackHtml(devotion));
+    }
+    throw err;
+  }
+}
+
+interface DriveBatchHierarchyCache {
+  rootFolderId?: string;
+  yearFolders: Map<string, string>;
+  monthFolders: Map<string, string>;
+  folderDocs: Map<string, Promise<{ ids: Map<string, string>; names: Map<string, string> }>>;
+}
+
+function createBatchHierarchyCache(rootHintId?: string | null): DriveBatchHierarchyCache {
+  return {
+    rootFolderId: rootHintId?.trim() || undefined,
+    yearFolders: new Map(),
+    monthFolders: new Map(),
+    folderDocs: new Map(),
+  };
+}
+
+function getOrCreateFolderWithMutex(
+  cacheKey: string,
+  factory: () => Promise<string>
+): Promise<string> {
+  const existing = inFlightFolderPromises.get(cacheKey);
+  if (existing) return existing;
+  const created = factory().finally(() => {
+    inFlightFolderPromises.delete(cacheKey);
+  });
+  inFlightFolderPromises.set(cacheKey, created);
+  return created;
 }
 
 /**
@@ -497,7 +745,8 @@ export async function ensureFolderHierarchy(
   token: string,
   rootHintId: string | null | undefined,
   yearLabel: string,
-  monthLabel: string
+  monthLabel: string,
+  batchCache?: DriveBatchHierarchyCache
 ): Promise<{
   rootFolderId: string;
   yearFolderId: string;
@@ -507,39 +756,60 @@ export async function ensureFolderHierarchy(
 }> {
   let createdFoldersCount = 0;
 
-  let rootFolderId = await findRootFolder(token, rootHintId);
+  let rootFolderId = batchCache?.rootFolderId || '';
   if (!rootFolderId) {
-    rootFolderId = await createDriveFolder(token, ROOT_DRIVE_FOLDER_NAME, undefined, {
-      folderRole: 'root',
+    rootFolderId = await getOrCreateFolderWithMutex(`root::${ROOT_DRIVE_FOLDER_NAME}`, async () => {
+      const found = await findRootFolder(token, rootHintId);
+      if (found) return found;
+      createdFoldersCount += 1;
+      return await createDriveFolder(token, ROOT_DRIVE_FOLDER_NAME, undefined, {
+        folderRole: 'root',
+      });
     });
-    createdFoldersCount += 1;
+    if (batchCache) {
+      batchCache.rootFolderId = rootFolderId;
+    }
   }
 
-  let yearFolderId = await findChildFolder(token, rootFolderId, yearLabel, {
-    role: 'year',
-    key: 'yearLabel',
-    value: yearLabel,
-  });
+  let yearFolderId = batchCache?.yearFolders.get(yearLabel) || '';
   if (!yearFolderId) {
-    yearFolderId = await createDriveFolder(token, yearLabel, rootFolderId, {
-      folderRole: 'year',
-      yearLabel,
+    yearFolderId = await getOrCreateFolderWithMutex(`year::${rootFolderId}::${yearLabel}`, async () => {
+      const found = await findChildFolder(token, rootFolderId, yearLabel, {
+        role: 'year',
+        key: 'yearLabel',
+        value: yearLabel,
+      });
+      if (found) return found;
+      createdFoldersCount += 1;
+      return await createDriveFolder(token, yearLabel, rootFolderId, {
+        folderRole: 'year',
+        yearLabel,
+      });
     });
-    createdFoldersCount += 1;
+    batchCache?.yearFolders.set(yearLabel, yearFolderId);
   }
 
-  let monthFolderId = await findChildFolder(token, yearFolderId, monthLabel, {
-    role: 'month',
-    key: 'monthLabel',
-    value: monthLabel,
-  });
+  const monthCacheKey = `${yearLabel}::${monthLabel}`;
+  let monthFolderId = batchCache?.monthFolders.get(monthCacheKey) || '';
   if (!monthFolderId) {
-    monthFolderId = await createDriveFolder(token, monthLabel, yearFolderId, {
-      folderRole: 'month',
-      yearLabel,
-      monthLabel,
-    });
-    createdFoldersCount += 1;
+    monthFolderId = await getOrCreateFolderWithMutex(
+      `month::${yearFolderId}::${monthLabel}`,
+      async () => {
+        const found = await findChildFolder(token, yearFolderId, monthLabel, {
+          role: 'month',
+          key: 'monthLabel',
+          value: monthLabel,
+        });
+        if (found) return found;
+        createdFoldersCount += 1;
+        return await createDriveFolder(token, monthLabel, yearFolderId, {
+          folderRole: 'month',
+          yearLabel,
+          monthLabel,
+        });
+      }
+    );
+    batchCache?.monthFolders.set(monthCacheKey, monthFolderId);
   }
 
   return {
@@ -552,7 +822,7 @@ export async function ensureFolderHierarchy(
 }
 
 /**
- * Duplicate-proof single-devotion upload used for automatic upload on save
+ * Duplicate-proof single-devotion upload used for immediate upload on save
  * and for syncing pending devotions from other admins/devices.
  */
 export async function autoUploadSingleDevotionToDrive(params: {
@@ -562,72 +832,142 @@ export async function autoUploadSingleDevotionToDrive(params: {
   driveEmail: string | null;
   callerEmail: string;
   sharedArchiveState?: DevotionArchiveStateRecord | null;
+  batchCache?: DriveBatchHierarchyCache;
+  updateContentIfSynced?: boolean;
 }): Promise<SingleDriveUploadResult> {
-  const { token, devotion, edition, driveEmail, callerEmail, sharedArchiveState } = params;
+  const {
+    token,
+    devotion,
+    edition,
+    driveEmail,
+    callerEmail,
+    sharedArchiveState,
+    batchCache,
+    updateContentIfSynced,
+  } = params;
 
-  if (inFlightUploads.has(devotion.id)) {
-    const existingId = devotion.driveFileId || '';
-    return {
-      status: 'skipped_in_flight',
-      rootFolderId: sharedArchiveState?.rootFolderId || '',
-      rootFolderUrl: sharedArchiveState?.rootFolderUrl || '',
-      folderId: devotion.driveFolderId || '',
-      folderPath: devotion.driveFolderPath || '',
-      fileId: existingId,
-      docUrl: devotion.driveDocUrl || (existingId ? buildDocUrl(existingId) : ''),
-    };
+  const existingFlight = inFlightUploadPromises.get(devotion.id);
+  if (existingFlight) {
+    return existingFlight;
   }
 
-  inFlightUploads.add(devotion.id);
   const syncedBy = (driveEmail || callerEmail || '').trim().toLowerCase();
 
-  try {
-    const folderLabels = resolveDevotionFolderLabels(
-      devotion.devotionDate,
-      devotion.createdAt ? devotion.createdAt.toMillis() : null
-    );
-    const hierarchy = await ensureFolderHierarchy(
-      token,
-      sharedArchiveState?.rootFolderId,
-      folderLabels.yearLabel,
-      folderLabels.monthLabel
-    );
-    const fileName = buildDriveDocFileName(devotion, edition);
+  const uploadPromise = (async (): Promise<SingleDriveUploadResult> => {
+    try {
+      const folderLabels = resolveDevotionFolderLabels(
+        devotion.devotionDate,
+        devotion.createdAt ? devotion.createdAt.toMillis() : null
+      );
+      const hierarchy = await ensureFolderHierarchy(
+        token,
+        sharedArchiveState?.rootFolderId,
+        folderLabels.yearLabel,
+        folderLabels.monthLabel,
+        batchCache
+      );
+      const fileName = buildDriveDocFileName(devotion, edition);
 
-    // 1. Check Firestore-recorded driveFileId first (prevents duplicates across admins)
-    let existingFile: DriveFileEntry | null = null;
-    if (devotion.driveFileId) {
-      existingFile = await getDriveFileIfAlive(token, devotion.driveFileId, DOC_MIME);
-    }
-
-    // 2. Check app-wide Drive tag by devotionId (catches previous uploads even if edition changed)
-    if (!existingFile) {
-      existingFile = await findExistingDocByDevotionId(token, devotion.id);
-    }
-
-    // 3. Check exact filename inside the target Month subfolder
-    if (!existingFile) {
-      const folderDocs = await listDocsInFolder(token, hierarchy.monthFolderId);
-      const matchId =
-        folderDocs.ids.get(devotion.id) ?? folderDocs.names.get(fileName.trim().toLowerCase());
-      if (matchId) {
-        existingFile = { id: matchId, name: fileName };
+      // 1. Check Firestore-recorded driveFileId first (prevents duplicates across admins)
+      let existingFile: DriveFileEntry | null = null;
+      if (devotion.driveFileId) {
+        existingFile = await getDriveFileIfAlive(token, devotion.driveFileId, DOC_MIME);
       }
-    }
 
-    const rootFolderUrl = buildFolderUrl(hierarchy.rootFolderId);
+      // 2. Check app-wide Drive tag by devotionId (catches previous uploads even if edition changed)
+      if (!existingFile) {
+        existingFile = await findExistingDocByDevotionId(token, devotion.id);
+      }
 
-    if (existingFile?.id) {
-      const docUrl = buildDocUrl(existingFile.id);
+      // 3. Check exact filename inside the target Month subfolder (using batch cache when available)
+      if (!existingFile) {
+        let folderDocsPromise = batchCache?.folderDocs.get(hierarchy.monthFolderId);
+        if (!folderDocsPromise) {
+          folderDocsPromise = listDocsInFolder(token, hierarchy.monthFolderId);
+          batchCache?.folderDocs.set(hierarchy.monthFolderId, folderDocsPromise);
+        }
+        const folderDocs = await folderDocsPromise;
+        const matchId =
+          folderDocs.ids.get(devotion.id) ??
+          folderDocs.ids.get(safeDevotionAppPropId(devotion.id)) ??
+          folderDocs.names.get(fileName.trim().toLowerCase());
+        if (matchId) {
+          existingFile = { id: matchId, name: fileName };
+        }
+      }
+
+      const rootFolderUrl = buildFolderUrl(hierarchy.rootFolderId);
+
+      if (existingFile?.id) {
+        let activeFileId = existingFile.id;
+        if (updateContentIfSynced) {
+          activeFileId = await updateDevotionGoogleDoc(token, activeFileId, fileName, devotion);
+        }
+        const docUrl = buildDocUrl(activeFileId);
+        await updateDevotionDriveSyncState(devotion.id, {
+          driveSyncStatus: 'synced',
+          driveFileId: activeFileId,
+          driveFolderId: existingFile.parents?.[0] ?? hierarchy.monthFolderId,
+          driveFolderPath: hierarchy.folderPath,
+          driveDocUrl: docUrl,
+          driveSyncedBy: syncedBy,
+          driveLastError: '',
+          markSyncedTimestamp: true,
+        }).catch(() => {
+          // Do not overwrite a succeeded Drive doc with 'failed' if Firestore sync races
+        });
+        await saveDevotionArchiveState(
+          {
+            rootFolderId: hierarchy.rootFolderId,
+            rootFolderName: ROOT_DRIVE_FOLDER_NAME,
+            rootFolderUrl,
+            lastConnectedEmail: driveEmail || syncedBy,
+            lastConnectedBy: callerEmail,
+            markSynced: true,
+          },
+          sharedArchiveState
+        ).catch(() => {
+          // Non-fatal if metadata save races with another admin
+        });
+        return {
+          status: updateContentIfSynced ? 'uploaded' : 'already_exists',
+          rootFolderId: hierarchy.rootFolderId,
+          rootFolderUrl,
+          folderId: existingFile.parents?.[0] ?? hierarchy.monthFolderId,
+          folderPath: hierarchy.folderPath,
+          fileId: activeFileId,
+          docUrl,
+        };
+      }
+
+      const fileId = await uploadDevotionAsGoogleDoc(
+        token,
+        hierarchy.monthFolderId,
+        fileName,
+        devotion
+      );
+      const docUrl = buildDocUrl(fileId);
+
+      // Update batch folder cache so another devotion in the same batch cannot collide
+      if (batchCache?.folderDocs.has(hierarchy.monthFolderId)) {
+        const docs = await batchCache.folderDocs.get(hierarchy.monthFolderId)!.catch(() => null);
+        if (docs) {
+          docs.ids.set(devotion.id, fileId);
+          docs.names.set(fileName.trim().toLowerCase(), fileId);
+        }
+      }
+
       await updateDevotionDriveSyncState(devotion.id, {
         driveSyncStatus: 'synced',
-        driveFileId: existingFile.id,
-        driveFolderId: existingFile.parents?.[0] ?? hierarchy.monthFolderId,
+        driveFileId: fileId,
+        driveFolderId: hierarchy.monthFolderId,
         driveFolderPath: hierarchy.folderPath,
         driveDocUrl: docUrl,
         driveSyncedBy: syncedBy,
         driveLastError: '',
         markSyncedTimestamp: true,
+      }).catch(() => {
+        // Drive upload succeeded; ignore transient Firestore sync write race
       });
       await saveDevotionArchiveState(
         {
@@ -640,74 +980,36 @@ export async function autoUploadSingleDevotionToDrive(params: {
         },
         sharedArchiveState
       ).catch(() => {
-        // Non-fatal if metadata save races with another admin
+        // Non-fatal metadata update
       });
+
       return {
-        status: 'already_exists',
+        status: 'uploaded',
         rootFolderId: hierarchy.rootFolderId,
         rootFolderUrl,
-        folderId: existingFile.parents?.[0] ?? hierarchy.monthFolderId,
+        folderId: hierarchy.monthFolderId,
         folderPath: hierarchy.folderPath,
-        fileId: existingFile.id,
+        fileId,
         docUrl,
       };
+    } catch (err) {
+      if (!(err instanceof DriveAuthExpiredError)) {
+        const msg = err instanceof Error ? err.message : 'Google Drive upload failed.';
+        await updateDevotionDriveSyncState(devotion.id, {
+          driveSyncStatus: 'failed',
+          driveLastError: msg.slice(0, 390),
+        }).catch(() => {
+          // Keep original Drive error as the surfaced error
+        });
+      }
+      throw err;
+    } finally {
+      inFlightUploadPromises.delete(devotion.id);
     }
+  })();
 
-    const fileId = await uploadDevotionAsGoogleDoc(
-      token,
-      hierarchy.monthFolderId,
-      fileName,
-      devotion
-    );
-    const docUrl = buildDocUrl(fileId);
-
-    await updateDevotionDriveSyncState(devotion.id, {
-      driveSyncStatus: 'synced',
-      driveFileId: fileId,
-      driveFolderId: hierarchy.monthFolderId,
-      driveFolderPath: hierarchy.folderPath,
-      driveDocUrl: docUrl,
-      driveSyncedBy: syncedBy,
-      driveLastError: '',
-      markSyncedTimestamp: true,
-    });
-    await saveDevotionArchiveState(
-      {
-        rootFolderId: hierarchy.rootFolderId,
-        rootFolderName: ROOT_DRIVE_FOLDER_NAME,
-        rootFolderUrl,
-        lastConnectedEmail: driveEmail || syncedBy,
-        lastConnectedBy: callerEmail,
-        markSynced: true,
-      },
-      sharedArchiveState
-    ).catch(() => {
-      // Non-fatal metadata update
-    });
-
-    return {
-      status: 'uploaded',
-      rootFolderId: hierarchy.rootFolderId,
-      rootFolderUrl,
-      folderId: hierarchy.monthFolderId,
-      folderPath: hierarchy.folderPath,
-      fileId,
-      docUrl,
-    };
-  } catch (err) {
-    if (!(err instanceof DriveAuthExpiredError)) {
-      const msg = err instanceof Error ? err.message : 'Google Drive upload failed.';
-      await updateDevotionDriveSyncState(devotion.id, {
-        driveSyncStatus: 'failed',
-        driveLastError: msg.slice(0, 390),
-      }).catch(() => {
-        // Keep original Drive error as the surfaced error
-      });
-    }
-    throw err;
-  } finally {
-    inFlightUploads.delete(devotion.id);
-  }
+  inFlightUploadPromises.set(devotion.id, uploadPromise);
+  return uploadPromise;
 }
 
 /**
@@ -942,13 +1244,12 @@ export async function executeDriveSync(
 
   for (let i = 0; i < plan.uploads.length; i++) {
     const item = plan.uploads[i];
-    if (inFlightUploads.has(item.devotion.id)) {
+    if (inFlightUploadPromises.has(item.devotion.id)) {
       skippedCount += 1;
       continue;
     }
-    inFlightUploads.add(item.devotion.id);
 
-    try {
+    const placeholderResolve = (async (): Promise<SingleDriveUploadResult> => {
       const compositeKey = `${item.yearLabel}::${item.monthLabel}`;
       let targetMonthId = monthIds[compositeKey];
       if (!targetMonthId) {
@@ -976,17 +1277,26 @@ export async function executeDriveSync(
 
       if (alreadyInDrive?.id) {
         skippedCount += 1;
+        const docUrl = buildDocUrl(alreadyInDrive.id);
         await updateDevotionDriveSyncState(item.devotion.id, {
           driveSyncStatus: 'synced',
           driveFileId: alreadyInDrive.id,
           driveFolderId: alreadyInDrive.parents?.[0] ?? targetMonthId,
           driveFolderPath: folderPath,
-          driveDocUrl: buildDocUrl(alreadyInDrive.id),
+          driveDocUrl: docUrl,
           driveSyncedBy: syncedBy,
           driveLastError: '',
           markSyncedTimestamp: true,
         }).catch(() => {});
-        continue;
+        return {
+          status: 'already_exists',
+          rootFolderId,
+          rootFolderUrl,
+          folderId: alreadyInDrive.parents?.[0] ?? targetMonthId,
+          folderPath,
+          fileId: alreadyInDrive.id,
+          docUrl,
+        };
       }
 
       const fileId = await uploadDevotionAsGoogleDoc(
@@ -996,16 +1306,35 @@ export async function executeDriveSync(
         item.devotion
       );
       uploadedCount += 1;
+      const docUrl = buildDocUrl(fileId);
       await updateDevotionDriveSyncState(item.devotion.id, {
         driveSyncStatus: 'synced',
         driveFileId: fileId,
         driveFolderId: targetMonthId,
         driveFolderPath: folderPath,
-        driveDocUrl: buildDocUrl(fileId),
+        driveDocUrl: docUrl,
         driveSyncedBy: syncedBy,
         driveLastError: '',
         markSyncedTimestamp: true,
       }).catch(() => {});
+      return {
+        status: 'uploaded',
+        rootFolderId,
+        rootFolderUrl,
+        folderId: targetMonthId,
+        folderPath,
+        fileId,
+        docUrl,
+      };
+    })();
+
+    inFlightUploadPromises.set(item.devotion.id, placeholderResolve);
+
+    try {
+      await placeholderResolve;
+      if (i + 1 < plan.uploads.length) {
+        await delay(BATCH_UPLOAD_PACING_MS);
+      }
     } catch (err) {
       if (err instanceof DriveAuthExpiredError) {
         throw err;
@@ -1017,7 +1346,7 @@ export async function executeDriveSync(
         driveLastError: msg.slice(0, 390),
       }).catch(() => {});
     } finally {
-      inFlightUploads.delete(item.devotion.id);
+      inFlightUploadPromises.delete(item.devotion.id);
     }
   }
 
@@ -1046,8 +1375,9 @@ export async function executeDriveSync(
 }
 
 /**
- * Automatically uploads every devotion that is not yet marked 'synced' in Firestore
- * (for example, devotions created from the Android APK or before Drive was connected).
+ * Automatically uploads devotions that are not yet marked 'synced' in Firestore
+ * using a shared batch folder cache and gentle inter-item pacing to avoid
+ * Google Drive rate-limit errors.
  */
 export async function syncPendingDevotionsToDrive(params: {
   token: string;
@@ -1056,6 +1386,7 @@ export async function syncPendingDevotionsToDrive(params: {
   driveEmail: string | null;
   callerEmail: string;
   sharedArchiveState?: DevotionArchiveStateRecord | null;
+  onlyPendingWithoutErrors?: boolean;
   onProgress?: (statusText: string, done: number, total: number) => void;
 }): Promise<{
   uploadedCount: number;
@@ -1063,19 +1394,34 @@ export async function syncPendingDevotionsToDrive(params: {
   failedItems: Array<{ id: string; title: string; error: string }>;
   rootFolderUrl: string;
 }> {
-  const { token, devotions, editionMap, driveEmail, callerEmail, sharedArchiveState, onProgress } =
-    params;
+  const {
+    token,
+    devotions,
+    editionMap,
+    driveEmail,
+    callerEmail,
+    sharedArchiveState,
+    onlyPendingWithoutErrors,
+    onProgress,
+  } = params;
 
-  const pending = devotions.filter((d) => d.driveSyncStatus !== 'synced' || !d.driveFileId);
+  const pending = devotions.filter((d) => {
+    const isSynced = d.driveSyncStatus === 'synced' && Boolean(d.driveFileId);
+    if (isSynced) return false;
+    if (onlyPendingWithoutErrors && d.driveSyncStatus === 'failed') return false;
+    return true;
+  });
+
   let uploadedCount = 0;
   let alreadyExistsCount = 0;
   const failedItems: Array<{ id: string; title: string; error: string }> = [];
   let rootFolderUrl = sharedArchiveState?.rootFolderUrl || '';
+  const batchCache = createBatchHierarchyCache(sharedArchiveState?.rootFolderId);
 
   for (let i = 0; i < pending.length; i++) {
     const item = pending[i];
     onProgress?.(
-      `Auto-uploading "${item.title}" (${i + 1} of ${pending.length})...`,
+      `Uploading "${item.title}" (${i + 1} of ${pending.length})...`,
       i,
       pending.length
     );
@@ -1087,10 +1433,14 @@ export async function syncPendingDevotionsToDrive(params: {
         driveEmail,
         callerEmail,
         sharedArchiveState,
+        batchCache,
       });
       if (res.rootFolderUrl) rootFolderUrl = res.rootFolderUrl;
       if (res.status === 'uploaded') uploadedCount += 1;
       else if (res.status === 'already_exists') alreadyExistsCount += 1;
+      if (res.status === 'uploaded' && i + 1 < pending.length) {
+        await delay(BATCH_UPLOAD_PACING_MS);
+      }
     } catch (err) {
       if (err instanceof DriveAuthExpiredError) {
         throw err;
@@ -1103,7 +1453,7 @@ export async function syncPendingDevotionsToDrive(params: {
     }
   }
 
-  onProgress?.('Auto-sync complete.', pending.length, pending.length);
+  onProgress?.('Drive sync complete.', pending.length, pending.length);
   return { uploadedCount, alreadyExistsCount, failedItems, rootFolderUrl };
 }
 
