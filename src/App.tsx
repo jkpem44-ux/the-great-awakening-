@@ -1466,3 +1466,179 @@ export default function App() {
 
             <div className="lg:col-span-5 border border-white/15 bg-[#0E0C09] p-5 text-center lg:text-left space-y-3">
               <p className="text-[11px] tracking-[0.14em] uppercase text-[#BFB5A3]">
+                Connect With Fellowship Leadership
+              </p>
+              <p className="font-display text-lg tracking-[0.03em] text-[#FAF5E9]">
+                {FELLOWSHIP_META.leader}
+              </p>
+              <p className="text-xs leading-relaxed text-[#CFC7B6]">
+                Reach out directly on WhatsApp, call, or send an email to join our fellowship nights
+                or speak with leadership.
+              </p>
+              <div className="pt-1 flex flex-wrap items-center justify-center lg:justify-start gap-2.5">
+                <a
+                  href={FELLOWSHIP_META.leaderWhatsappHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </a>
+                <a
+                  href={FELLOWSHIP_META.leaderTelHref}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs text-[#E8DFCE] border border-white/20 hover:border-[#D4AF37] hover:text-white transition-colors"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>Call</span>
+                </a>
+                <a
+                  href={FELLOWSHIP_META.leaderSmsHref}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs text-[#E8DFCE] border border-white/20 hover:border-[#D4AF37] hover:text-white transition-colors"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>SMS</span>
+                </a>
+              </div>
+              <p className="pt-1 text-xs text-[#BFB5A3]">
+                <a
+                  href={FELLOWSHIP_META.contactMailtoHref}
+                  className="underline decoration-[#D4AF37]/40 hover:text-[#EED486] break-all"
+                >
+                  {FELLOWSHIP_META.contactEmail}
+                </a>
+              </p>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="bg-[#050504] text-[#BFB5A3] border-t border-white/10 py-6">
+        <div className="max-w-6xl mx-auto px-5 md:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
+          <div className="text-center sm:text-left">
+            <p className="font-display tracking-[0.06em] text-[#FAF5E9]">
+              {FELLOWSHIP_META.fullTitle}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#9E9484]">
+              {FELLOWSHIP_META.motto.join(' · ')} · {FELLOWSHIP_META.scriptureRef} · ©{' '}
+              {FELLOWSHIP_META.year}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <a
+              href={FELLOWSHIP_META.contactMailtoHref}
+              className="hover:text-[#EED486] transition-colors"
+            >
+              Contact
+            </a>
+            <button
+              type="button"
+              onClick={() => setAdminOpen(true)}
+              className="hover:text-[#EED486] transition-colors cursor-pointer"
+            >
+              {isAdmin ? 'Admin Desk' : 'Sign In'}
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* Public Website Editorial Modals */}
+      <WebsiteEditorialModal
+        open={webModal === 'fellowship'}
+        kicker="Fellowship Overview"
+        title="Who We Are, Our Story & Welcome Film"
+        onClose={() => setWebModal(null)}
+      >
+        <FellowshipOverviewTabs
+          activeTab={overviewTab}
+          onTabChange={setOverviewTab}
+          isAdmin={isAdmin}
+          videoStatus={videoStatus}
+          videoProgress={videoProgress}
+          videoError={videoError}
+          onDownloadVideo={() => void handleDownloadVideo()}
+        />
+      </WebsiteEditorialModal>
+
+      <WebsiteEditorialModal
+        open={webModal === 'schedule'}
+        kicker="Weekly Gatherings"
+        title="Weekly Fellowship Schedule & Reminders"
+        onClose={() => setWebModal(null)}
+      >
+        <ScheduleSection />
+      </WebsiteEditorialModal>
+
+      <WebsiteEditorialModal
+        open={webModal === 'testimonies'}
+        kicker="Living Witnesses"
+        title="Testimonies & Lives Impacted"
+        onClose={() => setWebModal(null)}
+      >
+        <TestimoniesSection
+          approvedTestimonies={approvedTestimonies}
+          loadingCommunity={loadingCommunity}
+          isAdmin={isAdmin}
+          onOpenSubmit={() => {
+            setWebModal(null);
+            openShareTestimonyPage();
+          }}
+          onOpenAdmin={() => {
+            setWebModal(null);
+            setAdminOpen(true);
+          }}
+        />
+      </WebsiteEditorialModal>
+
+      <WebsiteEditorialModal
+        open={webModal === 'message'}
+        kicker={LEADER_MESSAGE.scriptureRef}
+        title={LEADER_MESSAGE.heading}
+        onClose={() => setWebModal(null)}
+      >
+        <div className="p-6 sm:p-10 max-w-3xl mx-auto space-y-5 text-[#1C1917]">
+          <blockquote className="font-serif text-lg sm:text-xl italic leading-relaxed text-[#7F5E10] border-l-2 border-[#D4AF37] pl-4">
+            {LEADER_MESSAGE.scriptureQuote}{' '}
+            <span className="not-italic text-xs font-sans tracking-[0.08em] text-[#575049]">
+              — {LEADER_MESSAGE.scriptureRef}
+            </span>
+          </blockquote>
+          <div className="space-y-4 text-[15.5px] leading-[1.85] text-[#2B2621]">
+            {LEADER_MESSAGE.paragraphs.map((paragraph, idx) => (
+              <p key={idx}>{paragraph}</p>
+            ))}
+          </div>
+          <div className="pt-4 border-t border-[#E4DDD0]">
+            <p className="font-display text-lg tracking-[0.04em] text-[#1C1917]">
+              {LEADER_MESSAGE.closing}
+            </p>
+            <p className="text-xs text-[#6B6257] mt-0.5">{LEADER_MESSAGE.closingSub}</p>
+          </div>
+        </div>
+      </WebsiteEditorialModal>
+
+      <PdfViewerModal open={pdfOpen} onClose={() => setPdfOpen(false)} />
+
+      {activeSeason && (
+        <SeasonalGreetingModal
+          season={activeSeason}
+          open={seasonModalOpen}
+          onClose={handleCloseSeasonModal}
+        />
+      )}
+
+      <Suspense fallback={null}>
+        <AdminModal
+          open={adminOpen}
+          onClose={closeAdminModal}
+          onApprovedChanged={() => void loadApprovedTestimonies()}
+          onOpenAppPreview={openAdminAppPreview}
+        />
+      </Suspense>
+
+      <OfflineIndicator />
+      <WebReminderToast />
+    </div>
+  );
+}
+

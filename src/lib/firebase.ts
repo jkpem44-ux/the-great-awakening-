@@ -56,9 +56,18 @@ export const db = createDbInstance();
 
 // Capacitor WebViews use IndexedDB persistence for Firebase JS auth. This keeps the
 // native Google credential exchange on the same web-layer Firebase Auth instance.
-export const auth = Capacitor.isNativePlatform()
-  ? initializeAuth(firebaseApp, { persistence: indexedDBLocalPersistence })
-  : getAuth(firebaseApp);
+function createAuthInstance() {
+  if (!Capacitor.isNativePlatform()) {
+    return getAuth(firebaseApp);
+  }
+  try {
+    return initializeAuth(firebaseApp, { persistence: indexedDBLocalPersistence });
+  } catch {
+    return getAuth(firebaseApp);
+  }
+}
+
+export const auth = createAuthInstance();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

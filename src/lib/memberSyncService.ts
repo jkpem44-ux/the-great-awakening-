@@ -235,6 +235,14 @@ function formatMemberAuthErrorFriendly(
   if (code === 'auth/network-request-failed') {
     return 'Network connection interrupted. Please check your internet and try again.';
   }
+  if (
+    normalizedCode === 'auth/permission-denied-on-the-service' ||
+    normalizedCode === 'permission-denied-on-the-service' ||
+    message.includes('permission-denied-on-the-service') ||
+    message.includes('permission denied on the service')
+  ) {
+    return 'Google approved your account, but Firebase Authentication rejected the sign-in request (auth/permission-denied-on-the-service). This usually happens when the Google Cloud Identity Toolkit API, API key restrictions, or App Check rules block requests from this app. Please sign in with Email & Password or continue as a guest while project access is updated.';
+  }
   if (message.includes('access_denied') || message.includes('verification')) {
     return 'Google sign-in is temporarily limited while app verification completes. You can use Email & Password or Continue as Guest right away.';
   }
@@ -281,8 +289,18 @@ export function formatMemberAuthError(
 ): string {
   const friendlyMessage = formatMemberAuthErrorFriendly(error, method);
   if (method !== 'google') return friendlyMessage;
-  const { code, message } = getMemberAuthErrorDetails(error);
-  return `${friendlyMessage}\n\nCode: ${code || '(none)'}\nMessage: ${message || '(none)'}`;
+  const { code } = getMemberAuthErrorDetails(error);
+  const normalizedCode = code.toLowerCase().replace(/_/g, '-');
+  if (
+    normalizedCode === 'auth/popup-closed-by-user' ||
+    normalizedCode === 'auth/cancelled-popup-request' ||
+    normalizedCode === 'sign-in-canceled'
+  ) {
+    return friendlyMessage;
+  }
+  return code && !friendlyMessage.includes(code)
+    ? `${friendlyMessage}\n\nCode: ${code}`
+    : friendlyMessage;
 }
 
 // ---------- Google Sign-In (Web Popup + Native Android Credential Manager) ----------
