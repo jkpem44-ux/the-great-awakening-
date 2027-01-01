@@ -5,6 +5,7 @@ import {
   documentId,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -16,6 +17,7 @@ import {
   type Query,
   type QueryDocumentSnapshot,
   type QuerySnapshot,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestoreErrors';
@@ -39,9 +41,16 @@ export const DEVOTION_LIMITS = {
   PRAYER_POINT_MAX: 50000,
   AUTHOR_MIN: 2,
   AUTHOR_MAX: 200,
+  DRIVE_FILE_ID_MAX: 160,
+  DRIVE_FOLDER_ID_MAX: 160,
+  DRIVE_FOLDER_PATH_MAX: 300,
+  DRIVE_DOC_URL_MAX: 300,
+  DRIVE_SYNCED_BY_MAX: 254,
+  DRIVE_LAST_ERROR_MAX: 400,
 } as const;
 
 export type DevotionStatus = 'draft' | 'ready';
+export type DevotionDriveSyncStatus = 'pending' | 'synced' | 'failed';
 
 export interface DevotionRecord {
   id: string;
@@ -58,6 +67,14 @@ export interface DevotionRecord {
   createdBy: string;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
+  driveSyncStatus?: DevotionDriveSyncStatus;
+  driveFileId?: string;
+  driveFolderId?: string;
+  driveFolderPath?: string;
+  driveDocUrl?: string;
+  driveSyncedBy?: string;
+  driveSyncedAt?: Timestamp | null;
+  driveLastError?: string;
 }
 
 export interface DevotionInput {
@@ -75,6 +92,7 @@ export interface DevotionInput {
 
 const DEVOTIONS_COLLECTION = 'devotions';
 const DEVOTIONS_PAGE_SIZE = 500;
+const DRIVE_DOC_URL_PATTERN = /^https:\/\/(docs|drive)\.google\.com\/.*$/;
 
 function generateSafeDevotionId(): string {
   const timestamp = Date.now().toString(36);
@@ -145,6 +163,12 @@ export function validateDevotionInput(input: DevotionInput): string | null {
 
 function mapDocToDevotion(id: string, data: Record<string, unknown>): DevotionRecord {
   const status: DevotionStatus = data.status === 'ready' ? 'ready' : 'draft';
+  const rawSyncStatus = data.driveSyncStatus;
+  const driveSyncStatus: DevotionDriveSyncStatus | undefined =
+    rawSyncStatus === 'synced' || rawSyncStatus === 'failed' || rawSyncStatus === 'pending'
+      ? rawSyncStatus
+      : undefined;
+
   return {
     id,
     seriesLabel: typeof data.seriesLabel === 'string' ? data.seriesLabel : '',
@@ -160,6 +184,14 @@ function mapDocToDevotion(id: string, data: Record<string, unknown>): DevotionRe
     createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
     createdAt: data.createdAt instanceof Timestamp ? data.createdAt : null,
     updatedAt: data.updatedAt instanceof Timestamp ? data.updatedAt : null,
+    driveSyncStatus,
+    driveFileId: typeof data.driveFileId === 'string' ? data.driveFileId : undefined,
+    driveFolderId: typeof data.driveFolderId === 'string' ? data.driveFolderId : undefined,
+    driveFolderPath: typeof data.driveFolderPath === 'string' ? data.driveFolderPath : undefined,
+    driveDocUrl: typeof data.driveDocUrl === 'string' ? data.driveDocUrl : undefined,
+    driveSyncedBy: typeof data.driveSyncedBy === 'string' ? data.driveSyncedBy : undefined,
+    driveSyncedAt: data.driveSyncedAt instanceof Timestamp ? data.driveSyncedAt : null,
+    driveLastError: typeof data.driveLastError === 'string' ? data.driveLastError : undefined,
   };
 }
 
@@ -210,6 +242,42 @@ export async function fetchDevotionsAdmin(): Promise<DevotionRecord[]> {
   }
 }
 
+/**
+ * Bounded real-time listener strictly for the authenticated Admin Desk so that
+ * when one admin uploads a devotion or finishes syncing it to Google Drive,
+ * every other open Admin Desk immediately sees the update without creating duplicates.
+ */
+export function subscribeDevotionsAdmin(
+  onData: (items: DevotionRecord[]) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, DEVOTIONS_COLLECTION),
+    orderBy(documentId()),
+    limit(DEVOTIONS_PAGE_SIZE)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((docSnap) =>
+        mapDocToDevotion(docSnap.id, docSnap.data() as Record<string, unknown>)
+      );
+      onData(sortDevotions(items));
+    },
+    (error) => {
+      if (onError) {
+        onError(error);
+      } else {
+        try {
+          handleFirestoreError(error, OperationType.LIST, DEVOTIONS_COLLECTION);
+        } catch {
+          // Swallow inside background subscription callback when caller did not provide onError
+        }
+      }
+    }
+  );
+}
+
 export async function createDevotionAdmin(
   input: DevotionInput,
   callerEmailRaw: string
@@ -235,6 +303,7 @@ export async function createDevotionAdmin(
       prayerPoint: normalizeText(input.prayerPoint, DEVOTION_LIMITS.PRAYER_POINT_MAX),
       author: normalizeText(input.author, DEVOTION_LIMITS.AUTHOR_MAX),
       status: input.status,
+      driveSyncStatus: 'pending',
       createdBy,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -266,6 +335,69 @@ export async function updateDevotionAdmin(id: string, input: DevotionInput): Pro
       status: input.status,
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
+}
+
+export interface DevotionDriveSyncUpdate {
+  driveSyncStatus: DevotionDriveSyncStatus;
+  driveFileId?: string;
+  driveFolderId?: string;
+  driveFolderPath?: string;
+  driveDocUrl?: string;
+  driveSyncedBy?: string;
+  driveLastError?: string;
+  markSyncedTimestamp?: boolean;
+}
+
+export async function updateDevotionDriveSyncState(
+  id: string,
+  update: DevotionDriveSyncUpdate
+): Promise<void> {
+  const docPath = `${DEVOTIONS_COLLECTION}/${id}`;
+  const payload: Record<string, unknown> = {
+    driveSyncStatus: update.driveSyncStatus,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (update.driveFileId !== undefined) {
+    payload.driveFileId = normalizeText(update.driveFileId, DEVOTION_LIMITS.DRIVE_FILE_ID_MAX);
+  }
+  if (update.driveFolderId !== undefined) {
+    payload.driveFolderId = normalizeText(
+      update.driveFolderId,
+      DEVOTION_LIMITS.DRIVE_FOLDER_ID_MAX
+    );
+  }
+  if (update.driveFolderPath !== undefined) {
+    payload.driveFolderPath = normalizeText(
+      update.driveFolderPath,
+      DEVOTION_LIMITS.DRIVE_FOLDER_PATH_MAX
+    );
+  }
+  if (update.driveDocUrl !== undefined) {
+    const cleanUrl = normalizeText(update.driveDocUrl, DEVOTION_LIMITS.DRIVE_DOC_URL_MAX);
+    payload.driveDocUrl = DRIVE_DOC_URL_PATTERN.test(cleanUrl) ? cleanUrl : '';
+  }
+  if (update.driveSyncedBy !== undefined) {
+    payload.driveSyncedBy = normalizeText(
+      update.driveSyncedBy.toLowerCase(),
+      DEVOTION_LIMITS.DRIVE_SYNCED_BY_MAX
+    );
+  }
+  if (update.driveLastError !== undefined) {
+    payload.driveLastError = normalizeText(
+      update.driveLastError,
+      DEVOTION_LIMITS.DRIVE_LAST_ERROR_MAX
+    );
+  }
+  if (update.markSyncedTimestamp) {
+    payload.driveSyncedAt = serverTimestamp();
+  }
+
+  try {
+    await updateDoc(doc(db, DEVOTIONS_COLLECTION, id), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, docPath);
   }

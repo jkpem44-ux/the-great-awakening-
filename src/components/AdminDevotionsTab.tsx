@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowDownUp,
   Ban,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
+  CloudOff,
+  CloudUpload,
+  ExternalLink,
   Eye,
   Folder,
   FolderOpen,
@@ -30,6 +34,16 @@ import {
   type DevotionRecord,
   type DevotionStatus,
 } from '../lib/devotionsService';
+import type { DevotionArchiveStateRecord } from '../lib/devotionArchiveStateService';
+import {
+  clearDriveAccessToken,
+  getDriveAccessToken,
+  getDriveTokenEmail,
+} from '../lib/firebase';
+import {
+  autoUploadSingleDevotionToDrive,
+  DriveAuthExpiredError,
+} from '../lib/driveDevotionsSync';
 import { formatFriendlyFirestoreError } from '../lib/firestoreErrors';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import {
@@ -52,6 +66,7 @@ import {
 
 interface AdminDevotionsTabProps {
   devotions: DevotionRecord[];
+  archiveState?: DevotionArchiveStateRecord | null;
   callerEmail: string;
   onRefresh: () => Promise<void>;
   onNotice: (message: string | null) => void;
@@ -101,6 +116,7 @@ function formatDate(ts: { toDate: () => Date } | null | undefined): string {
 
 export function AdminDevotionsTab({
   devotions,
+  archiveState,
   callerEmail,
   onRefresh,
   onNotice,
@@ -111,6 +127,8 @@ export function AdminDevotionsTab({
   onExternalSelectConsumed,
 }: AdminDevotionsTabProps) {
   const [selectedId, setSelectedId] = useState<string>('new');
+  const lastLoadedIdRef = useRef<string | null>(null);
+  const [driveUploadingId, setDriveUploadingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (externalSelectId) {
@@ -141,11 +159,14 @@ export function AdminDevotionsTab({
   const [batchScan, setBatchScan] = useState<BatchScanState | null>(null);
   const [batchApplying, setBatchApplying] = useState(false);
 
+  // Hydrate editor ONLY when switching selection (never clobber active typing on live snapshot updates)
   useEffect(() => {
-    setConfirmDeleteId(null);
-    setPreviewMode(false);
-    setGrammarSummary(null);
     if (selectedId === 'new') {
+      if (lastLoadedIdRef.current === 'new') return;
+      lastLoadedIdRef.current = 'new';
+      setConfirmDeleteId(null);
+      setPreviewMode(false);
+      setGrammarSummary(null);
       setSeriesLabel('');
       setTitle('');
       setDevotionDate('');
@@ -161,9 +182,20 @@ export function AdminDevotionsTab({
     }
     const found = devotions.find((d) => d.id === selectedId);
     if (!found) {
+      if (lastLoadedIdRef.current === selectedId) {
+        // Record may have just been created and is awaiting live snapshot tick — keep current form
+        return;
+      }
       setSelectedId('new');
       return;
     }
+    if (lastLoadedIdRef.current === selectedId) {
+      return;
+    }
+    lastLoadedIdRef.current = selectedId;
+    setConfirmDeleteId(null);
+    setPreviewMode(false);
+    setGrammarSummary(null);
     setIgnoredDuplicate(null);
     const folderKey = parseMonthFolderMeta(found.devotionDate).monthKey;
     setCollapsedMonths((prev) =>
@@ -510,14 +542,64 @@ export function AdminDevotionsTab({
     try {
       if (selectedId === 'new') {
         const newId = await createDevotionAdmin(payload, callerEmail);
-        await onRefresh();
+        lastLoadedIdRef.current = newId;
         setSelectedId(newId);
         setIgnoredDuplicate(null);
-        onNotice(
+        await onRefresh();
+
+        const baseNotice =
           screened.status === 'same_theme_variant'
             ? 'New edition saved privately — kept separate from existing same-theme devotion(s).'
-            : 'Devotion saved privately for admins.'
-        );
+            : 'Devotion saved privately for admins.';
+
+        const driveToken = getDriveAccessToken();
+        if (driveToken) {
+          setDriveUploadingId(newId);
+          try {
+            const syntheticRecord: DevotionRecord = {
+              id: newId,
+              ...payload,
+              createdBy: callerEmail.trim().toLowerCase(),
+              createdAt: null,
+              updatedAt: null,
+              driveSyncStatus: 'pending',
+            };
+            const driveRes = await autoUploadSingleDevotionToDrive({
+              token: driveToken,
+              devotion: syntheticRecord,
+              edition: editionMap[newId],
+              driveEmail: getDriveTokenEmail(),
+              callerEmail,
+              sharedArchiveState: archiveState,
+            });
+            if (driveRes.status === 'uploaded') {
+              onNotice(`${baseNotice} Auto-uploaded to Google Drive (${driveRes.folderPath}).`);
+            } else if (driveRes.status === 'already_exists') {
+              onNotice(`${baseNotice} Already present in Google Drive (${driveRes.folderPath}) — no duplicate created.`);
+            } else {
+              onNotice(baseNotice);
+            }
+          } catch (driveErr) {
+            if (driveErr instanceof DriveAuthExpiredError) {
+              clearDriveAccessToken();
+              onNotice(
+                `${baseNotice} Marked "Pending Drive" — reconnect Google Drive in the Archives tab to auto-upload it.`
+              );
+            } else {
+              onNotice(
+                `${baseNotice} Marked "Pending Drive" (Drive upload will retry from Archives: ${
+                  driveErr instanceof Error ? driveErr.message : 'upload error'
+                })`
+              );
+            }
+          } finally {
+            setDriveUploadingId(null);
+          }
+        } else {
+          onNotice(
+            `${baseNotice} Marked "Pending Drive" — it will auto-upload into its Year & Month subfolder as soon as an admin connects Google Drive in Archives.`
+          );
+        }
       } else {
         await updateDevotionAdmin(selectedId, payload);
         await onRefresh();
@@ -527,6 +609,42 @@ export function AdminDevotionsTab({
     } catch (err) {
       onError(formatFriendlyFirestoreError(err));
     } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleUploadExistingToDrive = async (record: DevotionRecord) => {
+    const driveToken = getDriveAccessToken();
+    if (!driveToken) {
+      onError('Connect Google Drive in the Archives tab first, then try again.');
+      return;
+    }
+    setBusyAction(true);
+    setDriveUploadingId(record.id);
+    onError(null);
+    onNotice(null);
+    try {
+      const res = await autoUploadSingleDevotionToDrive({
+        token: driveToken,
+        devotion: record,
+        edition: editionMap[record.id],
+        driveEmail: getDriveTokenEmail(),
+        callerEmail,
+        sharedArchiveState: archiveState,
+      });
+      await onRefresh();
+      if (res.status === 'already_exists') {
+        onNotice(`Already in Google Drive (${res.folderPath}) — linked without creating a duplicate.`);
+      } else if (res.status === 'uploaded') {
+        onNotice(`Uploaded to Google Drive (${res.folderPath}). All admins can now see it.`);
+      }
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        clearDriveAccessToken();
+      }
+      onError(err instanceof Error ? err.message : 'Could not upload devotion to Google Drive.');
+    } finally {
+      setDriveUploadingId(null);
       setBusyAction(false);
     }
   };
@@ -853,6 +971,29 @@ export function AdminDevotionsTab({
                                       : 'same scripture'}
                                 </p>
                               )}
+                              <div className="mt-1.5 flex items-center gap-1.5 text-[10px] uppercase tracking-[0.07em]">
+                                {driveUploadingId === item.id ? (
+                                  <span className="inline-flex items-center gap-1 text-[#7F5E10]">
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                    Uploading to Drive...
+                                  </span>
+                                ) : item.driveSyncStatus === 'synced' ? (
+                                  <span className="inline-flex items-center gap-1 text-[#3F6212]">
+                                    <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                    In Google Drive
+                                  </span>
+                                ) : item.driveSyncStatus === 'failed' ? (
+                                  <span className="inline-flex items-center gap-1 text-[#9A3412]">
+                                    <CloudOff className="w-3 h-3 shrink-0" />
+                                    Drive Retry Needed
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-[#6B6257]">
+                                    <CloudUpload className="w-3 h-3 shrink-0" />
+                                    Pending Drive
+                                  </span>
+                                )}
+                              </div>
                             </button>
                           );
                         })}
@@ -917,6 +1058,42 @@ export function AdminDevotionsTab({
                   </>
                 )}
               </button>
+
+              {selectedId !== 'new' && (() => {
+                const activeRecord = devotions.find((d) => d.id === selectedId);
+                if (!activeRecord) return null;
+                if (activeRecord.driveSyncStatus === 'synced' && activeRecord.driveDocUrl) {
+                  return (
+                    <a
+                      href={activeRecord.driveDocUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#3F6212]/40 text-[#3F6212] bg-[#FAF8F3] hover:bg-[#F3EFE6] transition-colors"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Open in Drive
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  );
+                }
+                return (
+                  <button
+                    type="button"
+                    disabled={busyAction || driveUploadingId === activeRecord.id}
+                    onClick={() => void handleUploadExistingToDrive(activeRecord)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D4AF37]/70 text-[#7F5E10] hover:bg-[#FAF8F3] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {driveUploadingId === activeRecord.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CloudUpload className="w-3.5 h-3.5" />
+                    )}
+                    {activeRecord.driveSyncStatus === 'failed'
+                      ? 'Retry Drive Upload'
+                      : 'Upload to Drive'}
+                  </button>
+                );
+              })()}
 
               {selectedId !== 'new' && (
                 <div>

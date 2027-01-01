@@ -226,6 +226,18 @@ service cloud.firestore {
              data.updatedAt == request.time;
     }
 
+    function isValidDriveDocUrl(url) {
+      return url is string &&
+             url.size() <= 300 &&
+             (url.size() == 0 || url.matches('^https://(docs|drive)\\.google\\.com/.*$'));
+    }
+
+    function isValidDriveFolderUrl(url) {
+      return url is string &&
+             url.size() <= 300 &&
+             (url.size() == 0 || url.matches('^https://drive\\.google\\.com/drive/folders/[A-Za-z0-9_\\-]+$'));
+    }
+
     function isValidDevotionFields(data) {
       return (!('seriesLabel' in data.keys()) || (data.seriesLabel is string && data.seriesLabel.size() <= 200)) &&
              data.title is string && data.title.size() >= 2 && data.title.size() <= 500 &&
@@ -236,12 +248,26 @@ service cloud.firestore {
              data.furtherStudy is string && data.furtherStudy.size() >= 3 && data.furtherStudy.size() <= 20000 &&
              data.prayerPoint is string && data.prayerPoint.size() >= 10 && data.prayerPoint.size() <= 50000 &&
              data.author is string && data.author.size() >= 2 && data.author.size() <= 200 &&
-             data.status in ['draft', 'ready'];
+             data.status in ['draft', 'ready'] &&
+             (!('driveSyncStatus' in data.keys()) || data.driveSyncStatus in ['pending', 'synced', 'failed']) &&
+             (!('driveFileId' in data.keys()) || (data.driveFileId is string && data.driveFileId.size() <= 160)) &&
+             (!('driveFolderId' in data.keys()) || (data.driveFolderId is string && data.driveFolderId.size() <= 160)) &&
+             (!('driveFolderPath' in data.keys()) || (data.driveFolderPath is string && data.driveFolderPath.size() <= 300)) &&
+             (!('driveDocUrl' in data.keys()) || isValidDriveDocUrl(data.driveDocUrl)) &&
+             (!('driveSyncedBy' in data.keys()) || (data.driveSyncedBy is string && data.driveSyncedBy.size() <= 254)) &&
+             (!('driveSyncedAt' in data.keys()) || data.driveSyncedAt is timestamp) &&
+             (!('driveLastError' in data.keys()) || (data.driveLastError is string && data.driveLastError.size() <= 400));
     }
 
     function isValidDevotionCreate(data) {
       return data.keys().hasAll(['title', 'devotionDate', 'scriptureRef', 'scriptureQuote', 'body', 'furtherStudy', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['seriesLabel', 'title', 'devotionDate', 'scriptureRef', 'scriptureQuote', 'body', 'furtherStudy', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'seriesLabel', 'title', 'devotionDate', 'scriptureRef', 'scriptureQuote',
+               'body', 'furtherStudy', 'prayerPoint', 'author', 'status',
+               'createdBy', 'createdAt', 'updatedAt',
+               'driveSyncStatus', 'driveFileId', 'driveFolderId', 'driveFolderPath',
+               'driveDocUrl', 'driveSyncedBy', 'driveSyncedAt', 'driveLastError'
+             ]) &&
              isValidDevotionFields(data) &&
              data.createdBy is string && data.createdBy.size() <= 254 &&
              data.createdAt == request.time &&
@@ -250,10 +276,29 @@ service cloud.firestore {
 
     function isValidDevotionUpdate(data) {
       return data.keys().hasAll(['title', 'devotionDate', 'scriptureRef', 'scriptureQuote', 'body', 'furtherStudy', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['seriesLabel', 'title', 'devotionDate', 'scriptureRef', 'scriptureQuote', 'body', 'furtherStudy', 'prayerPoint', 'author', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'seriesLabel', 'title', 'devotionDate', 'scriptureRef', 'scriptureQuote',
+               'body', 'furtherStudy', 'prayerPoint', 'author', 'status',
+               'createdBy', 'createdAt', 'updatedAt',
+               'driveSyncStatus', 'driveFileId', 'driveFolderId', 'driveFolderPath',
+               'driveDocUrl', 'driveSyncedBy', 'driveSyncedAt', 'driveLastError'
+             ]) &&
              isValidDevotionFields(data) &&
              data.createdBy is string && data.createdBy.size() <= 254 &&
              data.createdAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidDevotionArchiveState(data) {
+      return data.keys().hasAll(['rootFolderId', 'rootFolderName', 'rootFolderUrl', 'targetDriveEmail', 'lastConnectedEmail', 'lastConnectedBy', 'updatedAt']) &&
+             data.keys().hasOnly(['rootFolderId', 'rootFolderName', 'rootFolderUrl', 'targetDriveEmail', 'lastConnectedEmail', 'lastConnectedBy', 'lastSyncedAt', 'updatedAt']) &&
+             data.rootFolderId is string && data.rootFolderId.size() <= 160 &&
+             data.rootFolderName is string && data.rootFolderName.size() >= 1 && data.rootFolderName.size() <= 200 &&
+             isValidDriveFolderUrl(data.rootFolderUrl) &&
+             data.targetDriveEmail is string && data.targetDriveEmail.size() <= 254 &&
+             data.lastConnectedEmail is string && data.lastConnectedEmail.size() <= 254 &&
+             data.lastConnectedBy is string && data.lastConnectedBy.size() <= 254 &&
+             (!('lastSyncedAt' in data.keys()) || data.lastSyncedAt is timestamp) &&
              data.updatedAt == request.time;
     }
 
@@ -765,11 +810,49 @@ service cloud.firestore {
           'prayerPoint',
           'author',
           'status',
-          'updatedAt'
+          'updatedAt',
+          'driveSyncStatus',
+          'driveFileId',
+          'driveFolderId',
+          'driveFolderPath',
+          'driveDocUrl',
+          'driveSyncedBy',
+          'driveSyncedAt',
+          'driveLastError'
         ]) &&
         isAdmin();
 
       allow delete: if isSignedIn() && isValidId(devotionId) && isAdmin();
+    }
+
+    // ---------- /devotionArchiveState/{stateId} ----------
+    // Shared Google Drive root folder and sync state document ('main') — strictly admin-only
+    // so every admin sees the exact same folder tree and latest Drive sync state.
+    match /devotionArchiveState/{stateId} {
+      allow get: if isSignedIn() && stateId == 'main' && isAdmin();
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        stateId == 'main' &&
+        isValidDevotionArchiveState(incoming()) &&
+        isAdmin();
+
+      allow update: if isSignedIn() &&
+        stateId == 'main' &&
+        isValidDevotionArchiveState(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'rootFolderId',
+          'rootFolderName',
+          'rootFolderUrl',
+          'targetDriveEmail',
+          'lastConnectedEmail',
+          'lastConnectedBy',
+          'lastSyncedAt',
+          'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if false;
     }
 
     // ---------- /users/{userId}/... ----------

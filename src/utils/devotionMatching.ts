@@ -116,6 +116,7 @@ export function normalizeDateKey(value: string): string {
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
+    .replace(/^(?:mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)[\s,.-]+/i, '')
     .replace(/(\d)(st|nd|rd|th)\b/g, '$1')
     .replace(/,/g, ' ')
     .replace(/\s+/g, ' ')
@@ -213,6 +214,43 @@ export function parseMonthFolderMeta(devotionDate: string): {
     dateKey: '0000-00-00',
     monthKey: '0000-00',
     monthLabel: 'Undated / Other',
+    isDated: false,
+  };
+}
+
+/**
+ * Guarantees every devotion resolves to a non-empty Year folder and Month subfolder.
+ * Falls back to the devotion's createdAt timestamp when the typed date string cannot
+ * be parsed, and only uses "Undated / Other" -> "General Devotions" as a last resort.
+ */
+export function resolveDevotionFolderLabels(
+  devotionDate: string,
+  fallbackTimestampMs?: number | null
+): { yearLabel: string; monthLabel: string; isDated: boolean } {
+  const meta = parseMonthFolderMeta(devotionDate);
+  if (meta.isDated) {
+    const year = meta.monthKey.slice(0, 4);
+    return {
+      yearLabel: `${year} Devotions`,
+      monthLabel: meta.monthLabel,
+      isDated: true,
+    };
+  }
+  if (typeof fallbackTimestampMs === 'number' && Number.isFinite(fallbackTimestampMs) && fallbackTimestampMs > 0) {
+    const dt = new Date(fallbackTimestampMs);
+    if (!Number.isNaN(dt.getTime())) {
+      const year = String(dt.getUTCFullYear());
+      const monthName = FULL_MONTH_NAMES[dt.getUTCMonth()];
+      return {
+        yearLabel: `${year} Devotions`,
+        monthLabel: `${monthName} ${year}`,
+        isDated: true,
+      };
+    }
+  }
+  return {
+    yearLabel: 'Undated / Other',
+    monthLabel: 'General Devotions',
     isDated: false,
   };
 }

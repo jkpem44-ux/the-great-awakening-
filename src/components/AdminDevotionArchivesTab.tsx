@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
-import { signInWithPopup } from 'firebase/auth';
+import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import {
+  AlertCircle,
   ArrowDownUp,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   CloudUpload,
@@ -25,13 +27,14 @@ import {
   setDriveAccessToken,
   TARGET_DEVOTION_DRIVE_EMAIL,
 } from '../lib/firebase';
-import { GoogleAuthProvider } from 'firebase/auth';
 import {
   formatMemberAuthError,
   isNativeAndroidApp,
   logMemberAuthError,
 } from '../lib/memberSyncService';
 import type { DevotionRecord } from '../lib/devotionsService';
+import type { DevotionArchiveStateRecord } from '../lib/devotionArchiveStateService';
+import { saveDevotionArchiveState } from '../lib/devotionArchiveStateService';
 import type { AdminMemberRecord } from '../lib/testimoniesService';
 import {
   createYearAndMonthFolderInDrive,
@@ -39,6 +42,7 @@ import {
   executeDriveSync,
   planDriveSync,
   ROOT_DRIVE_FOLDER_NAME,
+  syncPendingDevotionsToDrive,
   type DriveSyncPlan,
   type DriveSyncResult,
 } from '../lib/driveDevotionsSync';
@@ -50,6 +54,8 @@ import {
 interface AdminDevotionArchivesTabProps {
   devotions: DevotionRecord[];
   admins: AdminMemberRecord[];
+  archiveState?: DevotionArchiveStateRecord | null;
+  callerEmail: string;
   onOpenDevotion: (id: string) => void;
   onOpenAdminTeam: () => void;
   onNotice: (message: string | null) => void;
@@ -73,9 +79,26 @@ const MONTH_OPTIONS = [
   'December',
 ] as const;
 
+function formatArchiveTime(ts: { toDate: () => Date } | null | undefined): string {
+  if (!ts) return 'Not yet';
+  try {
+    return ts.toDate().toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return 'Recently';
+  }
+}
+
 export function AdminDevotionArchivesTab({
   devotions,
   admins,
+  archiveState,
+  callerEmail,
   onOpenDevotion,
   onOpenAdminTeam,
   onNotice,
@@ -92,7 +115,7 @@ export function AdminDevotionArchivesTab({
   const [hasDriveToken, setHasDriveToken] = useState<boolean>(() => Boolean(getDriveAccessToken()));
   const [driveConnecting, setDriveConnecting] = useState(false);
 
-  // Dry-run sync plan confirmation state (explicit user confirmation before writes)
+  // Dry-run sync plan confirmation state (explicit user confirmation before bulk writes)
   const [syncPlan, setSyncPlan] = useState<DriveSyncPlan | null>(null);
   const [syncProgress, setSyncProgress] = useState<{ text: string; done: number; total: number } | null>(null);
   const [lastSyncResult, setLastSyncResult] = useState<DriveSyncResult | null>(null);
@@ -108,6 +131,18 @@ export function AdminDevotionArchivesTab({
     () => groupDevotionsByYearAndMonth(devotions, sortOrder),
     [devotions, sortOrder]
   );
+
+  const syncCounts = useMemo(() => {
+    let synced = 0;
+    let failed = 0;
+    let pending = 0;
+    for (const d of devotions) {
+      if (d.driveSyncStatus === 'synced' && d.driveFileId) synced += 1;
+      else if (d.driveSyncStatus === 'failed') failed += 1;
+      else pending += 1;
+    }
+    return { synced, failed, pending, unsynced: pending + failed };
+  }, [devotions]);
 
   const isTargetEmailAdmin = useMemo(() => {
     const target = TARGET_DEVOTION_DRIVE_EMAIL.toLowerCase();
@@ -156,10 +191,26 @@ export function AdminDevotionArchivesTab({
       setDriveAccessToken(token, signedEmail);
       setDriveEmail(signedEmail);
       setHasDriveToken(true);
-      onNotice(
+
+      // Record shared connection metadata (never OAuth token) so all admins see the latest Drive target.
+      await saveDevotionArchiveState(
+        {
+          targetDriveEmail: TARGET_DEVOTION_DRIVE_EMAIL,
+          lastConnectedEmail: signedEmail || '',
+          lastConnectedBy: callerEmail,
+        },
+        archiveState
+      ).catch(() => {});
+
+      const mismatchNote =
         signedEmail === TARGET_DEVOTION_DRIVE_EMAIL.toLowerCase()
-          ? `Connected Google Drive for ${signedEmail}.`
-          : `Connected Google Drive for ${signedEmail || 'your Google account'}. Note: your target fellowship Drive email is ${TARGET_DEVOTION_DRIVE_EMAIL}.`
+          ? ''
+          : ` Note: target fellowship Drive email is ${TARGET_DEVOTION_DRIVE_EMAIL}.`;
+
+      onNotice(
+        syncCounts.unsynced > 0
+          ? `Connected Google Drive for ${signedEmail || 'your Google account'}.${mismatchNote} ${syncCounts.unsynced} pending devotion${syncCounts.unsynced === 1 ? '' : 's'} ready to auto-upload below.`
+          : `Connected Google Drive for ${signedEmail || 'your Google account'}.${mismatchNote} All devotions are already synced.`
       );
     } catch (err) {
       logMemberAuthError(err, 'Google sign-in for Drive access');
@@ -179,7 +230,7 @@ export function AdminDevotionArchivesTab({
     setDriveEmail(null);
     setSyncPlan(null);
     setSyncProgress(null);
-    onNotice('Google Drive connection cleared from this session.');
+    onNotice('Google Drive connection cleared from this browser session.');
   };
 
   const handleExpiredToken = () => {
@@ -190,9 +241,70 @@ export function AdminDevotionArchivesTab({
     setSyncProgress(null);
   };
 
+  const handleAutoUploadPending = async () => {
+    const token = getDriveAccessToken();
+    if (!token) {
+      handleExpiredToken();
+      onError('Your Google Drive session expired. Please reconnect with Google first.');
+      return;
+    }
+    if (syncCounts.unsynced === 0) {
+      onNotice('Every devotion is already uploaded to Google Drive.');
+      return;
+    }
+
+    setBusyAction(true);
+    onError(null);
+    onNotice(null);
+    setSyncPlan(null);
+    setSyncProgress({
+      text: `Preparing Year & Month subfolders for ${syncCounts.unsynced} pending devotion${syncCounts.unsynced === 1 ? '' : 's'}...`,
+      done: 0,
+      total: syncCounts.unsynced,
+    });
+    try {
+      const res = await syncPendingDevotionsToDrive({
+        token,
+        devotions,
+        editionMap,
+        driveEmail,
+        callerEmail,
+        sharedArchiveState: archiveState,
+        onProgress: (text, done, total) => {
+          setSyncProgress({ text, done, total });
+        },
+      });
+      if (res.failedItems.length > 0) {
+        onError(
+          `Uploaded ${res.uploadedCount}, linked ${res.alreadyExistsCount} existing, and ${res.failedItems.length} failed (${res.failedItems
+            .slice(0, 2)
+            .map((f) => f.title)
+            .join(', ')}). You can retry right away without duplicates.`
+        );
+      } else {
+        onNotice(
+          `Auto-upload complete: ${res.uploadedCount} new devotion${res.uploadedCount === 1 ? '' : 's'} uploaded into Year & Month subfolders${
+            res.alreadyExistsCount > 0
+              ? `, ${res.alreadyExistsCount} already existed in Drive (no duplicate created)`
+              : ''
+          }. All admins can now see them.`
+        );
+      }
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        handleExpiredToken();
+      }
+      onError(err instanceof Error ? err.message : 'Auto-upload failed.');
+    } finally {
+      setBusyAction(false);
+      setSyncProgress(null);
+    }
+  };
+
   const handlePrepareSync = async () => {
     const token = getDriveAccessToken();
     if (!token) {
+      handleExpiredToken();
       onError('Please sign in with Google to connect Google Drive first.');
       return;
     }
@@ -207,7 +319,7 @@ export function AdminDevotionArchivesTab({
     setSyncPlan(null);
     setLastSyncResult(null);
     try {
-      const plan = await planDriveSync(token, yearClusters, editionMap);
+      const plan = await planDriveSync(token, yearClusters, editionMap, archiveState?.rootFolderId);
       setSyncPlan(plan);
     } catch (err) {
       if (err instanceof DriveAuthExpiredError) {
@@ -228,16 +340,27 @@ export function AdminDevotionArchivesTab({
     onNotice(null);
     setSyncProgress({ text: 'Preparing folders...', done: 0, total: syncPlan.uploads.length });
     try {
-      const result = await executeDriveSync(token, syncPlan, (text, done, total) => {
-        setSyncProgress({ text, done, total });
+      const result = await executeDriveSync(token, syncPlan, {
+        driveEmail,
+        callerEmail,
+        sharedArchiveState: archiveState,
+        onProgress: (text, done, total) => {
+          setSyncProgress({ text, done, total });
+        },
       });
       setLastSyncResult(result);
       setSyncPlan(null);
-      onNotice(
-        `Google Drive synced: ${result.uploadedCount} new devotion${
-          result.uploadedCount === 1 ? '' : 's'
-        } uploaded, ${result.skippedCount} already present and skipped.`
-      );
+      if (result.failedItems.length > 0) {
+        onError(
+          `Synced ${result.uploadedCount} new devotion${result.uploadedCount === 1 ? '' : 's'}, skipped ${result.skippedCount} existing, and ${result.failedItems.length} failed. Retry safely anytime — already uploaded files will not be duplicated.`
+        );
+      } else {
+        onNotice(
+          `Google Drive synced: ${result.uploadedCount} new devotion${
+            result.uploadedCount === 1 ? '' : 's'
+          } uploaded, ${result.skippedCount} already present and skipped. All admins can now see the updated status.`
+        );
+      }
     } catch (err) {
       if (err instanceof DriveAuthExpiredError) {
         handleExpiredToken();
@@ -252,6 +375,7 @@ export function AdminDevotionArchivesTab({
   const handleCreateYearOrMonthFolder = async () => {
     const token = getDriveAccessToken();
     if (!token) {
+      handleExpiredToken();
       onError('Please connect Google Drive first.');
       return;
     }
@@ -268,7 +392,11 @@ export function AdminDevotionArchivesTab({
       const res = await createYearAndMonthFolderInDrive(
         token,
         cleanYear,
-        newFolderMonth || undefined
+        newFolderMonth || undefined,
+        archiveState?.rootFolderId,
+        archiveState,
+        driveEmail,
+        callerEmail
       );
       setCreatedFolderLink({ label: res.createdLabel, url: res.yearFolderUrl });
       onNotice(`Folder ready in Google Drive: "${res.createdLabel}".`);
@@ -342,7 +470,49 @@ export function AdminDevotionArchivesTab({
           )}
         </div>
 
-        {/* Helpful reminder if htmdevotion@gmail.com isn't in Admin Team yet */}
+        {/* Shared status visible to ALL admins even before connecting Drive in this browser */}
+        <div className="bg-[#FAF8F3] border border-[#E4DDD0] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#3B352E]">
+          <div className="space-y-1">
+            <p className="font-medium text-[#1C1917] flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+              <span className="inline-flex items-center gap-1 text-[#3F6212]">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {syncCounts.synced} in Drive
+              </span>
+              <span className="inline-flex items-center gap-1 text-[#7F5E10]">
+                <CloudUpload className="w-3.5 h-3.5" />
+                {syncCounts.pending} pending
+              </span>
+              {syncCounts.failed > 0 && (
+                <span className="inline-flex items-center gap-1 text-[#9A3412]">
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  {syncCounts.failed} need retry
+                </span>
+              )}
+            </p>
+            <p className="text-[11px] text-[#6B6257]">
+              {archiveState?.lastSyncedAt
+                ? `Shared archive last synced ${formatArchiveTime(archiveState.lastSyncedAt)}${
+                    archiveState.lastConnectedEmail
+                      ? ` via ${archiveState.lastConnectedEmail}`
+                      : ''
+                  }.`
+                : 'Shared archive status is synced live across every admin so no duplicate files are created.'}
+            </p>
+          </div>
+          {(lastSyncResult?.rootFolderUrl || archiveState?.rootFolderUrl) && (
+            <a
+              href={lastSyncResult?.rootFolderUrl || archiveState?.rootFolderUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-[#D4AF37]/60 bg-white text-[#7F5E10] hover:bg-[#F3EFE6] transition-colors shrink-0"
+            >
+              Open Shared Drive Folder
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+        </div>
+
+        {/* Helpful reminder if greatawakeningfellowship@gmail.com isn't in Admin Team yet */}
         {!isTargetEmailAdmin && (
           <div className="bg-[#FAF8F3] border border-[#D4AF37]/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#3B352E]">
             <p>
@@ -363,10 +533,15 @@ export function AdminDevotionArchivesTab({
 
         {!hasDriveToken ? (
           <div className="pt-2 flex flex-wrap items-center justify-between gap-4 border-t border-[#E4DDD0]">
-            <p className="text-xs text-[#575049]">
-              Sign in with <span className="font-medium text-[#1C1917]">{TARGET_DEVOTION_DRIVE_EMAIL}</span>{' '}
-              to grant permission to create your devotion folders and documents in Google Drive.
-            </p>
+            <div className="space-y-1 max-w-2xl">
+              <p className="text-xs text-[#575049]">
+                Sign in with <span className="font-medium text-[#1C1917]">{TARGET_DEVOTION_DRIVE_EMAIL}</span>{' '}
+                to enable automatic Year &amp; Month subfolder creation and upload devotions saved from any device.
+              </p>
+              <p className="text-[11px] text-[#7A7063]">
+                For Google account security, browser sessions keep Drive access in memory only — after a full page refresh (~1 hour), one quick click reconnects while every folder link and uploaded status stays permanently shared across all admins.
+              </p>
+            </div>
             <button
               type="button"
               disabled={driveConnecting || busyAction}
@@ -401,7 +576,7 @@ export function AdminDevotionArchivesTab({
                   />
                 </svg>
               )}
-              Sign in with Google
+              Reconnect Google Drive
             </button>
           </div>
         ) : (
@@ -424,6 +599,22 @@ export function AdminDevotionArchivesTab({
             )}
 
             <div className="flex flex-wrap items-center gap-3">
+              {syncCounts.unsynced > 0 && (
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => void handleAutoUploadPending()}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-medium uppercase tracking-[0.06em] bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {busyAction && syncProgress ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CloudUpload className="w-3.5 h-3.5" />
+                  )}
+                  Auto-Upload Pending ({syncCounts.unsynced})
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={busyAction || devotions.length === 0}
@@ -438,9 +629,9 @@ export function AdminDevotionArchivesTab({
                 Check &amp; Sync to Google Drive
               </button>
 
-              {lastSyncResult && (
+              {(lastSyncResult?.rootFolderUrl || archiveState?.rootFolderUrl) && (
                 <a
-                  href={lastSyncResult.rootFolderUrl}
+                  href={lastSyncResult?.rootFolderUrl || archiveState?.rootFolderUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs border border-[#D4AF37]/60 text-[#7F5E10] hover:bg-[#FAF8F3] transition-colors"
@@ -450,6 +641,9 @@ export function AdminDevotionArchivesTab({
                 </a>
               )}
             </div>
+            <p className="text-[11px] text-[#6B6257]">
+              While connected here, every new devotion you save in the <span className="font-medium">Devotions</span> tab auto-uploads straight into its Year &amp; Month subfolder.
+            </p>
 
             {/* Live upload progress */}
             {syncProgress && (
@@ -748,11 +942,11 @@ export function AdminDevotionArchivesTab({
                                 {monthFolder.items.map((item) => {
                                   const edition = editionMap[item.id];
                                   return (
-                                    <li key={item.id}>
+                                    <li key={item.id} className="px-4 py-3 hover:bg-white transition-colors space-y-1.5">
                                       <button
                                         type="button"
                                         onClick={() => onOpenDevotion(item.id)}
-                                        className="w-full text-left px-4 py-3 hover:bg-white transition-colors cursor-pointer space-y-1"
+                                        className="w-full text-left cursor-pointer space-y-1"
                                       >
                                         <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.07em]">
                                           <span className="text-[#7F5E10] truncate">
@@ -781,6 +975,40 @@ export function AdminDevotionArchivesTab({
                                           </p>
                                         )}
                                       </button>
+                                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[10px] uppercase tracking-[0.07em]">
+                                        {item.driveSyncStatus === 'synced' && item.driveFileId ? (
+                                          <>
+                                            <span className="inline-flex items-center gap-1 text-[#3F6212]">
+                                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                              In Drive
+                                            </span>
+                                            {item.driveDocUrl && (
+                                              <a
+                                                href={item.driveDocUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex items-center gap-1 text-[#7F5E10] hover:underline"
+                                              >
+                                                Open Doc
+                                                <ExternalLink className="w-2.5 h-2.5" />
+                                              </a>
+                                            )}
+                                          </>
+                                        ) : item.driveSyncStatus === 'failed' ? (
+                                          <span
+                                            title={item.driveLastError || 'Drive upload failed'}
+                                            className="inline-flex items-center gap-1 text-[#9A3412]"
+                                          >
+                                            <AlertCircle className="w-3 h-3 shrink-0" />
+                                            Retry Needed
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1 text-[#6B6257]">
+                                            <CloudUpload className="w-3 h-3 shrink-0" />
+                                            Pending Drive
+                                          </span>
+                                        )}
+                                      </div>
                                     </li>
                                   );
                                 })}

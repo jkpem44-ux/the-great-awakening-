@@ -71,7 +71,15 @@ import {
   fetchPrayerRequestsAdmin,
   type PrayerRequestRecord,
 } from '../lib/prayerRequestsService';
-import { fetchDevotionsAdmin, type DevotionRecord } from '../lib/devotionsService';
+import {
+  fetchDevotionsAdmin,
+  subscribeDevotionsAdmin,
+  type DevotionRecord,
+} from '../lib/devotionsService';
+import {
+  subscribeDevotionArchiveState,
+  type DevotionArchiveStateRecord,
+} from '../lib/devotionArchiveStateService';
 import { AdminPrayerRequestsTab } from './AdminPrayerRequestsTab';
 import { AdminDevotionsTab } from './AdminDevotionsTab';
 import { AdminDevotionArchivesTab } from './AdminDevotionArchivesTab';
@@ -118,6 +126,7 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
   const [testimonyMetaMap, setTestimonyMetaMap] = useState<Record<string, TestimonyMetaRecord>>({});
   const [prayerRequests, setPrayerRequests] = useState<PrayerRequestRecord[]>([]);
   const [devotions, setDevotions] = useState<DevotionRecord[]>([]);
+  const [archiveState, setArchiveState] = useState<DevotionArchiveStateRecord | null>(null);
   const [pendingDevotionId, setPendingDevotionId] = useState<string | null>(null);
   const [admins, setAdmins] = useState<AdminMemberRecord[]>([]);
   const [loadingData, setLoadingData] = useState(false);
@@ -248,6 +257,26 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
     if (!open || !authReady || !user || !isAdmin) return;
     void loadDashboardData();
   }, [open, authReady, user, isAdmin, loadDashboardData]);
+
+  // Live cross-admin sync for devotions & shared Drive archive state ONLY while Admin Desk is open.
+  useEffect(() => {
+    if (!open || !authReady || !user || !isAdmin) return;
+    const unsubDevotions = subscribeDevotionsAdmin(
+      (items) => {
+        setDevotions(items);
+      },
+      (err) => {
+        setIsQuotaError(isQuotaExceededError(err));
+      }
+    );
+    const unsubArchive = subscribeDevotionArchiveState((state) => {
+      setArchiveState(state);
+    });
+    return () => {
+      unsubDevotions();
+      unsubArchive();
+    };
+  }, [open, authReady, user, isAdmin]);
 
   // Load personal profile for signed-in non-admin member
   useEffect(() => {
@@ -1259,6 +1288,7 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
               {tab === 'devotions' && (
                 <AdminDevotionsTab
                   devotions={devotions}
+                  archiveState={archiveState}
                   callerEmail={user?.email ?? ''}
                   onRefresh={loadDashboardData}
                   onNotice={setNotice}
@@ -1275,6 +1305,8 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
                 <AdminDevotionArchivesTab
                   devotions={devotions}
                   admins={admins}
+                  archiveState={archiveState}
+                  callerEmail={user?.email ?? ''}
                   onOpenDevotion={(devotionId) => {
                     setPendingDevotionId(devotionId);
                     setTab('devotions');

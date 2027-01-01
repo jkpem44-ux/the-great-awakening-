@@ -75,7 +75,7 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Least-privilege Google Drive scope — allows creating/managing only folders & files created by this app.
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
-export const TARGET_DEVOTION_DRIVE_EMAIL = 'htmdevotion@gmail.com';
+export const TARGET_DEVOTION_DRIVE_EMAIL = 'greatawakeningfellowship@gmail.com';
 
 export const driveGoogleProvider = new GoogleAuthProvider();
 for (const scope of DRIVE_SCOPES) {
@@ -87,25 +87,47 @@ driveGoogleProvider.setCustomParameters({
 });
 
 // In-memory Drive access token cache ONLY (never stored in localStorage or sessionStorage).
+// Google OAuth access tokens typically live 60 minutes; we treat them as stale after 55 minutes
+// so admins get a clean prompt before an upload starts instead of failing mid-batch.
+const DRIVE_TOKEN_LIFETIME_MS = 55 * 60 * 1000;
 let cachedDriveAccessToken: string | null = null;
 let cachedDriveEmail: string | null = null;
+let cachedDriveExpiresAt = 0;
 
 export function setDriveAccessToken(token: string | null, email: string | null): void {
   cachedDriveAccessToken = token;
   cachedDriveEmail = email ? email.trim().toLowerCase() : null;
+  cachedDriveExpiresAt = token ? Date.now() + DRIVE_TOKEN_LIFETIME_MS : 0;
 }
 
 export function getDriveAccessToken(): string | null {
+  if (!cachedDriveAccessToken) return null;
+  if (cachedDriveExpiresAt > 0 && Date.now() >= cachedDriveExpiresAt) {
+    cachedDriveAccessToken = null;
+    cachedDriveEmail = null;
+    cachedDriveExpiresAt = 0;
+    return null;
+  }
   return cachedDriveAccessToken;
 }
 
 export function getDriveTokenEmail(): string | null {
+  if (!getDriveAccessToken()) return null;
   return cachedDriveEmail;
+}
+
+export function getDriveTokenExpiresAt(): number {
+  return cachedDriveAccessToken ? cachedDriveExpiresAt : 0;
+}
+
+export function isDriveTokenConnected(): boolean {
+  return Boolean(getDriveAccessToken());
 }
 
 export function clearDriveAccessToken(): void {
   cachedDriveAccessToken = null;
   cachedDriveEmail = null;
+  cachedDriveExpiresAt = 0;
 }
 
 onAuthStateChanged(auth, (currentUser) => {

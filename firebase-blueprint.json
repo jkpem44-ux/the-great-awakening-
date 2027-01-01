@@ -376,9 +376,92 @@
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp when the devotion was last updated."
+        },
+        "driveSyncStatus": {
+          "type": "string",
+          "description": "Shared Google Drive sync state visible to all admins.",
+          "enum": ["pending", "synced", "failed"]
+        },
+        "driveFileId": {
+          "type": "string",
+          "description": "Canonical Google Drive document ID so no duplicate Doc is created across admins.",
+          "maxLength": 160
+        },
+        "driveFolderId": {
+          "type": "string",
+          "description": "Google Drive Month subfolder ID containing this devotion.",
+          "maxLength": 160
+        },
+        "driveFolderPath": {
+          "type": "string",
+          "description": "Human-readable Drive folder path (e.g. The Great Awakening Devotions / 2027 Devotions / January 2027).",
+          "maxLength": 300
+        },
+        "driveDocUrl": {
+          "type": "string",
+          "description": "Direct Google Docs URL for this synced devotion.",
+          "maxLength": 300,
+          "pattern": "^$|^https://(docs|drive)\\.google\\.com/.*$"
+        },
+        "driveSyncedBy": {
+          "type": "string",
+          "description": "Lowercase email of the admin session that synced this devotion to Google Drive.",
+          "maxLength": 254
+        },
+        "driveSyncedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this devotion was last verified or uploaded in Google Drive."
+        },
+        "driveLastError": {
+          "type": "string",
+          "description": "Latest Drive upload error message if driveSyncStatus is 'failed'.",
+          "maxLength": 400
         }
       },
       "required": ["title", "devotionDate", "scriptureRef", "scriptureQuote", "body", "furtherStudy", "prayerPoint", "author", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DevotionArchiveState": {
+      "title": "DevotionArchiveState",
+      "description": "Shared Google Drive archive metadata (root folder ID, URL, last connected account/admin, last sync timestamp) visible to all admins so everyone shares the exact same Drive folder tree.",
+      "type": "object",
+      "properties": {
+        "rootFolderId": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "rootFolderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "rootFolderUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^$|^https://drive\\.google\\.com/drive/folders/[A-Za-z0-9_\\-]+$"
+        },
+        "targetDriveEmail": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "lastConnectedEmail": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "lastConnectedBy": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["rootFolderId", "rootFolderName", "rootFolderUrl", "targetDriveEmail", "lastConnectedEmail", "lastConnectedBy", "updatedAt"]
     },
     "UserStudyState": {
       "title": "UserStudyState",
@@ -820,6 +903,12 @@
         "$ref": "#/entities/Devotion"
       },
       "description": "Private fellowship devotions library strictly restricted to verified admins for all reads and writes."
+    },
+    "/devotionArchiveState/{stateId}": {
+      "schema": {
+        "$ref": "#/entities/DevotionArchiveState"
+      },
+      "description": "Shared Google Drive archive root folder and sync state document ('main'), strictly restricted to verified admins."
     },
     "/users/{userId}/studyState/{stateId}": {
       "schema": {
