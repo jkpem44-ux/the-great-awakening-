@@ -72,6 +72,7 @@ export function MemberAuthForm({
       const user = await signInMemberWithEmail(email, password);
       onAuthenticated?.(user);
     } catch (err) {
+      logMemberAuthError(err, mode === 'reset' ? 'Password reset' : 'Email sign-in');
       const msg =
         err instanceof Error && !('code' in err)
           ? err.message

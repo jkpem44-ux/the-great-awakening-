@@ -48,10 +48,20 @@ iPhones do not allow installing `.apk` files outside the App Store. When an iPho
 
 ---
 
-## 4. Check Firebase Sign-In Domain
+## 4. Check Firebase Sign-In Domain & API Key Referrer Allowlist
 
-Inside the Android `.apk`, Capacitor runs the bundled app on origin `https://localhost`.  
-Make sure **`localhost`** is listed under **Firebase Console → Authentication → Settings → Authorized domains** so Google Sign-In works smoothly inside the APK.
+Inside the Android `.apk`, Capacitor runs the bundled app on origin `https://localhost`.
+
+1. **Firebase Authorized domains** (`gen-lang-client-0155140805`): Ensure **`localhost`** is listed under **Firebase Console → Authentication → Settings → Authorized domains** *(already configured)*.
+2. **Google Cloud API Key HTTP Referrers** (fixes `auth/permission-denied-on-the-service` for Google Sign-In, Email/Password, and token refresh inside the APK):
+   - Open **Google Cloud Console → APIs & Services → Credentials** for project `gen-lang-client-0155140805`:
+     `https://console.cloud.google.com/apis/credentials?project=gen-lang-client-0155140805`
+   - Edit the Browser/Web API key matching `firebase-applet-config.json` (`apiKey`).
+   - Under **Application restrictions → Websites (HTTP referrers)**, add:
+     - `https://localhost/*`
+     - `https://localhost`
+   - Under **API restrictions**, confirm **Identity Toolkit API** and **Token Service API** are allowed (if restricted).
+   - Click **Save** (changes take effect within 1–5 minutes). No APK rebuild is needed afterward.
 
 ---
 

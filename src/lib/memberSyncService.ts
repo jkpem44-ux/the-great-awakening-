@@ -241,7 +241,16 @@ function formatMemberAuthErrorFriendly(
     message.includes('permission-denied-on-the-service') ||
     message.includes('permission denied on the service')
   ) {
-    return 'Google approved your account, but Firebase Authentication rejected the sign-in request (auth/permission-denied-on-the-service). This usually happens when the Google Cloud Identity Toolkit API, API key restrictions, or App Check rules block requests from this app. Please sign in with Email & Password or continue as a guest while project access is updated.';
+    const actionLabel =
+      method === 'google'
+        ? 'Google approved your account, but Firebase Authentication rejected the request'
+        : method === 'reset'
+          ? 'Firebase Authentication rejected the password reset request'
+          : 'Firebase Authentication rejected the email sign-in request';
+    if (isNativeAndroidApp()) {
+      return `${actionLabel} (auth/permission-denied-on-the-service). This app's origin (https://localhost) is currently blocked by the Firebase project's API key referrer restriction, so Google and Email sign-in are both paused inside the Android app until https://localhost/* is allowed in Google Cloud Console. You can continue as a guest offline here, or sign in on the web app at the-great-awakening.fellowship-c.workers.dev.`;
+    }
+    return `${actionLabel} (auth/permission-denied-on-the-service). This website origin is currently blocked by the Firebase project's API key referrer restriction. Please continue as a guest while project access is updated.`;
   }
   if (message.includes('access_denied') || message.includes('verification')) {
     return 'Google sign-in is temporarily limited while app verification completes. You can use Email & Password or Continue as Guest right away.';
