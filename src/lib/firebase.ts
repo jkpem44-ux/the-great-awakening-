@@ -11,8 +11,10 @@ import {
   doc,
   getDocFromServer,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
+  persistentSingleTabManager,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -20,21 +22,23 @@ import firebaseConfig from '../../firebase-applet-config.json';
 export const firebaseApp = initializeApp(firebaseConfig);
 
 // CRITICAL: Explicit Enterprise database ID from firebase-applet-config.json.
-// experimentalForceLongPolling prevents WebChannel streaming handshake failures
-// and "unavailable" timeouts inside sandboxed iframes, mobile carriers, and proxies.
-// persistentLocalCache enables full offline-first reads/writes & automatic sync on reconnect.
+// experimentalAutoDetectLongPolling lets Firestore use fast WebChannel streaming
+// when supported and automatically fall back to long-polling in restricted iframes,
+// mobile carriers, or proxies (avoiding 10s forced long-poll handshake stalls).
+// Native Capacitor runs a single WebView, so persistentSingleTabManager avoids
+// multi-tab IndexedDB lease contention; browsers keep persistentMultipleTabManager.
 function createDbInstance(): Firestore {
+  const isNative = Capacitor.isNativePlatform();
   try {
     return initializeFirestore(
       firebaseApp,
       {
         localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
+          tabManager: isNative
+            ? persistentSingleTabManager({ forceOwnership: true })
+            : persistentMultipleTabManager(),
         }),
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: {
-          timeoutSeconds: 30,
-        },
+        experimentalAutoDetectLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -42,10 +46,8 @@ function createDbInstance(): Firestore {
     return initializeFirestore(
       firebaseApp,
       {
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: {
-          timeoutSeconds: 30,
-        },
+        localCache: memoryLocalCache(),
+        experimentalAutoDetectLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -135,9 +137,11 @@ async function testConnection() {
 
     if (
       code === 'unavailable' ||
+      code === 'failed-precondition' ||
       message.includes('the client is offline') ||
       message.includes('client is offline') ||
       message.includes('could not reach cloud firestore') ||
+      message.includes("didn't respond") ||
       message.includes('unavailable')
     ) {
       console.warn(

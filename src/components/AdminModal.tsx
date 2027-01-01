@@ -6,6 +6,7 @@ import {
   BookMarked,
   BookOpen,
   Check,
+  Copy,
   Download,
   Eye,
   HeartHandshake,
@@ -20,6 +21,7 @@ import {
   Phone,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Sun,
   Trash2,
   UserPlus,
@@ -44,7 +46,7 @@ import {
 } from '../lib/memberSyncService';
 import { getSyncQueueCount } from '../utils/syncQueue';
 import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
-import { detectDeviceContext } from '../utils/deviceAndClipboard';
+import { copyTextWithFallback, detectDeviceContext } from '../utils/deviceAndClipboard';
 import { MemberAuthForm } from './MemberAuthForm';
 import {
   addAdminMember,
@@ -146,6 +148,7 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [, setVerifyTick] = useState(0);
+  const [apkLinkCopied, setApkLinkCopied] = useState(false);
 
   // Sync Firebase Auth readiness
   useEffect(() => {
@@ -1458,6 +1461,72 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
                   </div>
                 </div>
               )}
+
+              {/* Admin-Only Android APK Download Section (Always at Bottom of Admin Desk) */}
+              <section
+                aria-labelledby="admin-apk-download-heading"
+                className="px-4 sm:px-7 pt-6 pb-8 mt-6 border-t border-[#DFD7C8]"
+              >
+                <div className="bg-[#0B0A08] text-[#FAF5E9] border border-[#D4AF37]/40 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-5">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <span className="w-10 h-10 rounded-full bg-[#1C1A15] border border-[#D4AF37]/50 flex items-center justify-center shrink-0 mt-0.5">
+                      <Smartphone className="w-5 h-5 text-[#D4AF37]" />
+                    </span>
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-[10px] font-semibold tracking-[0.16em] uppercase text-[#D4AF37]">
+                        Admin Only · Android Release
+                      </p>
+                      <h3
+                        id="admin-apk-download-heading"
+                        className="font-display text-lg tracking-[0.04em] text-[#FAF5E9]"
+                      >
+                        GA Fellowship Android APK
+                      </h3>
+                      <p className="text-xs leading-relaxed text-[#CFC7B6] max-w-xl">
+                        Download the latest signed <span className="text-[#FAF5E9]">GA-Fellowship.apk</span>{' '}
+                        release (<span className="font-mono text-[11px] text-[#EED486]">org.greatawakeningfellowship.app</span>).
+                        Visible exclusively inside the authenticated Admin Desk. Install updates directly
+                        over the existing app to keep saved offline notes and highlights intact.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <a
+                      href={ANDROID_APK_DOWNLOAD_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold tracking-[0.06em] uppercase bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors whitespace-nowrap"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Download APK</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void copyTextWithFallback(ANDROID_APK_DOWNLOAD_URL).then((ok) => {
+                          if (!ok) return;
+                          setApkLinkCopied(true);
+                          window.setTimeout(() => setApkLinkCopied(false), 2400);
+                        });
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border border-[#D4AF37]/45 text-[#EED486] hover:border-[#EED486] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {apkLinkCopied ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Link Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy Link</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </section>
             </div>
           </div>
         </div>

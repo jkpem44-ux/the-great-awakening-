@@ -730,7 +730,13 @@ export default function App() {
     } catch (err) {
       // Keep bundled booklet testimonies visible if community fetch fails
       const msg = err instanceof Error ? err.message.toLowerCase() : '';
-      if (msg.includes('unavailable') || msg.includes('offline') || msg.includes('network')) {
+      if (
+        msg.includes('unavailable') ||
+        msg.includes('offline') ||
+        msg.includes('network') ||
+        msg.includes('could not reach') ||
+        msg.includes("didn't respond")
+      ) {
         console.warn('Community testimonies temporarily unavailable; showing bundled stories.');
       } else {
         console.error('Could not load approved testimonies:', err);
