@@ -597,6 +597,16 @@ export async function autoPromptNotificationPermissionOnFirstLaunch(): Promise<
 > {
   if (typeof window === 'undefined') return 'skip';
 
+  // Skip automatic first-launch prompt if App Shell onboarding Step 1 already handled it
+  try {
+    const onboardingNotif = window.localStorage.getItem('ga_app_onboarding_notif_v1');
+    if (onboardingNotif === 'allowed' || onboardingNotif === 'declined') {
+      return 'skip';
+    }
+  } catch {
+    // continue
+  }
+
   const state = await getNotificationPermissionState();
   if (state === 'granted') {
     try {

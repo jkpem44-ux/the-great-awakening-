@@ -121,6 +121,8 @@ export function hasChosenGuestMode(): boolean {
   }
 }
 
+export const GUEST_MODE_CHANGED_EVENT = 'ga-guest-mode-changed';
+
 export function setGuestModePreference(enabled: boolean): void {
   try {
     if (enabled) {
@@ -128,6 +130,7 @@ export function setGuestModePreference(enabled: boolean): void {
     } else {
       window.localStorage.removeItem(GUEST_PREF_KEY);
     }
+    window.dispatchEvent(new CustomEvent(GUEST_MODE_CHANGED_EVENT, { detail: { enabled } }));
   } catch {
     // ignore storage errors
   }
@@ -426,6 +429,7 @@ export async function signOutMember(): Promise<void> {
     }
   }
   await signOut(auth);
+  setGuestModePreference(false);
 }
 
 // ---------- Helpers ----------

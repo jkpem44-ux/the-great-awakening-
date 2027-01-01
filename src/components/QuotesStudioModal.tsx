@@ -122,6 +122,9 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
   const [textDuplicateNote, setTextDuplicateNote] = useState<string | null>(null);
   const [detectedKeywords, setDetectedKeywords] = useState<string[]>([]);
   const [exportingPresetKey, setExportingPresetKey] = useState<string | null>(null);
+  const sampleRenderReqRef = useRef(0);
+  const photoRenderReqRef = useRef(0);
+  const textRenderReqRef = useRef(0);
 
   const flash = (msg: string) => {
     setFeedback(msg);
@@ -169,6 +172,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
   useEffect(() => {
     if (!open || tab !== 'sample') return;
     let active = true;
+    const reqId = ++sampleRenderReqRef.current;
     void normalizeQuotePhotoOnCanvas(SAMPLE_QUOTE_IMAGE_PATH, {
       aspectRatio: '2:3',
       brightness: 1.03,
@@ -177,10 +181,10 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
       warmGoldTint: 0.04,
     })
       .then((res) => {
-        if (active) setSampleNormalizedUrl(res.dataUrl);
+        if (active && reqId === sampleRenderReqRef.current) setSampleNormalizedUrl(res.dataUrl);
       })
       .catch(() => {
-        if (active) setSampleNormalizedUrl(SAMPLE_QUOTE_IMAGE_PATH);
+        if (active && reqId === sampleRenderReqRef.current) setSampleNormalizedUrl(SAMPLE_QUOTE_IMAGE_PATH);
       });
     return () => {
       active = false;
@@ -191,6 +195,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
   useEffect(() => {
     if (!open || tab !== 'photo' || !photoSourceUrl) return;
     let active = true;
+    const reqId = ++photoRenderReqRef.current;
     const t = window.setTimeout(() => {
       void normalizeQuotePhotoOnCanvas(photoSourceUrl, {
         aspectRatio: photoAspect,
@@ -200,12 +205,12 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
         warmGoldTint,
       })
         .then((res) => {
-          if (!active) return;
+          if (!active || reqId !== photoRenderReqRef.current) return;
           setPhotoNormalizedUrl(res.dataUrl);
           setPhotoBlob(res.blob);
         })
         .catch(() => {
-          if (active) setPhotoNormalizedUrl(photoSourceUrl);
+          if (active && reqId === photoRenderReqRef.current) setPhotoNormalizedUrl(photoSourceUrl);
         });
     }, 120);
     return () => {
@@ -218,6 +223,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
   useEffect(() => {
     if (!open || tab !== 'text') return;
     let active = true;
+    const reqId = ++textRenderReqRef.current;
     const t = window.setTimeout(() => {
       void renderTextQuoteCardOnCanvas({
         quoteText: cardQuoteText || 'Walk in quietness before the Lord.',
@@ -227,7 +233,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
         aspectRatio: cardAspect,
       })
         .then((res) => {
-          if (!active) return;
+          if (!active || reqId !== textRenderReqRef.current) return;
           setCardPreviewUrl(res.dataUrl);
           setCardBlob(res.blob);
           setDetectedKeywords(res.detectedHighlights);

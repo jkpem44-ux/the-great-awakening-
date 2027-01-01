@@ -32,6 +32,11 @@ import { FellowshipOverviewTabs, type OverviewTabId } from './components/Fellows
 import { AppHomeView, type AppSheetId } from './components/AppHomeView';
 import { AppSettingsModal, OPEN_SETTINGS_EVENT } from './components/AppSettingsModal';
 import { AppTourModal } from './components/AppTourModal';
+import {
+  AppOnboardingGate,
+  getOnboardingNotifChoice,
+  type OnboardingNotifChoice,
+} from './components/AppOnboardingGate';
 import { WebsiteEditorialModal } from './components/WebsiteEditorialModal';
 import { detectDeviceContext, IOS_WEBAPP_MODE_EVENT } from './utils/deviceAndClipboard';
 import {
@@ -59,6 +64,8 @@ import {
 import { initAutoStartBackgroundMusic } from './utils/backgroundMusic';
 import {
   getMemberAuthErrorDetails,
+  GUEST_MODE_CHANGED_EVENT,
+  hasChosenGuestMode,
   flushPendingSyncQueue,
   loadAndMergeCloudAppPrefs,
   loadAndMergeCloudFaithGrowth,
@@ -187,6 +194,10 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [authBootstrapReady, setAuthBootstrapReady] = useState(false);
   const [adminAccessResolved, setAdminAccessResolved] = useState(false);
+  const [notifOnboardingChoice, setNotifOnboardingChoice] = useState<OnboardingNotifChoice | null>(
+    () => getOnboardingNotifChoice()
+  );
+  const [guestModeChosen, setGuestModeChosen] = useState<boolean>(() => hasChosenGuestMode());
   const [approvedTestimonies, setApprovedTestimonies] = useState<TestimonyRecord[]>([]);
   const [loadingCommunity, setLoadingCommunity] = useState(true);
   const [emblemFailed, setEmblemFailed] = useState(false);
@@ -432,23 +443,37 @@ export default function App() {
   }, [isAppExperience]);
 
   useEffect(() => {
+    const syncGuestMode = (event: Event) => {
+      const detail = (event as CustomEvent<{ enabled?: boolean }>).detail;
+      setGuestModeChosen(typeof detail?.enabled === 'boolean' ? detail.enabled : hasChosenGuestMode());
+    };
+    window.addEventListener(GUEST_MODE_CHANGED_EVENT, syncGuestMode);
+    return () => window.removeEventListener(GUEST_MODE_CHANGED_EVENT, syncGuestMode);
+  }, []);
+
+  useEffect(() => {
     let active = true;
     let unsubscribeAuth: (() => void) | null = null;
 
     const startAuthStateListener = async () => {
-      try {
-        await resolveAuthRedirectOnce();
-      } catch (error) {
-        const details = getMemberAuthErrorDetails(error);
-        console.error('Firebase redirect sign-in result failed', {
-          code: details.code || '(no error code)',
-          message: details.message || '(no error message)',
-        });
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        try {
+          await Promise.race([
+            resolveAuthRedirectOnce(),
+            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
+          ]);
+        } catch (error) {
+          const details = getMemberAuthErrorDetails(error);
+          console.error('Firebase redirect sign-in result failed', {
+            code: details.code || '(no error code)',
+            message: details.message || '(no error message)',
+          });
+        }
       }
       if (!active) return;
-      setAuthBootstrapReady(true);
       unsubscribeAuth = onAuthStateChanged(auth, (nextUser) => {
         setAuthUser(nextUser);
+        setAuthBootstrapReady(true);
         setAdminAccessResolved(false);
         setIsAdmin(false);
         if (!nextUser) {
@@ -928,6 +953,40 @@ export default function App() {
   }
 
   if (isAppExperience) {
+    // First-launch onboarding runs STRICTLY inside native Android APK or installed standalone PWA
+    const requiresOnboardingGate = isNativeAndroid || deviceContext.isStandalonePwa;
+    if (requiresOnboardingGate) {
+      if (!notifOnboardingChoice) {
+        return (
+          <AppOnboardingGate
+            step="notifications"
+            onNotifStepComplete={(choice) => setNotifOnboardingChoice(choice)}
+            onAuthComplete={() => undefined}
+          />
+        );
+      }
+      if (!authUser && !guestModeChosen) {
+        if (!authBootstrapReady) {
+          return <RouteLoadingFallback />;
+        }
+        return (
+          <AppOnboardingGate
+            step="auth"
+            onNotifStepComplete={(choice) => setNotifOnboardingChoice(choice)}
+            onAuthComplete={(user) => {
+              setAdminOpen(false);
+              if (user) {
+                setAuthUser(user);
+                setGuestModeChosen(false);
+              } else {
+                setGuestModeChosen(true);
+              }
+            }}
+          />
+        );
+      }
+    }
+
     return (
       <>
         <Navbar

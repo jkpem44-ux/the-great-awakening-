@@ -80,8 +80,7 @@ export interface SampleGateState {
 }
 
 export const SAMPLE_QUOTE_ID = 'sample_joel_quiet_places_01';
-export const REFERENCE_POSTER_PATH =
-  '/assets/aistudio/WhatsApp_Image_2026-12-30_at_14.20.27_4e092f41.jpeg';
+export const REFERENCE_POSTER_PATH = '/assets/aistudio/image_5f338758.png';
 export const SAMPLE_QUOTE_IMAGE_PATH = REFERENCE_POSTER_PATH;
 export const OFFICIAL_CREST_PATH =
   '/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg';
@@ -1215,6 +1214,7 @@ export async function normalizeQuotePhotoOnCanvas(
   canvas.height = targetH;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D unavailable.');
+  ctx.clearRect(0, 0, targetW, targetH);
 
   // Deep obsidian-to-amber lighting in letterbox frame (never washes center image)
   const bg = ctx.createRadialGradient(
@@ -1286,6 +1286,26 @@ export async function normalizeQuotePhotoOnCanvas(
 
 // ---------- Canonical Reference-Matched Text-to-Card Poster Compositor ----------
 
+async function ensureQuoteFontsLoaded(): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts) return;
+  const targets = [
+    '700 64px "Playfair Display"',
+    'italic 700 64px "Playfair Display"',
+    '400 72px "Great Vibes"',
+    '600 28px "Cinzel"',
+  ];
+  try {
+    await Promise.race([
+      Promise.allSettled(targets.map((spec) => document.fonts.load(spec))).then(
+        () => document.fonts.ready
+      ),
+      new Promise<void>((resolve) => setTimeout(resolve, 1800)),
+    ]);
+  } catch {
+    // Offline fallback uses installed serif/script fonts without blocking export
+  }
+}
+
 function drawCurvedBrushUnderline(
   ctx: CanvasRenderingContext2D,
   startX: number,
@@ -1296,22 +1316,44 @@ function drawCurvedBrushUnderline(
   const width = Math.max(24, endX - startX);
   ctx.save();
   const grad = ctx.createLinearGradient(startX, y, endX, y);
-  grad.addColorStop(0, '#D9A732');
-  grad.addColorStop(0.5, '#F5D26E');
-  grad.addColorStop(1, 'rgba(220, 168, 45, 0.72)');
+  grad.addColorStop(0, '#CFA02E');
+  grad.addColorStop(0.42, '#F3CE68');
+  grad.addColorStop(0.86, '#E4B53F');
+  grad.addColorStop(1, 'rgba(218, 166, 44, 0.72)');
   ctx.fillStyle = grad;
 
+  // Slightly organic upward-slanted brush stroke matching "God." underline in reference
   ctx.beginPath();
-  ctx.moveTo(startX, y);
-  ctx.quadraticCurveTo(startX + width * 0.45, y - thickness * 0.9, endX, y - thickness * 0.45);
+  ctx.moveTo(startX, y + thickness * 0.35);
   ctx.quadraticCurveTo(
-    startX + width * 0.5,
-    y + thickness * 0.95,
+    startX + width * 0.42,
+    y - thickness * 0.85,
+    endX,
+    y - thickness * 1.15
+  );
+  ctx.quadraticCurveTo(
+    startX + width * 0.48,
+    y + thickness * 0.85,
     startX,
-    y + thickness * 0.55
+    y + thickness * 1.1
   );
   ctx.closePath();
   ctx.fill();
+
+  // Subtle painted highlight bristle along top edge
+  ctx.globalAlpha = 0.45;
+  ctx.strokeStyle = '#FCE69B';
+  ctx.lineWidth = Math.max(1.2, thickness * 0.24);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(startX + width * 0.06, y + thickness * 0.15);
+  ctx.quadraticCurveTo(
+    startX + width * 0.45,
+    y - thickness * 0.65,
+    endX - width * 0.05,
+    y - thickness * 0.82
+  );
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -1321,20 +1363,193 @@ function drawSignatureUnderlineSweep(
   endX: number,
   y: number
 ): void {
-  const span = Math.max(80, endX - startX);
+  const span = Math.max(90, endX - startX);
   ctx.save();
-  const grad = ctx.createLinearGradient(startX, y + 6, endX, y - 10);
-  grad.addColorStop(0, 'rgba(218, 166, 44, 0.65)');
-  grad.addColorStop(0.45, '#ECC152');
-  grad.addColorStop(1, 'rgba(212, 160, 42, 0.12)');
+  const grad = ctx.createLinearGradient(startX, y + 8, endX + span * 0.06, y - 16);
+  grad.addColorStop(0, 'rgba(222, 172, 52, 0.72)');
+  grad.addColorStop(0.45, '#F0C75B');
+  grad.addColorStop(1, 'rgba(212, 160, 42, 0.14)');
   ctx.strokeStyle = grad;
-  ctx.lineWidth = 4.2;
+  ctx.lineWidth = 3.8;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(startX, y + 6);
-  ctx.quadraticCurveTo(startX + span * 0.45, y - 4, endX + span * 0.1, y - 14);
+  ctx.moveTo(startX, y + 8);
+  ctx.quadraticCurveTo(startX + span * 0.48, y - 5, endX + span * 0.08, y - 17);
   ctx.stroke();
   ctx.restore();
+}
+
+/**
+ * Draws the subtle right-edge warm dark-amber cloud glow sampled from the reference poster
+ * (`rgb(91,54,12)` upper-right edge fading smoothly to pitch obsidian `rgb(7,6,2)` before text).
+ */
+function paintRightEdgeAmberGlow(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  topY = 0
+): void {
+  ctx.save();
+  const upperEdgeGlow = ctx.createRadialGradient(
+    W * 0.96,
+    topY + H * 0.24,
+    W * 0.02,
+    W * 0.92,
+    topY + H * 0.26,
+    W * 0.46
+  );
+  upperEdgeGlow.addColorStop(0, 'rgba(128, 76, 18, 0.56)');
+  upperEdgeGlow.addColorStop(0.38, 'rgba(72, 42, 9, 0.34)');
+  upperEdgeGlow.addColorStop(0.75, 'rgba(24, 14, 3, 0.16)');
+  upperEdgeGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = upperEdgeGlow;
+  ctx.fillRect(W * 0.44, topY, W * 0.56, H * 0.72);
+
+  const midWarmGlow = ctx.createRadialGradient(
+    W * 0.88,
+    topY + H * 0.46,
+    W * 0.04,
+    W * 0.86,
+    topY + H * 0.46,
+    W * 0.42
+  );
+  midWarmGlow.addColorStop(0, 'rgba(78, 46, 10, 0.24)');
+  midWarmGlow.addColorStop(0.65, 'rgba(26, 15, 3, 0.10)');
+  midWarmGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = midWarmGlow;
+  ctx.fillRect(W * 0.44, topY, W * 0.56, H * 0.82);
+  ctx.restore();
+}
+
+/**
+ * Erases the reference poster's right-column quote + signature zone using a seamless,
+ * softly-feathered obsidian mask while leaving the left crest, billowing clouds, open Bible,
+ * left sunrise horizon, and both painted corner gold slashes 100% untouched.
+ */
+function maskReferenceQuoteZone(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number
+): void {
+  // Base pitch-obsidian erase strictly inside x: [50.2%..100%], y: [11.8%..79.5%]
+  // (crest ends at x=46.5%; opening quote starts at x=51.3%, y=15.5%;
+  //  signature sweep ends at y=77.8%; y=78.4%..82.2% is pure black above the open Bible & corner slash)
+  const leftFeatherStart = Math.round(W * 0.476);
+  const leftOpaque = Math.round(W * 0.502);
+  const clearTop = Math.round(H * 0.06);
+  const clearBottom = Math.round(H * 0.835);
+
+  const off = document.createElement('canvas');
+  off.width = W - leftFeatherStart;
+  off.height = clearBottom - clearTop;
+  const octx = off.getContext('2d');
+  if (!octx) return;
+
+  octx.clearRect(0, 0, off.width, off.height);
+  octx.fillStyle = '#050402';
+  octx.fillRect(0, 0, off.width, off.height);
+
+  // NOTE: With 'destination-in', every gradient pass MUST fill the FULL offscreen canvas
+  // so pixels outside the gradient span clamp cleanly to stop 0/1 instead of being erased.
+  octx.globalCompositeOperation = 'destination-in';
+
+  // Feather left edge cleanly between left crest (maxX=46.5%) and opening quote mark (51.3%)
+  const leftFade = octx.createLinearGradient(0, 0, leftOpaque - leftFeatherStart, 0);
+  leftFade.addColorStop(0, 'rgba(0,0,0,0)');
+  leftFade.addColorStop(1, 'rgba(0,0,0,1)');
+  octx.fillStyle = leftFade;
+  octx.fillRect(0, 0, off.width, off.height);
+
+  // Feather top edge strictly above y=11.8% so opening quote mark (y=15.5%) is 100% opaque-erased
+  const topFadeEnd = Math.max(12, Math.round(H * 0.118) - clearTop);
+  const topFade = octx.createLinearGradient(0, 0, 0, topFadeEnd);
+  topFade.addColorStop(0, 'rgba(0,0,0,0)');
+  topFade.addColorStop(1, 'rgba(0,0,0,1)');
+  octx.fillStyle = topFade;
+  octx.fillRect(0, 0, off.width, off.height);
+
+  // Feather bottom edge strictly below y=79.5% (after signature sweep ends at y=77.8%)
+  const botStart = Math.max(topFadeEnd + 20, Math.round(H * 0.795) - clearTop);
+  const botFade = octx.createLinearGradient(0, botStart, 0, off.height);
+  botFade.addColorStop(0, 'rgba(0,0,0,1)');
+  botFade.addColorStop(1, 'rgba(0,0,0,0)');
+  octx.fillStyle = botFade;
+  octx.fillRect(0, 0, off.width, off.height);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(off, leftFeatherStart, clearTop);
+  ctx.restore();
+
+  // Restore exact warm dark-amber ambient cloud glow along right edge behind new quote text
+  paintRightEdgeAmberGlow(ctx, W, H, 0);
+}
+
+/**
+ * Extracts and places the exact painted diagonal gold brush-stroke corner slashes
+ * directly from image_5f338758.png so non-2:3 aspect ratios preserve authentic rough paint edges.
+ */
+function drawExactReferenceCornerSlashes(
+  ctx: CanvasRenderingContext2D,
+  refImg: HTMLImageElement,
+  W: number,
+  H: number
+): void {
+  const iw = refImg.naturalWidth;
+  const ih = refImg.naturalHeight;
+
+  // Top-left exact slash (reference bounds: x=0..18%, y=0..8.8%)
+  const tlSW = Math.round(iw * 0.21);
+  const tlSH = Math.round(ih * 0.095);
+  const tlDW = Math.round(W * 0.22);
+  const tlDH = Math.round((tlDW * tlSH) / tlSW);
+
+  const tlOff = document.createElement('canvas');
+  tlOff.width = tlDW;
+  tlOff.height = tlDH;
+  const tlCtx = tlOff.getContext('2d');
+  if (tlCtx) {
+    tlCtx.drawImage(refImg, 0, 0, tlSW, tlSH, 0, 0, tlDW, tlDH);
+    tlCtx.globalCompositeOperation = 'destination-in';
+    // Diagonal feather so zero box corner touches adjacent dark clouds
+    const mask = tlCtx.createLinearGradient(0, 0, tlDW * 0.98, tlDH * 0.98);
+    mask.addColorStop(0, 'rgba(0,0,0,1)');
+    mask.addColorStop(0.62, 'rgba(0,0,0,1)');
+    mask.addColorStop(1, 'rgba(0,0,0,0)');
+    tlCtx.fillStyle = mask;
+    tlCtx.fillRect(0, 0, tlDW, tlDH);
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.drawImage(tlOff, 0, 0);
+    ctx.restore();
+  }
+
+  // Bottom-right exact slash (reference bounds: x=71%..100%, y=86%..100%)
+  const brSX = Math.round(iw * 0.70);
+  const brSY = Math.round(ih * 0.855);
+  const brSW = iw - brSX;
+  const brSH = ih - brSY;
+  const brDW = Math.round(W * 0.30);
+  const brDH = Math.round((brDW * brSH) / brSW);
+
+  const brOff = document.createElement('canvas');
+  brOff.width = brDW;
+  brOff.height = brDH;
+  const brCtx = brOff.getContext('2d');
+  if (brCtx) {
+    brCtx.drawImage(refImg, brSX, brSY, brSW, brSH, 0, 0, brDW, brDH);
+    brCtx.globalCompositeOperation = 'destination-in';
+    const mask = brCtx.createLinearGradient(brDW, brDH, brDW * 0.02, brDH * 0.02);
+    mask.addColorStop(0, 'rgba(0,0,0,1)');
+    mask.addColorStop(0.68, 'rgba(0,0,0,1)');
+    mask.addColorStop(1, 'rgba(0,0,0,0)');
+    brCtx.fillStyle = mask;
+    brCtx.fillRect(0, 0, brDW, brDH);
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.drawImage(brOff, W - brDW, H - brDH);
+    ctx.restore();
+  }
 }
 
 async function compositeReferenceEmblemLockup(
@@ -1342,29 +1557,28 @@ async function compositeReferenceEmblemLockup(
   W: number,
   H: number,
   aspect: QuoteAspectRatio,
-  wallpaperMode = false
+  wallpaperMode = false,
+  preloadedRef?: HTMLImageElement | null
 ): Promise<void> {
-  const boxX = aspect === '1:1' ? W * 0.022 : W * 0.012;
-  const boxY = wallpaperMode
-    ? H * 0.21
+  const boxX = aspect === '1:1' ? W * 0.014 : 0;
+  const boxW = aspect === '1:1' ? W * 0.445 : W * 0.495;
+  const destTopY = wallpaperMode
+    ? H * 0.14
     : aspect === '9:16'
-      ? H * 0.145
-      : aspect === '4:5'
-        ? H * 0.075
-        : H * 0.095;
-  const boxW = aspect === '1:1' ? W * 0.425 : W * 0.47;
+      ? H * 0.085
+      : aspect === '1:1'
+        ? H * 0.03
+        : H * 0.01;
 
-  // Prefer the high-resolution standalone official GA crest (pure black bg, screen-blended cleanly with zero blur or seam).
-  try {
-    const crestImg = await loadImageElement(OFFICIAL_CREST_PATH);
-    const iw = crestImg.naturalWidth;
-    const ih = crestImg.naturalHeight;
-
-    // Crop cleanly above "I WILL POUR OUT MY SPIRIT..." while keeping the full crest, GREAT AWAKENING, and ARISE · REVIVE · IMPACT
+  // Primary exact-clone source: full left-column crest + dramatic golden billowing clouds from image_5f338758.png
+  // (zero double-stamping, zero squashing, exact ring/dove/cross/worshipper/waterfall/road/Bible/heart/wordmark).
+  if (preloadedRef) {
+    const iw = preloadedRef.naturalWidth;
+    const ih = preloadedRef.naturalHeight;
     const sx = 0;
-    const sy = 0;
-    const sw = iw;
-    const sh = Math.round(ih * 0.852);
+    const sy = wallpaperMode || aspect === '9:16' ? Math.round(ih * 0.04) : 0;
+    const sw = Math.round(iw * 0.492);
+    const sh = Math.round(ih * 0.56) - sy;
 
     const drawW = Math.round(boxW);
     const drawH = Math.round((drawW * sh) / sw);
@@ -1373,63 +1587,78 @@ async function compositeReferenceEmblemLockup(
     off.width = drawW;
     off.height = drawH;
     const octx = off.getContext('2d');
+    if (octx) {
+      octx.drawImage(preloadedRef, sx, sy, sw, sh, 0, 0, drawW, drawH);
+
+      // Erase tiny tip of top-left corner slash when emblem shifts downward for wallpaper/story/feed
+      if (sy > 0 || destTopY > H * 0.025) {
+        octx.fillStyle = '#050402';
+        octx.beginPath();
+        octx.moveTo(0, 0);
+        octx.lineTo(drawW * 0.36, 0);
+        octx.lineTo(0, drawH * 0.16);
+        octx.closePath();
+        octx.fill();
+      }
+
+      // Feather right, bottom, and (if shifted down) top edges seamlessly into obsidian
+      // (fill full rect on each destination-in pass so interior pixels remain 100% intact)
+      octx.globalCompositeOperation = 'destination-in';
+      const rightFade = octx.createLinearGradient(drawW * 0.88, 0, drawW, 0);
+      rightFade.addColorStop(0, 'rgba(0,0,0,1)');
+      rightFade.addColorStop(1, 'rgba(0,0,0,0)');
+      octx.fillStyle = rightFade;
+      octx.fillRect(0, 0, drawW, drawH);
+
+      const bottomFade = octx.createLinearGradient(0, drawH * 0.89, 0, drawH);
+      bottomFade.addColorStop(0, 'rgba(0,0,0,1)');
+      bottomFade.addColorStop(1, 'rgba(0,0,0,0)');
+      octx.fillStyle = bottomFade;
+      octx.fillRect(0, 0, drawW, drawH);
+
+      if (destTopY > H * 0.025) {
+        const topFade = octx.createLinearGradient(0, 0, 0, drawH * 0.09);
+        topFade.addColorStop(0, 'rgba(0,0,0,0)');
+        topFade.addColorStop(1, 'rgba(0,0,0,1)');
+        octx.fillStyle = topFade;
+        octx.fillRect(0, 0, drawW, drawH);
+      }
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.drawImage(off, Math.round(boxX), Math.round(destTopY));
+      ctx.restore();
+      return;
+    }
+  }
+
+  // Fallback: high-resolution standalone official GA crest
+  try {
+    const crestImg = await loadImageElement(OFFICIAL_CREST_PATH);
+    const iw = crestImg.naturalWidth;
+    const ih = crestImg.naturalHeight;
+    const sh = Math.round(ih * 0.852);
+    const drawW = Math.round(boxW * 0.94);
+    const drawH = Math.round((drawW * sh) / iw);
+    const off = document.createElement('canvas');
+    off.width = drawW;
+    off.height = drawH;
+    const octx = off.getContext('2d');
     if (!octx) throw new Error('Offscreen canvas unavailable');
-
-    octx.drawImage(crestImg, sx, sy, sw, sh, 0, 0, drawW, drawH);
-
-    // Subtle feather along bottom edge only so tagline settles seamlessly with zero hard line
+    octx.drawImage(crestImg, 0, 0, iw, sh, 0, 0, drawW, drawH);
     octx.globalCompositeOperation = 'destination-in';
     const bottomFade = octx.createLinearGradient(0, drawH * 0.94, 0, drawH);
     bottomFade.addColorStop(0, 'rgba(0,0,0,1)');
     bottomFade.addColorStop(1, 'rgba(0,0,0,0)');
     octx.fillStyle = bottomFade;
-    octx.fillRect(0, drawH * 0.94, drawW, drawH * 0.06);
-
-    ctx.save();
-    // Screen blend makes pure black background pixels completely invisible on the warm obsidian-amber lighting
-    ctx.globalCompositeOperation = 'screen';
-    ctx.drawImage(off, Math.round(boxX), Math.round(boxY));
-    ctx.restore();
-    return;
-  } catch {
-    // Fall back to reference poster emblem crop or crisp vector crest
-  }
-
-  try {
-    const refImg = await loadImageElement(REFERENCE_POSTER_PATH);
-    const iw = refImg.naturalWidth;
-    const ih = refImg.naturalHeight;
-
-    const sx = Math.round(iw * 0.005);
-    const sy = Math.round(ih * 0.08);
-    const sw = Math.round(iw * 0.485);
-    const sh = Math.round(ih * 0.46);
-
-    const drawW = Math.round(boxW);
-    const drawH = Math.round((drawW * sh) / sw);
-
-    const off = document.createElement('canvas');
-    off.width = drawW;
-    off.height = drawH;
-    const octx = off.getContext('2d');
-    if (!octx) throw new Error('Offscreen canvas unavailable');
-
-    octx.drawImage(refImg, sx, sy, sw, sh, 0, 0, drawW, drawH);
-    octx.globalCompositeOperation = 'destination-in';
-    const rightMask = octx.createLinearGradient(drawW * 0.8, 0, drawW, 0);
-    rightMask.addColorStop(0, 'rgba(0,0,0,1)');
-    rightMask.addColorStop(1, 'rgba(0,0,0,0)');
-    octx.fillStyle = rightMask;
     octx.fillRect(0, 0, drawW, drawH);
-
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    ctx.drawImage(off, Math.round(boxX), Math.round(boxY));
+    ctx.drawImage(off, Math.round(boxX + W * 0.015), Math.round(destTopY + H * 0.07));
     ctx.restore();
   } catch {
-    // Pure vector fallback if assets cannot be read
     const cx = boxX + boxW * 0.5;
-    const cy = boxY + boxW * 0.46;
+    const cy = destTopY + boxW * 0.54;
     const r = boxW * 0.36;
     ctx.save();
     ctx.fillStyle = '#0D0B07';
@@ -1440,12 +1669,12 @@ async function compositeReferenceEmblemLockup(
     ctx.lineWidth = 4;
     ctx.stroke();
     ctx.fillStyle = '#EED486';
-    ctx.font = `bold ${Math.round(r * 0.65)}px Georgia, serif`;
+    ctx.font = `bold ${Math.round(r * 0.65)}px "Playfair Display", Georgia, serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('GA', cx, cy);
     ctx.fillStyle = '#FAF5E9';
-    ctx.font = '600 28px Georgia, serif';
+    ctx.font = '600 28px "Cinzel", Georgia, serif';
     ctx.fillText('GREAT AWAKENING', cx, cy + r + 36);
     ctx.fillStyle = '#D4AF37';
     ctx.font = '500 14px sans-serif';
@@ -1458,21 +1687,28 @@ async function compositeSunriseOpenBibleHorizon(
   ctx: CanvasRenderingContext2D,
   W: number,
   H: number,
-  aspect: QuoteAspectRatio
+  aspect: QuoteAspectRatio,
+  preloadedRef?: HTMLImageElement | null
 ): Promise<void> {
-  const horizonH = Math.round(
-    aspect === '9:16' ? H * 0.33 : aspect === '1:1' ? H * 0.30 : aspect === '4:5' ? H * 0.35 : H * 0.375
-  );
+  // Maintain exact natural aspect ratio of lower sunrise + open Bible slice (y: 62.5%..100% of 858x1280)
+  const sliceTopPct = 0.625;
+  const naturalSliceRatio = (1280 * (1 - sliceTopPct)) / 858; // ~0.5594
+  const maxAllowedH =
+    aspect === '9:16'
+      ? H * 0.315
+      : aspect === '1:1'
+        ? H * 0.34
+        : aspect === '4:5'
+          ? H * 0.39
+          : H * 0.375;
+  const horizonH = Math.round(Math.min(maxAllowedH, W * naturalSliceRatio));
   const destY = H - horizonH;
 
-  try {
-    const refImg = await loadImageElement(REFERENCE_POSTER_PATH);
-    const iw = refImg.naturalWidth;
-    const ih = refImg.naturalHeight;
-
-    // Lower horizon slice (sunlit mountain horizon + glowing open Bible + warm clouds)
+  if (preloadedRef) {
+    const iw = preloadedRef.naturalWidth;
+    const ih = preloadedRef.naturalHeight;
     const sx = 0;
-    const sy = Math.round(ih * 0.632);
+    const sy = Math.round(ih * sliceTopPct);
     const sw = iw;
     const sh = ih - sy;
 
@@ -1480,58 +1716,66 @@ async function compositeSunriseOpenBibleHorizon(
     off.width = W;
     off.height = horizonH;
     const octx = off.getContext('2d');
-    if (!octx) throw new Error('Horizon offscreen unavailable');
+    if (octx) {
+      // Scale cleanly preserving proportion; anchor to bottom edge so rocky ground + full open Bible never clip
+      const scale = Math.max(W / sw, horizonH / sh);
+      const drawW = Math.round(sw * scale);
+      const drawH = Math.round(sh * scale);
+      const dx = Math.round((W - drawW) * 0.25); // keep left sunrise + Bible centered cleanly
+      const dy = horizonH - drawH;
+      octx.drawImage(preloadedRef, sx, sy, sw, sh, dx, dy, drawW, drawH);
 
-    octx.drawImage(refImg, sx, sy, sw, sh, 0, 0, W, horizonH);
+      // Erase exact reference signature pocket mapped into scaled destination coordinates
+      // (ref signature ends at y=0.778*ih, black gap extends to 0.822*ih, starts at x=0.534*iw)
+      const clearX = Math.max(0, Math.round(dx + (iw * 0.485 - sx) * scale));
+      const clearBottomY = Math.round(dy + (ih * 0.828 - sy) * scale);
+      if (clearBottomY > 0 && clearX < W) {
+        const clearH = Math.min(horizonH, Math.max(1, clearBottomY));
+        const clearW = W - clearX;
+        const clearOff = document.createElement('canvas');
+        clearOff.width = clearW;
+        clearOff.height = clearH;
+        const cctx = clearOff.getContext('2d');
+        if (cctx) {
+          cctx.fillStyle = '#050402';
+          cctx.fillRect(0, 0, clearW, clearH);
+          cctx.globalCompositeOperation = 'destination-in';
+          const lFade = cctx.createLinearGradient(0, 0, Math.max(8, clearW * 0.14), 0);
+          lFade.addColorStop(0, 'rgba(0,0,0,0)');
+          lFade.addColorStop(1, 'rgba(0,0,0,1)');
+          cctx.fillStyle = lFade;
+          cctx.fillRect(0, 0, clearW, clearH);
+          const bStart = Math.max(0, Math.round(clearH * 0.82));
+          const bFade = cctx.createLinearGradient(0, bStart, 0, clearH);
+          bFade.addColorStop(0, 'rgba(0,0,0,1)');
+          bFade.addColorStop(1, 'rgba(0,0,0,0)');
+          cctx.fillStyle = bFade;
+          cctx.fillRect(0, 0, clearW, clearH);
+          octx.drawImage(clearOff, clearX, 0);
+        }
+      }
 
-    // Paint completely opaque feathered obsidian veil over right-upper pocket (where reference's signature sat)
-    // so generated cards NEVER display ghosted signature text, while keeping the open Bible crisp!
-    octx.fillStyle = '#070604';
-    octx.fillRect(Math.round(W * 0.56), 0, W, Math.round(horizonH * 0.58));
+      // Soft top-edge feather so sunrise clouds rise organically out of obsidian above
+      octx.globalCompositeOperation = 'destination-in';
+      const topFade = octx.createLinearGradient(0, 0, 0, horizonH);
+      topFade.addColorStop(0, 'rgba(0,0,0,0)');
+      topFade.addColorStop(0.22, 'rgba(0,0,0,1)');
+      topFade.addColorStop(1, 'rgba(0,0,0,1)');
+      octx.fillStyle = topFade;
+      octx.fillRect(0, 0, W, horizonH);
 
-    const sigFeather = octx.createRadialGradient(
-      W * 0.72,
-      horizonH * 0.30,
-      W * 0.08,
-      W * 0.72,
-      horizonH * 0.30,
-      W * 0.36
-    );
-    sigFeather.addColorStop(0, 'rgba(7, 6, 4, 1)');
-    sigFeather.addColorStop(0.68, 'rgba(7, 6, 4, 0.98)');
-    sigFeather.addColorStop(1, 'rgba(7, 6, 4, 0)');
-    octx.fillStyle = sigFeather;
-    octx.fillRect(W * 0.38, 0, W * 0.62, horizonH * 0.80);
-
-    // Soft top-edge blend gradient so horizon rises naturally from pure obsidian above
-    octx.globalCompositeOperation = 'destination-in';
-    const topFade = octx.createLinearGradient(0, 0, 0, horizonH);
-    topFade.addColorStop(0, 'rgba(0,0,0,0)');
-    topFade.addColorStop(0.28, 'rgba(0,0,0,1)');
-    topFade.addColorStop(1, 'rgba(0,0,0,1)');
-    octx.fillStyle = topFade;
-    octx.fillRect(0, 0, W, horizonH);
-
-    ctx.drawImage(off, 0, destY);
-  } catch {
-    const sunGlow = ctx.createRadialGradient(W * 0.16, H * 0.79, 10, W * 0.16, H * 0.79, W * 0.58);
-    sunGlow.addColorStop(0, 'rgba(255, 212, 110, 0.50)');
-    sunGlow.addColorStop(0.5, 'rgba(198, 138, 34, 0.22)');
-    sunGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = sunGlow;
-    ctx.fillRect(0, destY, W, horizonH);
+      ctx.drawImage(off, 0, destY);
+      return;
+    }
   }
 
-  // Add subtle golden volumetric sun bloom above open Bible spine to match reference radiance
-  const spineGlow = ctx.createRadialGradient(W * 0.17, destY + horizonH * 0.44, 6, W * 0.17, destY + horizonH * 0.44, W * 0.28);
-  spineGlow.addColorStop(0, 'rgba(255, 224, 128, 0.32)');
-  spineGlow.addColorStop(0.5, 'rgba(214, 152, 36, 0.10)');
-  spineGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  ctx.fillStyle = spineGlow;
-  ctx.fillRect(0, destY, W * 0.65, horizonH);
-  ctx.restore();
+  // Pure atmospheric fallback if reference image fails to load
+  const sunGlow = ctx.createRadialGradient(W * 0.16, H * 0.79, 10, W * 0.16, H * 0.79, W * 0.58);
+  sunGlow.addColorStop(0, 'rgba(255, 212, 110, 0.50)');
+  sunGlow.addColorStop(0.5, 'rgba(198, 138, 34, 0.22)');
+  sunGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = sunGlow;
+  ctx.fillRect(0, destY, W, horizonH);
 }
 
 export async function renderTextQuoteCardOnCanvas(options: {
@@ -1549,16 +1793,7 @@ export async function renderTextQuoteCardOnCanvas(options: {
   height: number;
   detectedHighlights: string[];
 }> {
-  if (typeof document !== 'undefined' && document.fonts?.ready) {
-    try {
-      await Promise.race([
-        document.fonts.ready,
-        new Promise((resolve) => setTimeout(resolve, 1200)),
-      ]);
-    } catch {
-      // Proceed immediately with installed/fallback fonts when offline
-    }
-  }
+  await ensureQuoteFontsLoaded();
 
   const spec = ASPECT_RATIO_DIMENSIONS[options.aspectRatio];
   const W = spec.width;
@@ -1571,60 +1806,81 @@ export async function renderTextQuoteCardOnCanvas(options: {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D unavailable.');
 
-  // 1. Canonical Obsidian & Warm Amber Volumetric Lighting Backdrop
-  const baseGrad = ctx.createLinearGradient(0, 0, W, H);
-  baseGrad.addColorStop(0, '#070604');
-  baseGrad.addColorStop(0.48, '#080705');
-  baseGrad.addColorStop(1, '#140E05');
-  ctx.fillStyle = baseGrad;
+  // Load canonical lossless reference poster once (used cleanly across all presets)
+  let refImg: HTMLImageElement | null = null;
+  try {
+    refImg = await loadImageElement(REFERENCE_POSTER_PATH);
+  } catch {
+    refImg = null;
+  }
+
+  // 1. Clean Canvas + Deep Pitch-Black / Obsidian Base (prevents any stacked ghosting)
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#050402';
   ctx.fillRect(0, 0, W, H);
 
-  // Top-left warm amber cloud glow behind dove/cross above crest
-  const topCloudGlow = ctx.createRadialGradient(W * 0.24, H * (wallpaperMode ? 0.14 : 0.05), 10, W * 0.24, H * (wallpaperMode ? 0.16 : 0.08), W * 0.44);
-  topCloudGlow.addColorStop(0, 'rgba(222, 168, 56, 0.30)');
-  topCloudGlow.addColorStop(0.52, 'rgba(165, 114, 28, 0.12)');
-  topCloudGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = topCloudGlow;
-  ctx.fillRect(0, 0, W, H * 0.48);
+  if (options.aspectRatio === '2:3' && refImg) {
+    // EXACT 2:3 BASELINE CLONE: preserve 100% of original clouds, GA crest, wordmark, sunrise,
+    // open Bible, top-left diagonal gold brush slash, and bottom-right diagonal gold brush slash.
+    ctx.drawImage(refImg, 0, 0, W, H);
+    // Seamlessly mask ONLY the old right-column text + signature zone and restore right-edge amber glow
+    maskReferenceQuoteZone(ctx, W, H);
+  } else {
+    // Proportional multi-preset composition (4:5 Feed, 1:1 Square, 9:16 Story, 9:16 Wallpaper)
+    paintRightEdgeAmberGlow(ctx, W, H, wallpaperMode ? H * 0.08 : 0);
 
-  // Subtle right-hand warm amber ambient glow behind quote zone (matches reference poster warmth)
-  const rightAmbient = ctx.createRadialGradient(W * 0.88, H * 0.36, 12, W * 0.84, H * 0.38, W * 0.56);
-  rightAmbient.addColorStop(0, 'rgba(208, 148, 40, 0.18)');
-  rightAmbient.addColorStop(0.55, 'rgba(145, 98, 22, 0.07)');
-  rightAmbient.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = rightAmbient;
-  ctx.fillRect(W * 0.34, 0, W * 0.66, H);
+    // Lower sunrise + rocky ground + wide open Bible horizon anchored to bottom edge
+    await compositeSunriseOpenBibleHorizon(ctx, W, H, options.aspectRatio, refImg);
 
-  // 2. Luminous Sunrise & Open Bible Lower Horizon + Zero-Ghost Signature Mask
-  await compositeSunriseOpenBibleHorizon(ctx, W, H, options.aspectRatio);
+    // Left column GA crest + billowing warm-amber clouds (zero double-stamp)
+    await compositeReferenceEmblemLockup(ctx, W, H, options.aspectRatio, wallpaperMode, refImg);
 
-  // 3. Left Emblem Zone (high-res standalone GA crest + GREAT AWAKENING / ARISE · REVIVE · IMPACT)
-  await compositeReferenceEmblemLockup(ctx, W, H, options.aspectRatio, wallpaperMode);
+    // Exact painted diagonal gold brush-stroke corner slashes anchored to extreme corners
+    if (refImg) {
+      drawExactReferenceCornerSlashes(ctx, refImg, W, H);
+    } else {
+      drawTexturedDiagonalCornerAccents(ctx, W, H);
+    }
+  }
 
-  // 4. Textured Multi-Bristle Diagonal Gold Corner Brush Accents (Top-Left + Bottom-Right)
-  drawTexturedDiagonalCornerAccents(ctx, W, H);
-
-  // 5. Right Editorial Serif Typography Column + Auto Gold Highlights + Underlined Focal Word + Cursive Signature
-  const rightZoneX = options.aspectRatio === '1:1' ? W * 0.475 : W * 0.52;
-  const maxTextW = options.aspectRatio === '1:1' ? W * 0.47 : W * 0.425;
+  // 2. Right Column — Exact Editorial Serif Quote Typography
+  // Safe column clearance from left crest (maxX≈46.5% on 2:3/4:5/9:16, ≈43.5% on 1:1):
+  //   quoteColX ≈ 54.2% W (opening “ at ≈51.6% W → >50px clear gap from crest)
+  const quoteColX = Math.round(options.aspectRatio === '1:1' ? W * 0.505 : W * 0.542);
+  const rightEdgePad = Math.round(W * 0.05);
+  const maxTextW = Math.max(240, W - quoteColX - rightEdgePad);
 
   const cleanQuote = options.quoteText.trim().replace(/^["“]+/, '').replace(/["”]+$/, '');
   const quoteWords = `${cleanQuote}”`.split(/\s+/).filter(Boolean);
 
-  // Auto-size serif font so short, medium, and long quotes balance boldly like the reference poster
-  const targetMaxLines = options.aspectRatio === '1:1' ? 8 : options.aspectRatio === '4:5' ? 9 : 11;
-  let fontSize = options.aspectRatio === '1:1' ? 50 : options.aspectRatio === '4:5' ? 58 : 66;
-  if (cleanQuote.length > 165) fontSize -= 12;
-  else if (cleanQuote.length > 115) fontSize -= 6;
+  const isExactBaseline = options.aspectRatio === '2:3';
+  const targetMaxLines =
+    options.aspectRatio === '1:1' ? 8 : options.aspectRatio === '4:5' ? 9 : 10;
+  let fontSize =
+    options.aspectRatio === '1:1'
+      ? 54
+      : options.aspectRatio === '4:5'
+        ? 64
+        : isExactBaseline
+          ? 74
+          : 72;
+
+  if (cleanQuote.length > 180) fontSize -= 16;
+  else if (cleanQuote.length > 130) fontSize -= 10;
+  else if (cleanQuote.length > 105) fontSize -= 4;
 
   const serifFamily = '"Playfair Display", Georgia, "Times New Roman", serif';
+  const firstLineIndent = Math.round(fontSize * 0.46);
+
   const computeLines = (size: number) => {
     ctx.font = `700 ${size}px ${serifFamily}`;
+    const indent = Math.round(size * 0.46);
     const result: string[][] = [];
     let currentLine: string[] = [];
     for (const word of quoteWords) {
       const test = [...currentLine, word].join(' ');
-      if (ctx.measureText(test).width > maxTextW && currentLine.length > 0) {
+      const availW = result.length === 0 ? maxTextW - indent : maxTextW;
+      if (ctx.measureText(test).width > availW && currentLine.length > 0) {
         result.push(currentLine);
         currentLine = [word];
       } else {
@@ -1636,35 +1892,65 @@ export async function renderTextQuoteCardOnCanvas(options: {
   };
 
   let lines = computeLines(fontSize);
-  while (lines.length > targetMaxLines && fontSize > 34) {
-    fontSize -= 3;
+  while (lines.length > targetMaxLines && fontSize > 36) {
+    fontSize -= 2;
     lines = computeLines(fontSize);
   }
 
-  const lineHeight = Math.round(fontSize * 1.15);
+  const lineHeight = Math.round(fontSize * 1.13);
   const blockTextHeight = lines.length * lineHeight;
-  const signatureBlockH = options.reference.trim() ? 200 : 158;
-  const totalBlockH = blockTextHeight + signatureBlockH;
+  const sigFontSize =
+    options.aspectRatio === '1:1' ? 62 : options.aspectRatio === '4:5' ? 74 : 84;
+  const ruleGap = Math.round(fontSize * 0.62);
+  const sigGap = Math.round(sigFontSize * 1.12);
+  const refBlockH = options.reference.trim() ? 48 : 0;
+  const totalBlockH = blockTextHeight + ruleGap + sigGap + 24 + refBlockH;
 
-  // Vertical balance inside right column above bottom-right brush band (extra top headroom in wallpaper mode)
-  const availableTop = wallpaperMode ? H * 0.24 : options.aspectRatio === '9:16' ? H * 0.16 : H * 0.12;
-  const availableBottom = H * (options.aspectRatio === '1:1' ? 0.85 : 0.835);
+  // Vertical zone tailored per preset so crest, Bible, and corner slashes are never clipped or crowded
+  const availableTop = wallpaperMode
+    ? H * 0.21
+    : options.aspectRatio === '9:16'
+      ? H * 0.145
+      : options.aspectRatio === '4:5'
+        ? H * 0.095
+        : options.aspectRatio === '1:1'
+          ? H * 0.085
+          : H * 0.145;
+  const availableBottom =
+    options.aspectRatio === '1:1'
+      ? H * 0.80
+      : options.aspectRatio === '4:5'
+        ? H * 0.785
+        : options.aspectRatio === '9:16'
+          ? H * 0.78
+          : H * 0.795;
+
   const startY = Math.max(
-    availableTop + fontSize,
-    Math.round((availableTop + availableBottom - totalBlockH) / 2) + fontSize
+    Math.round(availableTop + fontSize * 0.92),
+    Math.round((availableTop + availableBottom - totalBlockH) / 2) + Math.round(fontSize * 0.9)
   );
 
-  // Opening Gold Quote Mark (“) tucked top-left of line 1
+  const line1X = quoteColX + firstLineIndent;
+
+  // Reset shadow state cleanly before typography pass
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+
+  // Opening Warm-Gold Double Quotation Mark (“) floating above-left of first word
   ctx.save();
-  ctx.fillStyle = '#E5B842';
-  ctx.font = `700 ${Math.round(fontSize * 1.65)}px ${serifFamily}`;
+  ctx.fillStyle = '#E8B843';
+  ctx.shadowColor = 'rgba(220, 170, 48, 0.16)';
+  ctx.shadowBlur = 6;
+  ctx.font = `700 ${Math.round(fontSize * 1.48)}px ${serifFamily}`;
   ctx.textAlign = 'left';
-  ctx.fillText('“', rightZoneX - Math.round(fontSize * 0.86), startY - Math.round(fontSize * 0.08));
+  ctx.fillText('“', quoteColX - Math.round(fontSize * 0.34), startY - Math.round(fontSize * 0.12));
   ctx.restore();
 
   const emphasis = extractQuoteEmphasisPlan(cleanQuote, options.highlightWords);
 
-  // Locate the LAST index of underlineToken so underline only decorates its focal appearance
+  // Locate the LAST appearance of underlineToken so the gold brush underline accents only the focal closing word(s)
   let underlineOccurrenceTarget: { lineIdx: number; wordIdx: number } | null = null;
   if (emphasis.underlineToken) {
     lines.forEach((lw, li) => {
@@ -1678,24 +1964,27 @@ export async function renderTextQuoteCardOnCanvas(options: {
 
   let y = startY;
   lines.forEach((lineWords, lineIdx) => {
-    let cursorX = rightZoneX;
+    let cursorX = lineIdx === 0 ? line1X : quoteColX;
     ctx.textAlign = 'left';
 
     lineWords.forEach((w, wordIdx) => {
       const clean = cleanWordToken(w);
       const isGold = emphasis.highlightSet.has(clean);
-      const fontSpec = `${isGold ? 'italic ' : ''}700 ${fontSize}px ${serifFamily}`;
-      ctx.font = fontSpec;
-      ctx.fillStyle = isGold ? '#E8BA44' : '#FAF6EE';
+      ctx.font = `${isGold ? 'italic ' : ''}700 ${fontSize}px ${serifFamily}`;
+      ctx.fillStyle = isGold ? '#EAB948' : '#FAF7F0';
 
       if (isGold) {
         ctx.save();
-        ctx.shadowColor = 'rgba(212, 175, 55, 0.25)';
-        ctx.shadowBlur = 10;
+        ctx.shadowColor = 'rgba(218, 168, 44, 0.18)';
+        ctx.shadowBlur = 6;
         ctx.fillText(w, cursorX, y);
         ctx.restore();
       } else {
+        ctx.save();
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
         ctx.fillText(w, cursorX, y);
+        ctx.restore();
       }
 
       const wordOnlyW = ctx.measureText(w).width;
@@ -1711,7 +2000,7 @@ export async function renderTextQuoteCardOnCanvas(options: {
           cursorX - 2,
           cursorX + wordOnlyW + 4,
           y + Math.round(fontSize * 0.22),
-          Math.max(4, Math.round(fontSize * 0.085))
+          Math.max(4, Math.round(fontSize * 0.088))
         );
       }
 
@@ -1721,46 +2010,47 @@ export async function renderTextQuoteCardOnCanvas(options: {
     y += lineHeight;
   });
 
-  // Short crisp horizontal gold divider bar
-  const ruleY = y + Math.round(fontSize * 0.45);
+  // Short crisp horizontal gold rule left-aligned beneath the quote block
+  const ruleY = y + Math.round(fontSize * 0.42);
   ctx.save();
-  ctx.strokeStyle = '#E5B842';
-  ctx.lineWidth = 3.5;
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#E8B843';
+  ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.055));
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(rightZoneX + 4, ruleY);
-  ctx.lineTo(rightZoneX + 94, ruleY);
+  ctx.moveTo(quoteColX + 2, ruleY);
+  ctx.lineTo(quoteColX + Math.round(W * 0.095), ruleY);
   ctx.stroke();
   ctx.restore();
 
-  // Cursive Gold Signature ("Joel Mugalya") + subtle curved upward brush sweep
+  // Single crisp handwritten warm-gold cursive/script signature ("Joel Mugalya") + delicate sweep
   const authorText = options.author.trim() || 'Joel Mugalya';
-  const sigFontSize = options.aspectRatio === '1:1' ? 58 : 72;
-  const sigY = ruleY + Math.round(sigFontSize * 1.18);
+  const sigY = ruleY + sigGap;
 
   ctx.save();
-  ctx.fillStyle = '#E8BA44';
-  ctx.shadowColor = 'rgba(212, 175, 55, 0.25)';
-  ctx.shadowBlur = 12;
+  ctx.fillStyle = '#EAB948';
+  ctx.shadowColor = 'rgba(218, 168, 44, 0.18)';
+  ctx.shadowBlur = 7;
   ctx.font = `400 ${sigFontSize}px "Great Vibes", "Brush Script MT", "Segoe Script", "Snell Roundhand", "Apple Chancery", Georgia, serif`;
   ctx.textAlign = 'left';
-  ctx.fillText(authorText, rightZoneX + 2, sigY);
+  ctx.fillText(authorText, quoteColX - 2, sigY);
   const sigWidth = ctx.measureText(authorText).width;
   ctx.restore();
 
   drawSignatureUnderlineSweep(
     ctx,
-    rightZoneX + 8,
-    rightZoneX + Math.min(sigWidth + 18, maxTextW * 0.96),
+    quoteColX + 6,
+    quoteColX + Math.min(sigWidth + 12, maxTextW * 0.96),
     sigY + 12
   );
 
   if (options.reference.trim()) {
     ctx.save();
     ctx.fillStyle = '#C6BBA6';
-    ctx.font = '500 22px Georgia, serif';
+    ctx.font = '500 22px "Lora", Georgia, serif';
     ctx.textAlign = 'left';
-    ctx.fillText(options.reference.trim(), rightZoneX + 4, sigY + 52);
+    ctx.fillText(options.reference.trim(), quoteColX + 2, sigY + 52);
     ctx.restore();
   }
 
