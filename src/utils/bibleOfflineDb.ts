@@ -10,8 +10,18 @@ export const CHAPTER_IDB_VERSION = 2;
 export const CHAPTER_IDB_STORE = 'chapters';
 export const CROSSREF_IDB_STORE = 'crossRefs';
 export const COMMENTARY_IDB_STORE = 'commentaries';
+export const BIBLE_OFFLINE_UPDATED_EVENT = 'ga-bible-offline-updated';
 
 let idbPromise: Promise<IDBDatabase | null> | null = null;
+
+export function notifyOfflineLibraryUpdated(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(BIBLE_OFFLINE_UPDATED_EVENT));
+  } catch {
+    // non-fatal
+  }
+}
 
 export function openBibleIdb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -133,10 +143,6 @@ export function writeIdbCommentary(cacheKey: string, entries: StudyNoteEntry[]):
   idbPutValue(COMMENTARY_IDB_STORE, cacheKey, entries);
 }
 
-/**
- * Checks if ANY other commentary edition is cached offline for the given book/chapter
- * (so switching editions while offline still yields genuine study notes instead of an empty panel).
- */
 export async function findAnyCachedCommentaryForChapter(
   usfm: string,
   chapter: number,
@@ -173,9 +179,6 @@ export async function findAnyCachedCommentaryForChapter(
   });
 }
 
-/**
- * Finds any offline-saved translation for a given book & chapter (used by Compare/Snippets offline).
- */
 export async function findAnyCachedChapter(
   usfm: string,
   chapter: number,
@@ -224,19 +227,106 @@ export interface OfflineLibraryStats {
   crossRefChapters: number;
   commentaryChapters: number;
   hasFullKjv: boolean;
+  chaptersByVersion: Record<string, number>;
+  downloadedVersionIds: string[];
   estimatedPrecisionPercent: number;
   isOnline: boolean;
 }
 
 export const TOTAL_CANONICAL_CHAPTERS = KJV_BOOKS.reduce((sum, b) => sum + b.chapters, 0); // 1189
+export const TOTAL_OT_CHAPTERS = KJV_BOOKS.filter((b) => b.testament === 'OT').reduce(
+  (sum, b) => sum + b.chapters,
+  0
+); // 929
+export const TOTAL_NT_CHAPTERS = KJV_BOOKS.filter((b) => b.testament === 'NT').reduce(
+  (sum, b) => sum + b.chapters,
+  0
+); // 260
+
+export function getExpectedVersionChapters(testamentScope?: 'ALL' | 'OT' | 'NT'): number {
+  if (testamentScope === 'OT') return TOTAL_OT_CHAPTERS;
+  if (testamentScope === 'NT') return TOTAL_NT_CHAPTERS;
+  return TOTAL_CANONICAL_CHAPTERS;
+}
+
+export async function getCachedKeysForVersion(versionId: string): Promise<Set<string>> {
+  const keys = new Set<string>();
+  const prefix = `${versionId.toUpperCase()}_`;
+  const db = await openBibleIdb();
+  if (!db || !db.objectStoreNames.contains(CHAPTER_IDB_STORE)) return keys;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(CHAPTER_IDB_STORE, 'readonly');
+      const req = tx.objectStore(CHAPTER_IDB_STORE).openKeyCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const key = String(cursor.key);
+        if (key.startsWith(prefix)) keys.add(key);
+        cursor.continue();
+      };
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+  return keys;
+}
+
+export async function removeOfflineVersionPack(versionId: string): Promise<number> {
+  const prefix = `${versionId.toUpperCase()}_`;
+  let removed = 0;
+  const db = await openBibleIdb();
+  if (db && db.objectStoreNames.contains(CHAPTER_IDB_STORE)) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(CHAPTER_IDB_STORE, 'readwrite');
+        const store = tx.objectStore(CHAPTER_IDB_STORE);
+        const req = store.openKeyCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) return;
+          const key = String(cursor.key);
+          if (key.startsWith(prefix)) {
+            store.delete(cursor.key);
+            removed += 1;
+          }
+          cursor.continue();
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+  try {
+    const lsPrefix = `ga_bible_ch_v2_${prefix}`;
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(lsPrefix)) toRemove.push(k);
+    }
+    for (const k of toRemove) {
+      window.localStorage.removeItem(k);
+    }
+  } catch {
+    // non-fatal
+  }
+  notifyOfflineLibraryUpdated();
+  return removed;
+}
 
 export async function getOfflineLibraryStats(): Promise<OfflineLibraryStats> {
   const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
   const db = await openBibleIdb();
   let totalChapters = 0;
-  let kjvChapters = 0;
   let crossRefChapters = 0;
   let commentaryChapters = 0;
+  const chaptersByVersion: Record<string, number> = {};
 
   if (db) {
     if (db.objectStoreNames.contains(CHAPTER_IDB_STORE)) {
@@ -251,7 +341,12 @@ export async function getOfflineLibraryStats(): Promise<OfflineLibraryStats> {
               return;
             }
             totalChapters += 1;
-            if (String(cursor.key).startsWith('KJV_')) kjvChapters += 1;
+            const key = String(cursor.key);
+            const sep = key.indexOf('_');
+            if (sep > 0) {
+              const ver = key.slice(0, sep);
+              chaptersByVersion[ver] = (chaptersByVersion[ver] ?? 0) + 1;
+            }
             cursor.continue();
           };
           req.onerror = () => resolve();
@@ -281,15 +376,18 @@ export async function getOfflineLibraryStats(): Promise<OfflineLibraryStats> {
     ]);
   }
 
+  const kjvChapters = chaptersByVersion['KJV'] ?? 0;
+  const downloadedVersionIds = Object.keys(chaptersByVersion).sort(
+    (a, b) => (chaptersByVersion[b] ?? 0) - (chaptersByVersion[a] ?? 0)
+  );
+  const maxVersionChapters = Math.max(0, ...Object.values(chaptersByVersion));
   const hasFullKjv = kjvChapters >= TOTAL_CANONICAL_CHAPTERS - 10;
-  // Base 70% offline precision from bundled 366 Daily Verses, 28 topics, Scripture Cards,
-  // offline study guide/cross-ref synthesis, quizzes, notes & highlights.
-  // Scales smoothly up to 100% as full KJV + cross-refs + commentaries are stored locally!
+
   let estimatedPrecisionPercent = 70;
   if (isOnline) {
     estimatedPrecisionPercent = 100;
   } else {
-    const chBonus = Math.min(20, Math.round((kjvChapters / TOTAL_CANONICAL_CHAPTERS) * 20));
+    const chBonus = Math.min(20, Math.round((maxVersionChapters / TOTAL_CANONICAL_CHAPTERS) * 20));
     const studyBonus = Math.min(5, Math.round((commentaryChapters / 40) * 5));
     const refBonus = Math.min(5, Math.round((crossRefChapters / 40) * 5));
     estimatedPrecisionPercent = Math.min(100, 70 + chBonus + studyBonus + refBonus);
@@ -302,6 +400,8 @@ export async function getOfflineLibraryStats(): Promise<OfflineLibraryStats> {
     crossRefChapters,
     commentaryChapters,
     hasFullKjv,
+    chaptersByVersion,
+    downloadedVersionIds,
     estimatedPrecisionPercent,
     isOnline,
   };
@@ -342,12 +442,14 @@ export async function clearOfflineBiblePacks(): Promise<void> {
   } catch {
     // non-fatal
   }
+  notifyOfflineLibraryUpdated();
 }
 
-export type OfflinePackId = 'essentials' | 'new-testament' | 'full-kjv';
+export type OfflinePackId = 'essentials' | 'new-testament' | 'full' | 'full-kjv';
 
 export interface OfflineDownloadProgress {
   pack: OfflinePackId;
+  versionId?: string;
   completed: number;
   total: number;
   currentLabel: string;
@@ -435,10 +537,10 @@ function stripSimpleMarkup(raw: string): string {
 
 /**
  * Downloads full KJV book JSON files via jsDelivr and saves every chapter into IndexedDB.
- * Uses only 27 requests for New Testament or 66 requests for the ENTIRE Bible!
+ * Uses only 27 requests for New Testament or 66 requests for the ENTIRE Bible.
  */
 export async function downloadKjvBooksPack(
-  pack: 'new-testament' | 'full-kjv',
+  pack: 'new-testament' | 'full' | 'full-kjv',
   onProgress: (p: OfflineDownloadProgress) => void,
   signal?: AbortSignal
 ): Promise<OfflineDownloadProgress> {
@@ -456,6 +558,7 @@ export async function downloadKjvBooksPack(
     if (signal?.aborted) {
       const done: OfflineDownloadProgress = {
         pack,
+        versionId: 'KJV',
         completed,
         total,
         currentLabel: 'Download paused',
@@ -463,14 +566,16 @@ export async function downloadKjvBooksPack(
         message: `Saved ${completed} of ${total} books before stopping.`,
       };
       onProgress(done);
+      notifyOfflineLibraryUpdated();
       return done;
     }
     const batch = books.slice(i, i + BATCH_SIZE);
     onProgress({
       pack,
+      versionId: 'KJV',
       completed,
       total,
-      currentLabel: `Downloading ${batch.map((b) => b.name).join(', ')}...`,
+      currentLabel: `Downloading KJV: ${batch.map((b) => b.name).join(', ')}...`,
       phase: 'downloading',
     });
 
@@ -520,9 +625,12 @@ export async function downloadKjvBooksPack(
     );
   }
 
+  notifyOfflineLibraryUpdated();
+
   if (signal?.aborted) {
     const cancelled: OfflineDownloadProgress = {
       pack,
+      versionId: 'KJV',
       completed,
       total,
       currentLabel: 'Download stopped',
@@ -533,16 +641,17 @@ export async function downloadKjvBooksPack(
     return cancelled;
   }
 
-  const label = pack === 'full-kjv' ? 'Full KJV Bible (66 books)' : 'New Testament (27 books)';
+  const label = pack === 'new-testament' ? 'KJV New Testament (27 books)' : 'Full KJV Bible (66 books)';
   const finalProgress: OfflineDownloadProgress = {
     pack,
+    versionId: 'KJV',
     completed: total,
     total,
     currentLabel: label,
     phase: failedBooks >= total ? 'error' : 'done',
     message:
       failedBooks === 0
-        ? `${label} saved offline! Reading & search now work with 100% KJV precision offline.`
+        ? `${label} saved offline! Reading & search now work offline with full KJV precision.`
         : failedBooks < total
           ? `Saved ${total - failedBooks} of ${total} books offline (${failedBooks} skipped due to network). Tap again to finish.`
           : 'Could not download right now. Check your connection and try again.',

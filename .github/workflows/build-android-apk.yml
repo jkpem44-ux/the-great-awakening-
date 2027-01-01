@@ -513,6 +513,12 @@ jobs:
           name: GA-Fellowship-Android-APK
           path: GA-Fellowship.apk
 
+      - name: Prepare APK release manifest
+        run: |
+          if [ -f "dist/version.json" ]; then
+            cp dist/version.json apk-version.json
+          fi
+
       - name: Publish permanent latest release (for direct website download link)
         uses: softprops/action-gh-release@v2
         with:
@@ -521,11 +527,13 @@ jobs:
           body: |
             Official standalone Android app for **The Great Awakening Fellowship** (`GA Fellowship`).
 
-            - **Android**: Download `GA-Fellowship.apk`, tap to open, and choose **Install**.
+            - **Android**: Download `GA-Fellowship.apk`, tap to open, and choose **Install** (updates directly over existing app without uninstalling).
             - **iPhone / iPad**: Open the website in **Safari**, tap **Share → Add to Home Screen**.
 
             All testimonies, prayer requests, devotions, highlights, and notes stay synced with the live Firebase database.
-          files: GA-Fellowship.apk
+          files: |
+            GA-Fellowship.apk
+            apk-version.json
           draft: false
           prerelease: false
           make_latest: true

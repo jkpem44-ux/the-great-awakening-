@@ -281,6 +281,7 @@ export default function App() {
   const navStackRef = useRef<string[]>([]);
   const lastBackExitRef = useRef<number>(0);
   const exitHintTimerRef = useRef<number | null>(null);
+  const suppressNextPopRef = useRef<boolean>(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
@@ -438,13 +439,108 @@ export default function App() {
         else setWebModal('fellowship');
       }
     };
+
+    const onPopState = () => {
+      if (suppressNextPopRef.current) {
+        suppressNextPopRef.current = false;
+        return;
+      }
+      const prevHash = prevHashRef.current || '';
+      const hashAtPop = window.location.hash || '';
+      overlayClosedByPopRef.current = true;
+      const handled = tryCloseTopOverlayRef.current();
+      if (handled) {
+        overlayPushedRef.current = false;
+        if (hashAtPop !== prevHash) {
+          window.history.pushState(
+            null,
+            '',
+            prevHash || `${window.location.pathname}${window.location.search}`
+          );
+        }
+        return;
+      }
+      overlayClosedByPopRef.current = false;
+      syncRoute();
+    };
+
+    const onPushHistoryStep = () => {
+      if (isNativeAndroid) return;
+      try {
+        window.history.pushState({ gaStep: true }, '', window.location.href);
+      } catch {
+        // ignore history API errors
+      }
+    };
+
+    const onConsumeHistoryStep = () => {
+      if (isNativeAndroid) return;
+      try {
+        const st = window.history.state as { gaStep?: boolean } | null;
+        if (st?.gaStep) {
+          suppressNextPopRef.current = true;
+          window.history.back();
+        }
+      } catch {
+        // ignore history API errors
+      }
+    };
+
     window.addEventListener('hashchange', syncRoute);
-    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('ga-push-history-step', onPushHistoryStep);
+    window.addEventListener('ga-consume-history-step', onConsumeHistoryStep);
     return () => {
       window.removeEventListener('hashchange', syncRoute);
-      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('ga-push-history-step', onPushHistoryStep);
+      window.removeEventListener('ga-consume-history-step', onConsumeHistoryStep);
     };
-  }, [isAppExperience]);
+  }, [isAppExperience, isNativeAndroid]);
+
+  const overlayPushedRef = useRef(false);
+  const overlayClosedByPopRef = useRef(false);
+  const hasAnyOverlayOpen =
+    adminOpen ||
+    settingsOpen ||
+    tourOpen ||
+    pdfOpen ||
+    seasonModalOpen ||
+    drawerOpen ||
+    Boolean(appSheet) ||
+    Boolean(webModal);
+
+  useEffect(() => {
+    if (isNativeAndroid) return;
+    if (hasAnyOverlayOpen) {
+      if (!overlayPushedRef.current) {
+        overlayPushedRef.current = true;
+        try {
+          window.history.pushState({ gaStep: true }, '', window.location.href);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    if (overlayClosedByPopRef.current) {
+      overlayClosedByPopRef.current = false;
+      overlayPushedRef.current = false;
+      return;
+    }
+    if (overlayPushedRef.current) {
+      overlayPushedRef.current = false;
+      try {
+        const st = window.history.state as { gaStep?: boolean } | null;
+        if (st?.gaStep) {
+          suppressNextPopRef.current = true;
+          window.history.back();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, [hasAnyOverlayOpen, isNativeAndroid]);
 
   useEffect(() => {
     const syncGuestMode = (event: Event) => {
@@ -645,6 +741,48 @@ export default function App() {
     navigateBack,
   };
 
+  const tryCloseTopOverlayRef = useRef<() => boolean>(() => false);
+  tryCloseTopOverlayRef.current = () => {
+    const s = backStateRef.current;
+    const overlayEvent = new CustomEvent('ga-close-top-overlay', { cancelable: true });
+    if (!window.dispatchEvent(overlayEvent)) {
+      return true;
+    }
+    if (s.adminOpen) {
+      s.closeAdminModal();
+      return true;
+    }
+    if (s.settingsOpen) {
+      setSettingsOpen(false);
+      return true;
+    }
+    if (s.tourOpen) {
+      setTourOpen(false);
+      return true;
+    }
+    if (s.pdfOpen) {
+      setPdfOpen(false);
+      return true;
+    }
+    if (s.seasonModalOpen) {
+      s.handleCloseSeasonModal();
+      return true;
+    }
+    if (s.drawerOpen) {
+      setDrawerOpen(false);
+      return true;
+    }
+    if (s.appSheet) {
+      setAppSheet(null);
+      return true;
+    }
+    if (s.webModal) {
+      setWebModal(null);
+      return true;
+    }
+    return false;
+  };
+
   // Android hardware / system Back button: close overlays, walk history stack, exit only from root Home
   useEffect(() => {
     if (!isNativeAndroid) return;
@@ -654,43 +792,10 @@ export default function App() {
     void import('@capacitor/app')
       .then(({ App: CapApp }) =>
         CapApp.addListener('backButton', () => {
+          if (tryCloseTopOverlayRef.current()) {
+            return;
+          }
           const s = backStateRef.current;
-          const overlayEvent = new CustomEvent('ga-close-top-overlay', { cancelable: true });
-          if (!window.dispatchEvent(overlayEvent)) {
-            return;
-          }
-          if (s.adminOpen) {
-            s.closeAdminModal();
-            return;
-          }
-          if (s.settingsOpen) {
-            setSettingsOpen(false);
-            return;
-          }
-          if (s.tourOpen) {
-            setTourOpen(false);
-            return;
-          }
-          if (s.pdfOpen) {
-            setPdfOpen(false);
-            return;
-          }
-          if (s.seasonModalOpen) {
-            s.handleCloseSeasonModal();
-            return;
-          }
-          if (s.drawerOpen) {
-            setDrawerOpen(false);
-            return;
-          }
-          if (s.appSheet) {
-            setAppSheet(null);
-            return;
-          }
-          if (s.webModal) {
-            setWebModal(null);
-            return;
-          }
           if (navStackRef.current.length > 0 || (s.activeHash && s.activeHash !== '#top')) {
             s.navigateBack();
             return;
@@ -947,6 +1052,11 @@ export default function App() {
           isAdmin={isAdmin}
           onBack={navigateBack}
           onOpenAdmin={() => setAdminOpen(true)}
+          onOpenBible={
+            isAppExperience
+              ? (ref) => navigateToHash(`#bible?ref=${encodeURIComponent(ref)}`)
+              : undefined
+          }
         />
         <AdminModal
           open={adminOpen}
@@ -1048,6 +1158,7 @@ export default function App() {
           onCheckUpdates={() => void handleCheckSettingsUpdates()}
           updateStatus={settingsUpdateStatus}
           latestVersion={settingsUpdateInfo?.latestVersion ?? null}
+          updateDownloadUrl={settingsUpdateInfo?.downloadUrl ?? null}
           onOpenAccount={() => setAdminOpen(true)}
           isSignedIn={Boolean(authUser)}
           isAdmin={isAdmin}

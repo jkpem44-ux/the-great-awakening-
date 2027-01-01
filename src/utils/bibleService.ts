@@ -4,15 +4,21 @@ import {
   getBookByNum,
   getBookByUsfm,
   getBookMeta,
+  KJV_BOOKS,
   type KjvBookMeta,
 } from '../data/kjvBooks';
 import { matchBibleTopics, type BibleTopicEntry } from '../data/bibleTopics';
 import {
   CHAPTER_IDB_STORE,
+  downloadKjvBooksPack,
   ESSENTIAL_OFFLINE_CHAPTERS,
   findAnyCachedChapter,
   findAnyCachedCommentaryForChapter,
+  getCachedKeysForVersion,
+  getExpectedVersionChapters,
   getOfflineLibraryStats,
+  idbPutChapterBatch,
+  notifyOfflineLibraryUpdated,
   openBibleIdb,
   readIdbCommentary,
   readIdbCrossRefs,
@@ -20,6 +26,7 @@ import {
   writeIdbCommentary,
   writeIdbCrossRefs,
   type OfflineDownloadProgress,
+  type OfflinePackId,
 } from './bibleOfflineDb';
 import {
   buildOfflineCrossReferences,
@@ -68,6 +75,7 @@ export interface BibleSearchResult {
   searchError?: string;
   sourceMode?: 'online' | 'offline-full' | 'offline-partial';
   precisionPercent?: number;
+  modeVersionLabel?: string;
 }
 
 export type BibleBookSection =
@@ -830,10 +838,14 @@ export async function searchWholeBible(
     }
   }
 
-  const runOfflineLocalSearch = async (): Promise<{
+  const runLocalChaptersSearch = async (
+    targetVersionOnly: boolean,
+    offlineStatusFallback: boolean
+  ): Promise<{
     hits: BibleSearchHit[];
-    mode: 'offline-full' | 'offline-partial';
+    mode: 'online' | 'offline-full' | 'offline-partial';
     precisionPercent: number;
+    versionLabel: string;
   }> => {
     const lowerQuery = trimmed.toLowerCase();
     const baseTerms = contentTerms.length > 0 ? contentTerms : [lowerQuery];
@@ -851,59 +863,109 @@ export async function searchWholeBible(
       getOfflineLibraryStats(),
     ]);
 
-    const localHits: BibleSearchHit[] = [];
-    for (const ch of chapters) {
-      for (const v of ch.verses) {
-        const txtLower = v.text.toLowerCase();
-        const matchesPhrase = lowerQuery.length >= 3 && txtLower.includes(lowerQuery);
-        let matchedAny = matchesPhrase;
-        if (!matchedAny) {
-          for (const tr of termRegexes) {
-            if (tr.exact.test(txtLower) || (tr.isBase && txtLower.includes(tr.term))) {
-              matchedAny = true;
-              break;
+    const preferredChapters = chapters.filter((c) => c.versionId === version.id);
+    const secondaryChapters = targetVersionOnly
+      ? []
+      : chapters.filter((c) => c.versionId !== version.id);
+
+    const scanGroup = (group: BibleChapterData[]): BibleSearchHit[] => {
+      const hits: BibleSearchHit[] = [];
+      for (const ch of group) {
+        for (const v of ch.verses) {
+          const txtLower = v.text.toLowerCase();
+          const matchesPhrase = lowerQuery.length >= 3 && txtLower.includes(lowerQuery);
+          let matchedAny = matchesPhrase;
+          if (!matchedAny) {
+            for (const tr of termRegexes) {
+              if (tr.exact.test(txtLower) || (tr.isBase && txtLower.includes(tr.term))) {
+                matchedAny = true;
+                break;
+              }
             }
           }
+          if (!matchedAny) continue;
+          hits.push({
+            book: ch.book,
+            chapter: ch.chapter,
+            verse: v.verse,
+            ref: `${ch.book} ${ch.chapter}:${v.verse}`,
+            text: v.text,
+            translation: ch.versionId,
+            source: 'search',
+          });
         }
-        if (!matchedAny) continue;
-        localHits.push({
-          book: ch.book,
-          chapter: ch.chapter,
-          verse: v.verse,
-          ref: `${ch.book} ${ch.chapter}:${v.verse}`,
-          text: v.text,
-          translation: ch.versionId,
-          source: 'search',
-        });
       }
-    }
+      return hits;
+    };
 
-    const bundledHits = searchBundledBibleIndex(trimmed, contentTerms, topicRefs);
-    const merged = mergeUniqueHits(localHits, bundledHits);
-    const isFull = stats.kjvChapters >= TOTAL_CANONICAL_CHAPTERS - 10;
+    const preferredHits = scanGroup(preferredChapters);
+    const secondaryHits = targetVersionOnly ? [] : scanGroup(secondaryChapters);
+    const bundledHits = targetVersionOnly
+      ? []
+      : searchBundledBibleIndex(trimmed, contentTerms, topicRefs);
+
+    let merged = mergeUniqueHits(preferredHits, secondaryHits);
+    merged = mergeUniqueHits(merged, bundledHits);
+
+    const expectedForVersion = getExpectedVersionChapters(version.testamentScope);
+    const savedForVersion = stats.chaptersByVersion[version.id] ?? 0;
+    const isVersionFull = savedForVersion >= expectedForVersion - 10;
+    const isAnyFull = isVersionFull || stats.hasFullKjv;
+
     const ranked = rankSearchHits(merged, trimmed, expandedTerms, topicRefs).slice(
       0,
-      isFull ? 120 : 80
+      targetVersionOnly ? 140 : isAnyFull ? 120 : 80
     );
+
+    if (!offlineStatusFallback && targetVersionOnly) {
+      return {
+        hits: ranked,
+        mode: 'online',
+        precisionPercent: 100,
+        versionLabel: version.shortName,
+      };
+    }
 
     return {
       hits: ranked,
-      mode: isFull ? 'offline-full' : 'offline-partial',
-      precisionPercent: isFull ? Math.max(92, stats.estimatedPrecisionPercent) : Math.max(70, stats.estimatedPrecisionPercent),
+      mode: isAnyFull ? 'offline-full' : 'offline-partial',
+      precisionPercent: isAnyFull
+        ? Math.max(92, stats.estimatedPrecisionPercent)
+        : Math.max(70, stats.estimatedPrecisionPercent),
+      versionLabel: isVersionFull ? version.shortName : stats.hasFullKjv ? 'KJV' : version.shortName,
     };
   };
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    const offline = await runOfflineLocalSearch();
+    const offline = await runLocalChaptersSearch(false, true);
     result.verses = offline.hits;
     result.totalMatches = offline.hits.length;
     result.hasMore = false;
     result.sourceMode = offline.mode;
     result.precisionPercent = offline.precisionPercent;
+    result.modeVersionLabel = offline.versionLabel;
     if (offline.hits.length === 0 && topics.length === 0 && !parsedRef) {
       result.searchError =
-        'Offline search checked your saved chapters, 366 Daily Verses, and 28 topics. Download the Full KJV Bible in Books → Offline Bible Library for 100% offline search.';
+        'No saved chapters matched yet. Connect once or download your chosen Bible version in Books → Offline Bible Library.';
     }
+    return result;
+  }
+
+  // If the user downloaded this exact version locally (especially editions not indexed on Bolls search API,
+  // e.g. LEB, MSB, DARBY, BBE, WEBBE, WEBSTER), search their full downloaded version directly at 100% precision.
+  const statsNow = await getOfflineLibraryStats();
+  const expectedNow = getExpectedVersionChapters(version.testamentScope);
+  const savedNow = statsNow.chaptersByVersion[version.id] ?? 0;
+  const hasFullChosenOffline = savedNow >= expectedNow - 10;
+  if (hasFullChosenOffline && (!version.bollsCode || Boolean(version.testamentScope))) {
+    const localFull = await runLocalChaptersSearch(true, false);
+    result.verses = localFull.hits;
+    result.totalMatches = localFull.hits.length;
+    result.hasMore = false;
+    result.translation = version.shortName;
+    result.sourceMode = 'online';
+    result.precisionPercent = 100;
+    result.modeVersionLabel = version.shortName;
     return result;
   }
 
@@ -999,14 +1061,15 @@ export async function searchWholeBible(
     }
   } catch {
     // Offline fallback: search saved chapters + bundled 366 Daily Verses & topics
-    const offline = await runOfflineLocalSearch();
+    const offline = await runLocalChaptersSearch(false, true);
     result.verses = offline.hits;
     result.totalMatches = offline.hits.length;
     result.sourceMode = offline.mode;
     result.precisionPercent = offline.precisionPercent;
+    result.modeVersionLabel = offline.versionLabel;
     if (offline.hits.length === 0 && topics.length === 0 && !parsedRef) {
       result.searchError =
-        'Showing offline results right now. Browse topics below or download the Full KJV Bible in Books → Offline Bible Library.';
+        'Showing offline results right now. Browse topics below or download your chosen Bible version in Books → Offline Bible Library.';
     }
   }
 
@@ -1354,7 +1417,14 @@ export async function downloadEssentialBiblePack(
   onProgress: (p: OfflineDownloadProgress) => void,
   signal?: AbortSignal
 ): Promise<OfflineDownloadProgress> {
-  const items = ESSENTIAL_OFFLINE_CHAPTERS;
+  const version = getBibleVersion(versionId);
+  const items = ESSENTIAL_OFFLINE_CHAPTERS.filter((item) => {
+    const meta = getBookMeta(item.book);
+    if (!meta) return false;
+    if (version.testamentScope === 'OT' && meta.testament !== 'OT') return false;
+    if (version.testamentScope === 'NT' && meta.testament !== 'NT') return false;
+    return true;
+  });
   const total = items.length;
   let completed = 0;
   let failed = 0;
@@ -1364,29 +1434,32 @@ export async function downloadEssentialBiblePack(
     if (signal?.aborted) {
       const stopped: OfflineDownloadProgress = {
         pack: 'essentials',
+        versionId: version.id,
         completed,
         total,
-        currentLabel: 'Download stopped',
+        currentLabel: 'Download paused',
         phase: 'cancelled',
-        message: `Saved ${completed - failed} of ${total} essential chapters.`,
+        message: `Saved ${completed - failed} of ${total} ${version.shortName} chapters.`,
       };
       onProgress(stopped);
+      notifyOfflineLibraryUpdated();
       return stopped;
     }
 
     const batch = items.slice(i, i + BATCH_SIZE);
     onProgress({
       pack: 'essentials',
+      versionId: version.id,
       completed,
       total,
-      currentLabel: `Saving ${batch.map((b) => `${b.book} ${b.chapter}`).join(', ')}...`,
+      currentLabel: `Saving ${version.shortName}: ${batch.map((b) => `${b.book} ${b.chapter}`).join(', ')}...`,
       phase: 'downloading',
     });
 
     await Promise.all(
       batch.map(async (item) => {
         try {
-          await fetchBibleChapter(versionId, item.book, item.chapter);
+          await fetchBibleChapter(version.id, item.book, item.chapter);
           await Promise.allSettled([
             fetchChapterCrossReferences(item.book, item.chapter),
             fetchChapterCommentary(commentaryId, item.book, item.chapter),
@@ -1400,17 +1473,278 @@ export async function downloadEssentialBiblePack(
     );
   }
 
+  notifyOfflineLibraryUpdated();
+
   const finalProgress: OfflineDownloadProgress = {
     pack: 'essentials',
+    versionId: version.id,
     completed: total,
     total,
-    currentLabel: 'Essential Chapters & Study Notes',
+    currentLabel: `${version.shortName} Essentials & Notes`,
     phase: failed >= total ? 'error' : 'done',
     message:
       failed === 0
-        ? `Saved all ${total} essential chapters with cross-references and study notes offline!`
+        ? `Saved all ${total} ${version.shortName} chapters with cross-references and study notes offline!`
         : failed < total
-          ? `Saved ${total - failed} of ${total} essential chapters (${failed} skipped). Reconnect and tap again to finish.`
+          ? `Saved ${total - failed} of ${total} chapters (${failed} skipped). Reconnect and tap again to finish.`
+          : 'Could not download right now. Check your connection and try again.',
+  };
+  onProgress(finalProgress);
+  return finalProgress;
+}
+
+/**
+ * Downloads any chosen Bible translation (New Testament or Full Bible) for complete offline reading & search:
+ * 1. Fast path for KJV via jsDelivr 66 book bundles.
+ * 2. Fast single-file whole-Bible path via bolls.life static JSON when bollsCode exists.
+ * 3. Resumable parallel chapter downloader using our multi-provider fallback chain (skipping already saved chapters).
+ */
+export async function downloadBibleVersionPack(
+  versionId: string,
+  pack: OfflinePackId,
+  commentaryId: string,
+  onProgress: (p: OfflineDownloadProgress) => void,
+  signal?: AbortSignal
+): Promise<OfflineDownloadProgress> {
+  const version = getBibleVersion(versionId);
+
+  if (pack === 'essentials') {
+    return downloadEssentialBiblePack(version.id, commentaryId, onProgress, signal);
+  }
+
+  if (version.id === 'KJV') {
+    return downloadKjvBooksPack(
+      pack === 'new-testament' ? 'new-testament' : 'full',
+      onProgress,
+      signal
+    );
+  }
+
+  const targetBooks = KJV_BOOKS.filter((book) => {
+    if (pack === 'new-testament') {
+      if (version.testamentScope === 'OT') return false;
+      return book.testament === 'NT';
+    }
+    if (version.testamentScope === 'OT') return book.testament === 'OT';
+    if (version.testamentScope === 'NT') return book.testament === 'NT';
+    return true;
+  });
+
+  if (targetBooks.length === 0) {
+    const emptyRes: OfflineDownloadProgress = {
+      pack,
+      versionId: version.id,
+      completed: 0,
+      total: 0,
+      currentLabel: version.name,
+      phase: 'error',
+      message: `${version.shortName} is Old Testament only. Choose the full edition pack instead.`,
+    };
+    onProgress(emptyRes);
+    return emptyRes;
+  }
+
+  const targetBookNums = new Set(targetBooks.map((b) => b.num));
+
+  // Fast Path: 1-request whole translation static JSON for Bolls-backed versions
+  if (version.bollsCode && !signal?.aborted) {
+    try {
+      onProgress({
+        pack,
+        versionId: version.id,
+        completed: 1,
+        total: 100,
+        currentLabel: `Downloading ${version.shortName} offline bundle...`,
+        phase: 'downloading',
+      });
+
+      const controller = new AbortController();
+      const abortRelay = () => controller.abort();
+      signal?.addEventListener('abort', abortRelay, { once: true });
+      const timer = window.setTimeout(() => controller.abort(), 20_000);
+
+      try {
+        const res = await fetch(
+          `https://bolls.life/static/translations/${encodeURIComponent(version.bollsCode)}.json`,
+          { signal: controller.signal, headers: { Accept: 'application/json' } }
+        );
+        if (res.ok) {
+          const rows = (await res.json()) as Array<{
+            book?: number;
+            chapter?: number;
+            verse?: number;
+            text?: string;
+          }>;
+          if (Array.isArray(rows) && rows.length > 5000) {
+            const grouped = new Map<
+              string,
+              { book: KjvBookMeta; chapter: number; verses: BibleVerseItem[] }
+            >();
+            for (const row of rows) {
+              if (
+                typeof row.book !== 'number' ||
+                !targetBookNums.has(row.book) ||
+                typeof row.chapter !== 'number' ||
+                typeof row.verse !== 'number' ||
+                typeof row.text !== 'string'
+              ) {
+                continue;
+              }
+              const meta = getBookByNum(row.book);
+              if (!meta) continue;
+              const cleaned = stripScriptureMarkup(row.text);
+              if (!cleaned) continue;
+              const chKey = `${version.id}_${meta.usfm}_${row.chapter}`;
+              let bucket = grouped.get(chKey);
+              if (!bucket) {
+                bucket = { book: meta, chapter: row.chapter, verses: [] };
+                grouped.set(chKey, bucket);
+              }
+              bucket.verses.push({ verse: row.verse, text: cleaned });
+            }
+
+            const entries: Array<{ key: string; data: BibleChapterData }> = [];
+            grouped.forEach((val, key) => {
+              val.verses.sort((a, b) => a.verse - b.verse);
+              entries.push({
+                key,
+                data: {
+                  versionId: version.id,
+                  book: val.book.name,
+                  chapter: val.chapter,
+                  verses: val.verses,
+                  source: `${version.shortName} Offline Library`,
+                },
+              });
+            });
+
+            if (entries.length >= (pack === 'new-testament' ? 240 : targetBooks.length * 3)) {
+              const CHUNK = 180;
+              for (let i = 0; i < entries.length; i += CHUNK) {
+                if (signal?.aborted) break;
+                await idbPutChapterBatch(entries.slice(i, i + CHUNK));
+                const savedCount = Math.min(entries.length, i + CHUNK);
+                onProgress({
+                  pack,
+                  versionId: version.id,
+                  completed: savedCount,
+                  total: entries.length,
+                  currentLabel: `Saving ${version.shortName} chapters (${savedCount}/${entries.length})...`,
+                  phase: 'downloading',
+                });
+              }
+              notifyOfflineLibraryUpdated();
+              const doneFast: OfflineDownloadProgress = {
+                pack,
+                versionId: version.id,
+                completed: entries.length,
+                total: entries.length,
+                currentLabel: `${version.name} (${entries.length} ch)`,
+                phase: 'done',
+                message: `${version.name} saved offline! Reading & whole-Bible search now work in ${version.shortName}.`,
+              };
+              onProgress(doneFast);
+              return doneFast;
+            }
+          }
+        }
+      } finally {
+        window.clearTimeout(timer);
+        signal?.removeEventListener('abort', abortRelay);
+      }
+    } catch {
+      // Fall through cleanly to resumable multi-provider chapter download
+      if (signal?.aborted) {
+        const stopped: OfflineDownloadProgress = {
+          pack,
+          versionId: version.id,
+          completed: 0,
+          total: 1,
+          currentLabel: 'Download paused',
+          phase: 'cancelled',
+          message: 'Download stopped.',
+        };
+        onProgress(stopped);
+        notifyOfflineLibraryUpdated();
+        return stopped;
+      }
+    }
+  }
+
+  // Resumable Multi-Provider Chapter Downloader (works for EVERY translation, skipping chapters already saved)
+  const existingKeys = await getCachedKeysForVersion(version.id);
+  const allTargets: Array<{ book: KjvBookMeta; chapter: number; cacheKey: string }> = [];
+  for (const book of targetBooks) {
+    for (let ch = 1; ch <= book.chapters; ch += 1) {
+      allTargets.push({
+        book,
+        chapter: ch,
+        cacheKey: `${version.id}_${book.usfm}_${ch}`,
+      });
+    }
+  }
+
+  const total = allTargets.length;
+  const missing = allTargets.filter((t) => !existingKeys.has(t.cacheKey));
+  let completed = total - missing.length;
+  let failed = 0;
+  const BATCH_SIZE = 8;
+
+  for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+    if (signal?.aborted) {
+      const paused: OfflineDownloadProgress = {
+        pack,
+        versionId: version.id,
+        completed,
+        total,
+        currentLabel: 'Download paused',
+        phase: 'cancelled',
+        message: `Saved ${completed - failed} of ${total} ${version.shortName} chapters. Tap again anytime to resume.`,
+      };
+      onProgress(paused);
+      notifyOfflineLibraryUpdated();
+      return paused;
+    }
+
+    const batch = missing.slice(i, i + BATCH_SIZE);
+    const first = batch[0];
+    onProgress({
+      pack,
+      versionId: version.id,
+      completed,
+      total,
+      currentLabel: `Downloading ${version.shortName}: ${first.book.name} ${first.chapter}...`,
+      phase: 'downloading',
+    });
+
+    await Promise.all(
+      batch.map(async (item) => {
+        try {
+          await fetchBibleChapter(version.id, item.book.name, item.chapter);
+        } catch {
+          if (!signal?.aborted) failed += 1;
+        } finally {
+          completed += 1;
+        }
+      })
+    );
+  }
+
+  notifyOfflineLibraryUpdated();
+
+  const savedOk = total - failed;
+  const finalProgress: OfflineDownloadProgress = {
+    pack,
+    versionId: version.id,
+    completed: total,
+    total,
+    currentLabel: `${version.name}`,
+    phase: failed >= missing.length && missing.length > 0 ? 'error' : 'done',
+    message:
+      failed === 0
+        ? `${version.name} (${total} chapters) saved offline! Reading & search now work in ${version.shortName}.`
+        : savedOk > 0
+          ? `Saved ${savedOk} of ${total} ${version.shortName} chapters (${failed} skipped due to network). Tap again to resume.`
           : 'Could not download right now. Check your connection and try again.',
   };
   onProgress(finalProgress);

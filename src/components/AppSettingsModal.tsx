@@ -24,6 +24,7 @@ import { NotificationSettingsCard } from './NotificationSettingsCard';
 import {
   checkForApkUpdate,
   CURRENT_APP_VERSION,
+  forceApplyWebUpdate,
   getLastGoodVersion,
   getLastLiveSyncTimestamp,
   isApkUpdateSupported,
@@ -87,6 +88,7 @@ interface AppSettingsModalProps {
   onCheckUpdates: () => void;
   updateStatus: 'idle' | 'checking' | 'latest' | 'available' | 'error';
   latestVersion: string | null;
+  updateDownloadUrl?: string | null;
   onOpenAccount: () => void;
   isSignedIn: boolean;
   isAdmin: boolean;
@@ -111,6 +113,7 @@ export function AppSettingsModal({
   onCheckUpdates,
   updateStatus,
   latestVersion,
+  updateDownloadUrl = null,
   onOpenAccount,
   isSignedIn,
   isAdmin,
@@ -981,35 +984,59 @@ export function AppSettingsModal({
               <span className="text-xs text-[#7F5E10] font-medium">Open</span>
             </button>
 
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={onCheckUpdates}
-                disabled={updateStatus === 'checking'}
-                className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-[#F8F3E9] border border-[#E7DEC9] hover:border-[#9A7418] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <span className="inline-flex items-center gap-2.5 text-sm font-medium text-[#1C1917]">
-                  <RefreshCw
-                    className={`w-4 h-4 text-[#9A7418] ${updateStatus === 'checking' ? 'animate-spin' : ''}`}
-                  />
-                  <span>App Updates</span>
-                </span>
-                <span className="text-xs text-[#6B6257] tabular-nums">
-                  {updateStatus === 'checking'
-                    ? 'Checking...'
-                    : updateStatus === 'latest'
-                      ? nativeApk
-                        ? `v${CURRENT_APP_VERSION} · Up to date`
-                        : 'Up to date'
-                      : updateStatus === 'available' && latestVersion
-                        ? `v${latestVersion} Ready`
-                        : updateStatus === 'error'
-                          ? 'Try again'
-                          : nativeApk
-                            ? `v${CURRENT_APP_VERSION} · Check`
-                            : 'Check'}
-                </span>
-              </button>
+            <button
+              type="button"
+              onClick={onCheckUpdates}
+              disabled={updateStatus === 'checking'}
+              className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-[#F8F3E9] border border-[#E7DEC9] hover:border-[#9A7418] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <span className="inline-flex items-center gap-2.5 text-sm font-medium text-[#1C1917]">
+                <RefreshCw
+                  className={`w-4 h-4 text-[#9A7418] ${updateStatus === 'checking' ? 'animate-spin' : ''}`}
+                />
+                <span>App Updates</span>
+              </span>
+              <span className="text-xs text-[#6B6257] tabular-nums">
+                {updateStatus === 'checking'
+                  ? 'Checking...'
+                  : updateStatus === 'latest'
+                    ? nativeApk
+                      ? `v${CURRENT_APP_VERSION} · Up to date`
+                      : 'Up to date'
+                    : updateStatus === 'available' && latestVersion
+                      ? `v${latestVersion} Ready`
+                      : updateStatus === 'error'
+                        ? 'Try again'
+                        : nativeApk
+                          ? `v${CURRENT_APP_VERSION} · Check`
+                          : 'Check'}
+              </span>
+            </button>
+
+            {updateStatus === 'available' && (
+              nativeApk && updateDownloadUrl ? (
+                <a
+                  href={updateDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download="GA-Fellowship.apk"
+                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <HardDriveDownload className="w-4 h-4" />
+                  <span>
+                    Install Update{latestVersion ? ` (v${latestVersion})` : ''} · No Uninstall Needed
+                  </span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void forceApplyWebUpdate()}
+                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Apply Update Now</span>
+                </button>
+              )
             )}
           </div>
         </div>

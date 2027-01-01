@@ -6,7 +6,15 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const appVersion = String(process.env.VITE_APP_VERSION || '').trim() || '1.0';
+  const builtAt = new Date().toISOString();
+  const bundleHash = Buffer.from(`${appVersion}:${builtAt}`).toString('base64url').slice(0, 16);
+
   return {
+    define: {
+      __APP_BUNDLE_HASH__: JSON.stringify(bundleHash),
+      __APP_BUILT_AT__: JSON.stringify(builtAt),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -152,9 +160,6 @@ export default defineConfig(() => {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
           if (fs.existsSync(distDir)) {
-            const appVersion = String(process.env.VITE_APP_VERSION || '').trim() || '1.0';
-            const builtAt = new Date().toISOString();
-            const bundleHash = Buffer.from(`${appVersion}:${builtAt}`).toString('base64url').slice(0, 16);
             fs.writeFileSync(
               path.join(distDir, 'version.json'),
               JSON.stringify({

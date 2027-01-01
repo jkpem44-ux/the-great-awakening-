@@ -6,7 +6,6 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   Folder,
   FolderOpen,
   GitCompare,
@@ -18,7 +17,15 @@ import {
   X,
 } from 'lucide-react';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
-import { buildBibleGatewayUrl } from '../data/dailyVerses';
+import {
+  BIBLE_VERSIONS as READER_VERSIONS,
+  DEFAULT_BIBLE_VERSION_ID,
+  getBibleVersion,
+} from '../data/bibleVersions';
+import { parseScriptureReference } from '../data/kjvBooks';
+import { fetchBibleChapter, type BibleChapterData } from '../utils/bibleService';
+import { loadBibleLocalUiPrefs } from '../utils/bibleStudyStorage';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 import { formatFriendlyFirestoreError } from '../lib/firestoreErrors';
 import { fetchDevotionsAdmin, type DevotionRecord } from '../lib/devotionsService';
 import { parseDevotionSections, splitFurtherStudyList } from '../utils/parseDevotionText';
@@ -33,6 +40,7 @@ interface DevotionsPageProps {
   isAdmin: boolean;
   onBack: () => void;
   onOpenAdmin: () => void;
+  onOpenBible?: (ref: string) => void;
 }
 
 function formatDate(ts: { toDate: () => Date } | null | undefined): string {
@@ -53,6 +61,7 @@ export function DevotionsPage({
   isAdmin,
   onBack,
   onOpenAdmin,
+  onOpenBible,
 }: DevotionsPageProps) {
   const [devotions, setDevotions] = useState<DevotionRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -61,6 +70,13 @@ export function DevotionsPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
+  const [passageRef, setPassageRef] = useState<string | null>(null);
+  const [passageVersionId, setPassageVersionId] = useState<string>(
+    () => loadBibleLocalUiPrefs().preferredVersion || DEFAULT_BIBLE_VERSION_ID
+  );
+  const [passageChapter, setPassageChapter] = useState<BibleChapterData | null>(null);
+  const [passageLoading, setPassageLoading] = useState(false);
+  const [passageError, setPassageError] = useState<string | null>(null);
 
   const loadDevotions = useCallback(async () => {
     if (!isAdmin) return;
@@ -93,6 +109,57 @@ export function DevotionsPage({
       setSelectedId(null);
     }
   }, [isAdmin, loadDevotions]);
+
+  const loadScriptureModal = useCallback(async (refText: string, verId: string) => {
+    const parsed = parseScriptureReference(refText);
+    if (!parsed) {
+      setPassageChapter(null);
+      setPassageError(`Could not parse reference “${refText}”.`);
+      return;
+    }
+    setPassageLoading(true);
+    setPassageError(null);
+    try {
+      const data = await fetchBibleChapter(verId, parsed.book, parsed.chapter);
+      setPassageChapter(data);
+    } catch (err) {
+      setPassageChapter(null);
+      setPassageError(
+        err instanceof Error ? err.message : 'Could not load that passage right now.'
+      );
+    } finally {
+      setPassageLoading(false);
+    }
+  }, []);
+
+  const openScriptureModal = useCallback(
+    (refText: string) => {
+      const cleaned = refText.trim();
+      if (!cleaned) return;
+      setPassageRef(cleaned);
+      void loadScriptureModal(cleaned, passageVersionId);
+    },
+    [loadScriptureModal, passageVersionId]
+  );
+
+  useEffect(() => {
+    if (!passageRef) return;
+    const releaseLock = acquireBodyScrollLock();
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setPassageRef(null);
+    };
+    const onBackOverlay = (e: Event) => {
+      e.preventDefault();
+      setPassageRef(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ga-close-top-overlay', onBackOverlay);
+    return () => {
+      releaseLock();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ga-close-top-overlay', onBackOverlay);
+    };
+  }, [passageRef]);
 
   const editionMap = useMemo(() => buildThemeEditionMap(devotions), [devotions]);
 
@@ -475,15 +542,14 @@ export function DevotionsPage({
                           {selected.devotionDate && (
                             <span className="tabular-nums">{selected.devotionDate}</span>
                           )}
-                          <a
-                            href={buildBibleGatewayUrl(selected.scriptureRef, 'KJV')}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[#7F5E10] hover:underline font-medium"
+                          <button
+                            type="button"
+                            onClick={() => openScriptureModal(selected.scriptureRef)}
+                            className="inline-flex items-center gap-1 text-[#7F5E10] hover:underline font-medium cursor-pointer"
                           >
+                            <BookOpen className="w-3.5 h-3.5" />
                             {selected.scriptureRef}
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
+                          </button>
                           <span>{selected.author}</span>
                         </div>
 
@@ -566,16 +632,15 @@ export function DevotionsPage({
                           </p>
                           <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                             {studyRefs.map((ref, idx) => (
-                              <a
+                              <button
                                 key={idx}
-                                href={buildBibleGatewayUrl(ref, 'KJV')}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="group bg-[#FAF8F3] border border-[#D9D1C2] hover:border-[#7F5E10] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[#1C1917] transition-colors"
+                                type="button"
+                                onClick={() => openScriptureModal(ref)}
+                                className="group bg-[#FAF8F3] border border-[#D9D1C2] hover:border-[#7F5E10] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[#1C1917] transition-colors cursor-pointer text-left"
                               >
                                 <span className="truncate">{ref}</span>
-                                <ExternalLink className="w-3 h-3 text-[#8B8174] group-hover:text-[#7F5E10] shrink-0" />
-                              </a>
+                                <BookOpen className="w-3 h-3 text-[#8B8174] group-hover:text-[#7F5E10] shrink-0" />
+                              </button>
                             ))}
                           </div>
                         </section>
@@ -611,6 +676,115 @@ export function DevotionsPage({
         </p>
         <p className="mt-1">Private Admin Library</p>
       </footer>
+
+      {passageRef && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={passageRef}
+          className="fixed inset-0 z-50 bg-[#050504]/85 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPassageRef(null);
+          }}
+        >
+          <div className="w-full max-w-2xl max-h-[85dvh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/50">
+            <div className="bg-[#070705] text-[#FAF5E9] px-5 py-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="font-display text-sm tracking-[0.1em] uppercase text-[#EED486] truncate">
+                  {passageRef}
+                </h2>
+                <p className="text-[11px] text-[#A99F8D]">
+                  {getBibleVersion(passageVersionId).name}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <select
+                  aria-label="Bible translation"
+                  value={passageVersionId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setPassageVersionId(nextId);
+                    if (passageRef) void loadScriptureModal(passageRef, nextId);
+                  }}
+                  className="bg-[#18150F] border border-[#D4AF37]/45 text-[#EED486] text-xs px-2 py-1 focus:outline-none cursor-pointer"
+                >
+                  {READER_VERSIONS.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.shortName}
+                    </option>
+                  ))}
+                </select>
+                {onOpenBible && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const refToOpen = passageRef;
+                      setPassageRef(null);
+                      onOpenBible(refToOpen);
+                    }}
+                    className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-[#D4AF37] text-[#0A0907] font-medium cursor-pointer"
+                  >
+                    Open in Bible
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPassageRef(null)}
+                  aria-label="Close scripture"
+                  className="text-[#CFC7B6] hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-5 space-y-2.5">
+              {passageLoading ? (
+                <div className="py-12 flex items-center justify-center gap-2 text-xs text-[#6B6257]">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#7F5E10]" />
+                  <span>Loading {passageRef}...</span>
+                </div>
+              ) : passageError ? (
+                <div className="p-4 border border-[#9A3412]/40 bg-[#FFF7ED] text-xs text-[#7C2D12] text-center space-y-3">
+                  <p>{passageError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void loadScriptureModal(passageRef, passageVersionId)}
+                    className="px-4 py-1.5 bg-[#1C1917] text-[#FAF8F3] text-xs uppercase tracking-[0.06em] cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : passageChapter ? (
+                (() => {
+                  const parsed = parseScriptureReference(passageRef);
+                  const startV = parsed?.verse ?? 0;
+                  const endV = parsed?.endVerse ?? startV;
+                  return passageChapter.verses.map((v) => {
+                    const isTarget = startV > 0 && v.verse >= startV && v.verse <= endV;
+                    return (
+                      <p
+                        key={v.verse}
+                        className={`font-serif text-[15.5px] leading-[1.8] px-3 py-1.5 ${
+                          startV > 0
+                            ? isTarget
+                              ? 'bg-[#F8F1DF] ring-1 ring-[#D4AF37]/75 text-[#1C1917]'
+                              : 'text-[#1C1917]/55'
+                            : 'text-[#1C1917]'
+                        }`}
+                      >
+                        <sup className="mr-1.5 text-[11px] font-sans font-semibold text-[#7F5E10]">
+                          {v.verse}
+                        </sup>
+                        {v.text}
+                      </p>
+                    );
+                  });
+                })()
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

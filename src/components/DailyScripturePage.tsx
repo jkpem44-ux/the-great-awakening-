@@ -24,18 +24,22 @@ import { AudioNarrationBar } from './AudioNarrationBar';
 import { BackgroundAudioPill } from './BackgroundAudioPill';
 import { StudyTipBanner } from './StudyTipBanner';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
-import {
-  BIBLE_VERSIONS as EXTERNAL_VERSIONS,
-  buildBibleGatewayUrl,
-  getDailyScriptureForOffset,
-} from '../data/dailyVerses';
+import { getDailyScriptureForOffset } from '../data/dailyVerses';
 import {
   BIBLE_VERSIONS as READER_VERSIONS,
   DEFAULT_BIBLE_VERSION_ID,
   getBibleVersion,
 } from '../data/bibleVersions';
 import { parseScriptureReference } from '../data/kjvBooks';
-import { fetchPassageForReference } from '../utils/bibleService';
+import {
+  fetchBibleChapter,
+  fetchPassageForReference,
+  type BibleChapterData,
+} from '../utils/bibleService';
+import {
+  BIBLE_OFFLINE_UPDATED_EVENT,
+  getOfflineLibraryStats,
+} from '../utils/bibleOfflineDb';
 import {
   loadBibleLocalUiPrefs,
   saveBibleLocalUiPrefs,
@@ -92,6 +96,11 @@ export function DailyScripturePage({
   });
   const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [versionFilter, setVersionFilter] = useState('');
+  const [offlineVersionIds, setOfflineVersionIds] = useState<Set<string>>(() => new Set());
+  const [chapterModalOpen, setChapterModalOpen] = useState(false);
+  const [chapterModalData, setChapterModalData] = useState<BibleChapterData | null>(null);
+  const [chapterModalLoading, setChapterModalLoading] = useState(false);
+  const [chapterModalError, setChapterModalError] = useState<string | null>(null);
   const [translatedVerse, setTranslatedVerse] = useState<{
     key: string;
     text: string;
@@ -167,9 +176,26 @@ export function DailyScripturePage({
     };
   }, [lightboxUrl]);
 
+  useEffect(() => {
+    const refreshOfflineVersions = () => {
+      void getOfflineLibraryStats()
+        .then((stats) => {
+          setOfflineVersionIds(new Set(stats.downloadedVersionIds));
+        })
+        .catch(() => {
+          // non-fatal
+        });
+    };
+    refreshOfflineVersions();
+    window.addEventListener(BIBLE_OFFLINE_UPDATED_EVENT, refreshOfflineVersions);
+    return () => {
+      window.removeEventListener(BIBLE_OFFLINE_UPDATED_EVENT, refreshOfflineVersions);
+    };
+  }, [versionModalOpen]);
+
   // Lock scroll & close overlays with Escape key or Android Back
   useEffect(() => {
-    if (!lightboxOpen && !versionModalOpen && !iosPreview) return;
+    if (!lightboxOpen && !versionModalOpen && !chapterModalOpen && !iosPreview) return;
     const releaseLock = acquireBodyScrollLock();
     const closeTopmost = () => {
       if (iosPreview) {
@@ -179,6 +205,8 @@ export function DailyScripturePage({
         });
       } else if (versionModalOpen) {
         setVersionModalOpen(false);
+      } else if (chapterModalOpen) {
+        setChapterModalOpen(false);
       } else if (lightboxOpen) {
         lightboxReqIdRef.current += 1;
         setLightboxOpen(false);
@@ -203,7 +231,7 @@ export function DailyScripturePage({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };
-  }, [lightboxOpen, versionModalOpen, iosPreview]);
+  }, [lightboxOpen, versionModalOpen, chapterModalOpen, iosPreview]);
 
   // Automatically refresh if the page stays open past midnight (Africa/Kampala)
   useEffect(() => {
@@ -364,12 +392,38 @@ export function DailyScripturePage({
     [verseUrl, shortShareText]
   );
 
+  const featuredVersions = useMemo(
+    () =>
+      ['KJV', 'BSB', 'WEB', 'ASV', 'NET', 'LEB']
+        .map((id) => getBibleVersion(id)),
+    []
+  );
+
   const handleSelectVersion = (versionId: string) => {
     const nextVersion = getBibleVersion(versionId);
     setSelectedVersionId(nextVersion.id);
     const currentPrefs = loadBibleLocalUiPrefs();
     saveBibleLocalUiPrefs({ ...currentPrefs, preferredVersion: nextVersion.id });
     setVersionModalOpen(false);
+  };
+
+  const handleOpenInPageChapter = async (verId = selectedVersion.id) => {
+    const parsed = parseScriptureReference(verse.ref);
+    if (!parsed) return;
+    setChapterModalOpen(true);
+    setChapterModalLoading(true);
+    setChapterModalError(null);
+    try {
+      const data = await fetchBibleChapter(verId, parsed.book, parsed.chapter);
+      setChapterModalData(data);
+    } catch (err) {
+      setChapterModalData(null);
+      setChapterModalError(
+        err instanceof Error ? err.message : 'Could not load this chapter right now.'
+      );
+    } finally {
+      setChapterModalLoading(false);
+    }
   };
 
   const handleCopy = async (forCaption = false) => {
@@ -981,7 +1035,7 @@ export function DailyScripturePage({
             )}
           </section>
 
-          {/* Read in another Bible translation */}
+          {/* Read in another Bible translation (100% built-in, zero external redirects) */}
           <section className="bg-[#F3EFE6] border border-[#D9D1C2] p-6 sm:p-8">
             <div className="text-center max-w-xl mx-auto">
               <p className="text-xs tracking-[0.14em] uppercase text-[#7F5E10]">
@@ -991,12 +1045,11 @@ export function DailyScripturePage({
                 Read {verse.ref} in Your Preferred Version
               </h2>
               <p className="mt-2 text-xs sm:text-sm leading-relaxed text-[#575049]">
-                Read inside our built-in Bible (KJV by default, with {READER_VERSIONS.length}{' '}
-                translations) with highlights &amp; personal notes, or tap any translation below to
-                open {verse.ref} on Bible Gateway.
+                Switch right here between {READER_VERSIONS.length} built-in Bible translations or
+                read the full chapter inside {FELLOWSHIP_META.shortTitle}.
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                {onOpenBible && (
+                {onOpenBible ? (
                   <button
                     type="button"
                     onClick={() => onOpenBible(verse.ref)}
@@ -1005,37 +1058,67 @@ export function DailyScripturePage({
                     <BookOpen className="w-3.5 h-3.5 text-[#EED486]" />
                     Read {verse.ref} in Bible
                   </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenInPageChapter()}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs uppercase tracking-[0.06em] font-medium bg-[#1C1917] text-[#FAF8F3] hover:bg-[#322D28] transition-colors cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-[#EED486]" />
+                    Read Full Chapter
+                  </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setVersionModalOpen(true)}
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-xs uppercase tracking-[0.06em] border border-[#D9D1C2] bg-white text-[#1C1917] hover:border-[#7F5E10] hover:text-[#7F5E10] transition-colors cursor-pointer"
                 >
-                  Switch Built-In Version ({displayVersionLabel})
+                  All {READER_VERSIONS.length} Translations ({displayVersionLabel})
                 </button>
               </div>
             </div>
 
             <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {EXTERNAL_VERSIONS.map((version) => (
-                <a
-                  key={version.code}
-                  href={buildBibleGatewayUrl(verse.ref, version.code)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group bg-white border border-[#D9D1C2] hover:border-[#7F5E10] px-4 py-3.5 flex items-center justify-between gap-2 transition-colors"
-                >
-                  <div className="min-w-0">
-                    <span className="block font-display text-sm tracking-[0.08em] text-[#1C1917] group-hover:text-[#7F5E10] transition-colors">
-                      {version.code}
-                    </span>
-                    <span className="block mt-0.5 text-[11px] text-[#6B6257] truncate">
-                      {version.name}
-                    </span>
-                  </div>
-                  <ExternalLink className="w-3.5 h-3.5 text-[#8B8174] group-hover:text-[#7F5E10] shrink-0 transition-colors" />
-                </a>
-              ))}
+              {featuredVersions.map((ver) => {
+                const isActive = ver.id === selectedVersion.id;
+                const isSavedOffline = offlineVersionIds.has(ver.id);
+                return (
+                  <button
+                    key={ver.id}
+                    type="button"
+                    onClick={() => {
+                      handleSelectVersion(ver.id);
+                      if (chapterModalOpen) {
+                        void handleOpenInPageChapter(ver.id);
+                      } else {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className={`group text-left border px-4 py-3.5 flex items-center justify-between gap-2 transition-colors cursor-pointer touch-manipulation ${
+                      isActive
+                        ? 'bg-[#FFFDF7] border-[#7F5E10] ring-1 ring-[#D4AF37]/50'
+                        : 'bg-white border-[#D9D1C2] hover:border-[#7F5E10]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-display text-sm tracking-[0.08em] text-[#1C1917] group-hover:text-[#7F5E10] transition-colors">
+                          {ver.shortName}
+                        </span>
+                        {isSavedOffline && (
+                          <span className="text-[9px] uppercase tracking-[0.08em] px-1.5 py-0.5 bg-[#F3EFE6] text-[#7F5E10]">
+                            Offline
+                          </span>
+                        )}
+                      </div>
+                      <span className="block mt-0.5 text-[11px] text-[#6B6257] truncate">
+                        {ver.name}
+                      </span>
+                    </div>
+                    {isActive && <Check className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />}
+                  </button>
+                );
+              })}
             </div>
           </section>
 
@@ -1160,6 +1243,7 @@ export function DailyScripturePage({
                 return `${v.shortName} ${v.name} ${v.styleNote}`.toLowerCase().includes(q);
               }).map((v) => {
                 const active = v.id === selectedVersion.id;
+                const isSavedOffline = offlineVersionIds.has(v.id);
                 return (
                   <button
                     key={v.id}
@@ -1167,6 +1251,9 @@ export function DailyScripturePage({
                     onClick={() => {
                       handleSelectVersion(v.id);
                       setVersionFilter('');
+                      if (chapterModalOpen) {
+                        void handleOpenInPageChapter(v.id);
+                      }
                     }}
                     className={`w-full text-left px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer touch-manipulation ${
                       active ? 'bg-[#F3EFE6]' : 'bg-white hover:bg-[#FAF8F3]'
@@ -1176,6 +1263,11 @@ export function DailyScripturePage({
                       <p className="text-sm font-medium text-[#1C1917]">
                         <span className="font-display text-[#7F5E10] mr-2">{v.shortName}</span>
                         {v.name}
+                        {isSavedOffline && (
+                          <span className="ml-2 text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 bg-[#EAE2D1] text-[#7F5E10]">
+                            Offline
+                          </span>
+                        )}
                       </p>
                       <p className="mt-0.5 text-xs text-[#6B6257]">
                         {v.styleNote}
@@ -1190,6 +1282,96 @@ export function DailyScripturePage({
                   </button>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-Page Chapter Reader Modal (for web visitors — zero external redirects) */}
+      {chapterModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${verse.ref} full chapter`}
+          className="fixed inset-0 z-50 bg-[#050504]/85 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setChapterModalOpen(false);
+          }}
+        >
+          <div className="w-full max-w-2xl max-h-[86dvh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/50">
+            <div className="bg-[#070705] text-[#FAF5E9] px-5 py-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="font-display text-sm tracking-[0.12em] uppercase text-[#EED486] truncate">
+                  {chapterModalData
+                    ? `${chapterModalData.book} ${chapterModalData.chapter} (${chapterModalData.versionId})`
+                    : verse.ref}
+                </h2>
+                <p className="text-[11px] text-[#A99F8D]">
+                  Highlighting {verse.ref}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setVersionModalOpen(true)}
+                  className="px-2.5 py-1 text-[11px] border border-[#D4AF37]/45 text-[#EED486] hover:border-white cursor-pointer"
+                >
+                  {selectedVersion.shortName}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChapterModalOpen(false)}
+                  aria-label="Close chapter viewer"
+                  className="text-[#CFC7B6] hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-5 space-y-2.5">
+              {chapterModalLoading ? (
+                <div className="py-12 flex items-center justify-center gap-2 text-xs text-[#6B6257]">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#7F5E10]" />
+                  <span>Loading chapter...</span>
+                </div>
+              ) : chapterModalError ? (
+                <div className="p-4 border border-[#9A3412]/40 bg-[#FFF7ED] text-xs text-[#7C2D12] text-center space-y-3">
+                  <p>{chapterModalError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenInPageChapter()}
+                    className="px-4 py-1.5 bg-[#1C1917] text-[#FAF8F3] text-xs uppercase tracking-[0.06em] cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : chapterModalData ? (
+                (() => {
+                  const parsed = parseScriptureReference(verse.ref);
+                  const startV = parsed?.verse ?? 0;
+                  const endV = parsed?.endVerse ?? startV;
+                  return chapterModalData.verses.map((v) => {
+                    const isTarget = startV > 0 && v.verse >= startV && v.verse <= endV;
+                    return (
+                      <p
+                        key={v.verse}
+                        className={`font-serif text-[15.5px] leading-[1.8] px-3 py-1.5 transition-opacity ${
+                          startV > 0
+                            ? isTarget
+                              ? 'bg-[#F8F1DF] ring-1 ring-[#D4AF37]/75 text-[#1C1917]'
+                              : 'text-[#1C1917]/55'
+                            : 'text-[#1C1917]'
+                        }`}
+                      >
+                        <sup className="mr-1.5 text-[11px] font-sans font-semibold text-[#7F5E10]">
+                          {v.verse}
+                        </sup>
+                        {v.text}
+                      </p>
+                    );
+                  });
+                })()
+              ) : null}
             </div>
           </div>
         </div>

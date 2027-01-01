@@ -84,6 +84,7 @@ export interface BibleLocalUiPrefs {
   preferredCommentary?: string;
   showHighlights: boolean;
   recents: BibleRecentEntry[];
+  recentSearches?: string[];
   highlightLabels?: Partial<Record<HighlightColor, string>>;
 }
 
@@ -92,8 +93,28 @@ export const DEFAULT_LOCAL_UI_PREFS: BibleLocalUiPrefs = {
   preferredCommentary: 'tyndale',
   showHighlights: false, // Highlights stay hidden until user taps the Highlights toggle button
   recents: [],
+  recentSearches: [],
   highlightLabels: {},
 };
+
+const MAX_RECENT_SEARCHES = 8;
+
+function sanitizeRecentSearches(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().slice(0, 80);
+    if (trimmed.length < 2) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(trimmed);
+    if (cleaned.length >= MAX_RECENT_SEARCHES) break;
+  }
+  return cleaned;
+}
 
 export function loadBibleLocalUiPrefs(): BibleLocalUiPrefs {
   try {
@@ -129,6 +150,7 @@ export function loadBibleLocalUiPrefs(): BibleLocalUiPrefs {
             )
             .slice(0, 8)
         : [],
+      recentSearches: sanitizeRecentSearches(parsed.recentSearches),
       highlightLabels: cleanLabels,
     };
   } catch {
@@ -144,6 +166,20 @@ export function saveBibleLocalUiPrefs(prefs: BibleLocalUiPrefs): void {
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function recordRecentBibleSearch(query: string): string[] {
+  const cleaned = query.trim().slice(0, 80);
+  const current = loadBibleLocalUiPrefs();
+  const existing = current.recentSearches ?? [];
+  if (cleaned.length < 2) return existing;
+  const lowered = cleaned.toLowerCase();
+  const next = [cleaned, ...existing.filter((q) => q.toLowerCase() !== lowered)].slice(
+    0,
+    MAX_RECENT_SEARCHES
+  );
+  saveBibleLocalUiPrefs({ ...current, recentSearches: next });
+  return next;
 }
 
 export const DEFAULT_STUDY_STORE: BibleStudyStore = {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent 
 import {
   ArrowRight,
   BookOpen,
+  Clock,
   Download,
   Highlighter,
   Loader2,
@@ -24,7 +25,12 @@ import {
   type BibleSearchHit,
   type BibleSearchResult,
 } from '../../utils/bibleService';
-import type { BibleStudyStore, HighlightColor } from '../../utils/bibleStudyStorage';
+import {
+  loadBibleLocalUiPrefs,
+  recordRecentBibleSearch,
+  type BibleStudyStore,
+  type HighlightColor,
+} from '../../utils/bibleStudyStorage';
 import { DEFAULT_BIBLE_VERSION_ID, DEFAULT_STUDY_COMMENTARY_ID } from '../../data/bibleVersions';
 import { getHighlightMeta, HIGHLIGHT_OPTIONS } from './BibleConstants';
 import { BibleOfflineLibraryCard } from './BibleOfflineLibraryCard';
@@ -36,6 +42,8 @@ interface BooksSectionProps {
   versionId?: string;
   commentaryId?: string;
   isNight: boolean;
+  selectedBookName?: string | null;
+  onSelectBookName?: (bookName: string | null) => void;
   onSelectLocation: (book: string, chapter: number, verse?: number) => void;
 }
 
@@ -45,12 +53,20 @@ export function BibleBooksSection({
   versionId = DEFAULT_BIBLE_VERSION_ID,
   commentaryId = DEFAULT_STUDY_COMMENTARY_ID,
   isNight,
+  selectedBookName: controlledBookName,
+  onSelectBookName,
   onSelectLocation,
 }: BooksSectionProps) {
   const [testament, setTestament] = useState<'OT' | 'NT'>(
     () => KJV_BOOKS.find((b) => b.name === currentBook)?.testament ?? 'OT'
   );
-  const [selectedBookName, setSelectedBookName] = useState<string | null>(null);
+  const [internalSelectedBookName, setInternalSelectedBookName] = useState<string | null>(null);
+  const selectedBookName =
+    controlledBookName !== undefined ? controlledBookName : internalSelectedBookName;
+  const setSelectedBookName = (name: string | null) => {
+    if (onSelectBookName) onSelectBookName(name);
+    else setInternalSelectedBookName(name);
+  };
   const [filter, setFilter] = useState('');
 
   const filteredBooks = useMemo(() => {
@@ -227,7 +243,7 @@ export function BibleBooksSection({
         </div>
       )}
 
-      {/* Offline Bible Library — download Essentials, NT, or Full KJV Bible */}
+      {/* Offline Bible Library — download any translation for offline reading & search */}
       {!activeBookMeta && (
         <BibleOfflineLibraryCard
           versionId={versionId}
@@ -299,11 +315,23 @@ export function BibleSearchSection({
   const [testamentFilter, setTestamentFilter] = useState<'ALL' | 'OT' | 'NT'>('ALL');
   const [sectionFilter, setSectionFilter] = useState<'ALL' | BibleBookSection>('ALL');
   const [result, setResult] = useState<BibleSearchResult | null>(null);
+  const [recentSearches, setRecentSearches] = useState<string[]>(
+    () => loadBibleLocalUiPrefs().recentSearches ?? []
+  );
   const runIdRef = useRef(0);
   const prevVersionRef = useRef(versionId);
+  const lastHandledNonceRef = useRef(0);
 
   const surface = isNight ? 'bg-[#14120D] border-[#2E2921] text-[#F1EAE0]' : 'bg-white border-[#DFD7C8] text-[#1C1917]';
   const muted = isNight ? 'text-[#A99F8D]' : 'text-[#6B6257]';
+
+  useEffect(() => {
+    const syncRecents = () => {
+      setRecentSearches(loadBibleLocalUiPrefs().recentSearches ?? []);
+    };
+    window.addEventListener('ga-bible-prefs-sync', syncRecents);
+    return () => window.removeEventListener('ga-bible-prefs-sync', syncRecents);
+  }, []);
 
   const runSearch = async (queryText: string) => {
     const trimmed = queryText.trim();
@@ -314,6 +342,7 @@ export function BibleSearchSection({
       setResult(null);
       return;
     }
+    setRecentSearches(recordRecentBibleSearch(trimmed));
     const currentRun = ++runIdRef.current;
     setSearching(true);
     const parsedRef = parseScriptureReference(trimmed);
@@ -323,11 +352,14 @@ export function BibleSearchSection({
     setSearching(false);
   };
 
-  // Run whenever a quick search comes from Explore panel or initialQuery changes
+  // Run only when an explicit quick search is dispatched via searchNonce
   useEffect(() => {
-    if (initialQuery.trim().length >= 2) {
-      setInput(initialQuery);
-      void runSearch(initialQuery);
+    if (searchNonce > 0 && searchNonce !== lastHandledNonceRef.current) {
+      lastHandledNonceRef.current = searchNonce;
+      if (initialQuery.trim().length >= 2) {
+        setInput(initialQuery);
+        void runSearch(initialQuery);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialQuery, searchNonce]);
@@ -480,6 +512,30 @@ export function BibleSearchSection({
       {/* Starter suggestions + ALL 28 curated topics */}
       {!result && !searching && (
         <div className="space-y-5">
+          {recentSearches.length > 0 && (
+            <div className="space-y-2">
+              <p className={`inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.12em] ${muted}`}>
+                <Clock className="w-3 h-3" />
+                <span>Recent</span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {recentSearches.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => {
+                      setInput(q);
+                      void runSearch(q);
+                    }}
+                    className={`px-3 py-1.5 text-xs border transition-colors cursor-pointer touch-manipulation ${surface} hover:border-[#D4AF37]`}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2">
             <p className={`text-[11px] uppercase tracking-[0.12em] ${muted}`}>Try Searching</p>
             <div className="flex flex-wrap gap-2">
@@ -623,7 +679,8 @@ export function BibleSearchSection({
                 )}
                 {result.sourceMode === 'offline-full' && (
                   <p className={`text-[11px] ${muted}`}>
-                    Offline · Full KJV Bible Library ({result.precisionPercent ?? 95}% precision)
+                    Offline · Full {result.modeVersionLabel || result.translation} Bible Library (
+                    {result.precisionPercent ?? 95}% precision)
                   </p>
                 )}
                 {result.sourceMode === 'offline-partial' && (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   CloudOff,
@@ -9,15 +9,18 @@ import {
   Trash2,
   Wifi,
 } from 'lucide-react';
+import { BIBLE_VERSIONS, getBibleVersion } from '../../data/bibleVersions';
 import {
+  BIBLE_OFFLINE_UPDATED_EVENT,
   clearOfflineBiblePacks,
-  downloadKjvBooksPack,
+  getExpectedVersionChapters,
   getOfflineLibraryStats,
+  removeOfflineVersionPack,
   type OfflineDownloadProgress,
   type OfflineLibraryStats,
   type OfflinePackId,
 } from '../../utils/bibleOfflineDb';
-import { downloadEssentialBiblePack } from '../../utils/bibleService';
+import { downloadBibleVersionPack } from '../../utils/bibleService';
 
 interface BibleOfflineLibraryCardProps {
   versionId: string;
@@ -30,11 +33,17 @@ export function BibleOfflineLibraryCard({
   commentaryId,
   isNight,
 }: BibleOfflineLibraryCardProps) {
+  const [selectedVerId, setSelectedVerId] = useState<string>(versionId);
   const [stats, setStats] = useState<OfflineLibraryStats | null>(null);
   const [progress, setProgress] = useState<OfflineDownloadProgress | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [removingVer, setRemovingVer] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setSelectedVerId(versionId);
+  }, [versionId]);
 
   const refreshStats = useCallback(async () => {
     try {
@@ -48,15 +57,23 @@ export function BibleOfflineLibraryCard({
   useEffect(() => {
     void refreshStats();
     const onNetChange = () => void refreshStats();
+    const onOfflineUpdated = () => void refreshStats();
     window.addEventListener('online', onNetChange);
     window.addEventListener('offline', onNetChange);
+    window.addEventListener(BIBLE_OFFLINE_UPDATED_EVENT, onOfflineUpdated);
     return () => {
       window.removeEventListener('online', onNetChange);
       window.removeEventListener('offline', onNetChange);
+      window.removeEventListener(BIBLE_OFFLINE_UPDATED_EVENT, onOfflineUpdated);
       abortRef.current?.abort();
     };
   }, [refreshStats]);
 
+  const targetVersion = useMemo(() => getBibleVersion(selectedVerId), [selectedVerId]);
+  const expectedTotal = getExpectedVersionChapters(targetVersion.testamentScope);
+  const savedForTarget = stats?.chaptersByVersion?.[targetVersion.id] ?? 0;
+  const targetPct = Math.min(100, Math.round((savedForTarget / Math.max(1, expectedTotal)) * 100));
+  const hasFullTarget = savedForTarget >= expectedTotal - 10;
   const isDownloading = progress?.phase === 'downloading';
 
   const startPackDownload = async (pack: OfflinePackId) => {
@@ -64,11 +81,12 @@ export function BibleOfflineLibraryCard({
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setProgress({
         pack,
+        versionId: targetVersion.id,
         completed: 0,
         total: 1,
         currentLabel: 'Offline right now',
         phase: 'error',
-        message: 'Connect to the internet once to download this offline Bible pack.',
+        message: 'Connect once to download this Bible translation offline.',
       });
       return;
     }
@@ -78,16 +96,13 @@ export function BibleOfflineLibraryCard({
     setConfirmClear(false);
 
     try {
-      if (pack === 'essentials') {
-        await downloadEssentialBiblePack(
-          versionId,
-          commentaryId,
-          (p) => setProgress(p),
-          controller.signal
-        );
-      } else {
-        await downloadKjvBooksPack(pack, (p) => setProgress(p), controller.signal);
-      }
+      await downloadBibleVersionPack(
+        targetVersion.id,
+        pack,
+        commentaryId,
+        (p) => setProgress(p),
+        controller.signal
+      );
     } finally {
       abortRef.current = null;
       await refreshStats();
@@ -111,6 +126,17 @@ export function BibleOfflineLibraryCard({
     }
   };
 
+  const handleRemoveVersion = async (verId: string) => {
+    if (isDownloading || removingVer) return;
+    setRemovingVer(verId);
+    try {
+      await removeOfflineVersionPack(verId);
+      await refreshStats();
+    } finally {
+      setRemovingVer(null);
+    }
+  };
+
   const surface = isNight
     ? 'bg-[#14120D] border-[#2E2921] text-[#F1EAE0]'
     : 'bg-white border-[#DFD7C8] text-[#1C1917]';
@@ -121,9 +147,6 @@ export function BibleOfflineLibraryCard({
 
   const isOnline = stats?.isOnline ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
   const precision = stats?.estimatedPrecisionPercent ?? (isOnline ? 100 : 70);
-  const kjvPct = stats
-    ? Math.min(100, Math.round((stats.kjvChapters / stats.totalKjvChapters) * 100))
-    : 0;
   const downloadPct =
     progress && progress.total > 0
       ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
@@ -154,8 +177,7 @@ export function BibleOfflineLibraryCard({
             </span>
           </div>
           <p className={`text-xs leading-relaxed ${muted}`}>
-            366 Daily Verses, 28 topics, Scripture Cards, quizzes, notes, highlights, search, and
-            study guides already work offline (70%+). Save a pack below for full offline chapters.
+            Download any Bible translation of your choice below for offline reading, search, and study notes.
           </p>
         </div>
 
@@ -187,19 +209,55 @@ export function BibleOfflineLibraryCard({
                 title="Remove cached chapters only (keeps all notes & highlights)"
               >
                 <Trash2 className="w-3 h-3" />
-                Clear Cache
+                Clear All
               </button>
             )}
           </div>
         )}
       </div>
 
+      {/* Translation picker for download */}
+      <div className="space-y-1.5">
+        <label
+          htmlFor="offline-bible-version-select"
+          className={`block text-[10px] uppercase tracking-[0.1em] ${muted}`}
+        >
+          Translation to Download ({BIBLE_VERSIONS.length} Available)
+        </label>
+        <select
+          id="offline-bible-version-select"
+          value={targetVersion.id}
+          disabled={isDownloading}
+          onChange={(e) => setSelectedVerId(e.target.value)}
+          className={`w-full min-h-[44px] px-3 py-2 text-sm sm:text-xs border focus:outline-none focus:border-[#D4AF37] cursor-pointer ${subtleBtn}`}
+        >
+          {BIBLE_VERSIONS.map((v) => {
+            const count = stats?.chaptersByVersion?.[v.id] ?? 0;
+            const exp = getExpectedVersionChapters(v.testamentScope);
+            const suffix =
+              count >= exp - 10
+                ? ' · Saved offline'
+                : count > 0
+                  ? ` · ${count}/${exp} ch`
+                  : '';
+            return (
+              <option key={v.id} value={v.id}>
+                {v.shortName} — {v.name}
+                {suffix}
+              </option>
+            );
+          })}
+        </select>
+      </div>
+
       {/* Coverage counters */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
         <div className={`p-2.5 border ${isNight ? 'border-[#2E2921] bg-[#0F0D0A]' : 'border-[#EAE2D1] bg-[#FAF8F3]'}`}>
-          <p className={`text-[10px] uppercase tracking-[0.08em] ${muted}`}>KJV Saved</p>
+          <p className={`text-[10px] uppercase tracking-[0.08em] ${muted}`}>
+            {targetVersion.shortName} Saved
+          </p>
           <p className="mt-0.5 font-semibold tabular-nums">
-            {stats ? `${stats.kjvChapters} / ${stats.totalKjvChapters}` : '—'}
+            {stats ? `${savedForTarget} / ${expectedTotal}` : '—'}
           </p>
         </div>
         <div className={`p-2.5 border ${isNight ? 'border-[#2E2921] bg-[#0F0D0A]' : 'border-[#EAE2D1] bg-[#FAF8F3]'}`}>
@@ -218,18 +276,65 @@ export function BibleOfflineLibraryCard({
         </div>
       </div>
 
-      {/* KJV coverage bar */}
-      {stats && stats.kjvChapters > 0 && (
+      {/* Selected translation offline coverage bar */}
+      {savedForTarget > 0 && (
         <div className="space-y-1">
           <div className={`flex items-center justify-between text-[11px] ${muted}`}>
-            <span>Full KJV offline coverage</span>
-            <span className="tabular-nums font-medium">{kjvPct}%</span>
+            <span>{targetVersion.shortName} offline coverage</span>
+            <span className="tabular-nums font-medium">{targetPct}%</span>
           </div>
           <div className={`h-1.5 w-full overflow-hidden ${isNight ? 'bg-[#26221B]' : 'bg-[#EAE2D1]'}`}>
             <div
               className="h-full bg-[#D4AF37] transition-all duration-300"
-              style={{ width: `${kjvPct}%` }}
+              style={{ width: `${targetPct}%` }}
             />
+          </div>
+        </div>
+      )}
+
+      {/* List of versions downloaded on this device with quick select / remove */}
+      {stats && stats.downloadedVersionIds.length > 0 && (
+        <div className="space-y-1.5">
+          <p className={`text-[10px] uppercase tracking-[0.08em] ${muted}`}>
+            Saved Translations on Device
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {stats.downloadedVersionIds.map((vid) => {
+              const vMeta = getBibleVersion(vid);
+              const count = stats.chaptersByVersion[vid] ?? 0;
+              const isPicked = vid === targetVersion.id;
+              return (
+                <div
+                  key={vid}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] border ${
+                    isPicked
+                      ? 'border-[#D4AF37] bg-[#D4AF37]/15'
+                      : isNight
+                        ? 'border-[#2E2921] bg-[#19150E]'
+                        : 'border-[#DFD7C8] bg-[#FAF8F3]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVerId(vid)}
+                    className="font-medium cursor-pointer"
+                  >
+                    {vMeta.shortName}{' '}
+                    <span className={`tabular-nums font-normal ${muted}`}>({count} ch)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDownloading || removingVer === vid}
+                    onClick={() => void handleRemoveVersion(vid)}
+                    aria-label={`Remove offline ${vMeta.shortName}`}
+                    title={`Remove offline ${vMeta.shortName}`}
+                    className={`p-0.5 hover:text-[#9A3412] cursor-pointer disabled:opacity-40 ${muted}`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -293,30 +398,34 @@ export function BibleOfflineLibraryCard({
           type="button"
           disabled={isDownloading}
           onClick={() => void startPackDownload('essentials')}
-          className={`flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs border transition-colors cursor-pointer disabled:opacity-50 touch-manipulation ${subtleBtn}`}
+          className={`flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 text-xs border transition-colors cursor-pointer disabled:opacity-50 touch-manipulation ${subtleBtn}`}
         >
           <Download className="w-3.5 h-3.5 text-[#B08A24] shrink-0" />
-          <span>Essentials (68 ch + Notes)</span>
+          <span>Essentials ({targetVersion.shortName} + Notes)</span>
         </button>
 
         <button
           type="button"
-          disabled={isDownloading}
+          disabled={isDownloading || targetVersion.testamentScope === 'OT'}
           onClick={() => void startPackDownload('new-testament')}
-          className={`flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs border transition-colors cursor-pointer disabled:opacity-50 touch-manipulation ${subtleBtn}`}
+          className={`flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 text-xs border transition-colors cursor-pointer disabled:opacity-45 touch-manipulation ${subtleBtn}`}
         >
           <Download className="w-3.5 h-3.5 text-[#B08A24] shrink-0" />
-          <span>New Testament (260 ch)</span>
+          <span>New Testament ({targetVersion.shortName})</span>
         </button>
 
         <button
           type="button"
           disabled={isDownloading}
-          onClick={() => void startPackDownload('full-kjv')}
-          className="flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer disabled:opacity-50 touch-manipulation"
+          onClick={() => void startPackDownload('full')}
+          className="flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 text-xs font-medium bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors cursor-pointer disabled:opacity-50 touch-manipulation"
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
-          <span>{stats?.hasFullKjv ? 'Refresh Full KJV' : 'Full KJV Bible (1,189 ch)'}</span>
+          <span>
+            {hasFullTarget
+              ? `Refresh ${targetVersion.shortName}`
+              : `Full ${targetVersion.shortName} (${expectedTotal} ch)`}
+          </span>
         </button>
       </div>
     </section>

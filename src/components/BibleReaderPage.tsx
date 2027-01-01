@@ -104,6 +104,10 @@ import {
   type HighlightColor,
 } from '../utils/bibleStudyStorage';
 import {
+  BIBLE_OFFLINE_UPDATED_EVENT,
+  getOfflineLibraryStats,
+} from '../utils/bibleOfflineDb';
+import {
   deleteCloudHighlight,
   deleteCloudNote,
   hasChosenGuestMode,
@@ -160,6 +164,7 @@ export function BibleReaderPage({
 
   const [section, setSection] = useState<ReaderSection>('read');
   const [returnToStudyOnBookPick, setReturnToStudyOnBookPick] = useState(false);
+  const [booksSelectedBookName, setBooksSelectedBookName] = useState<string | null>(null);
   const [searchSeed, setSearchSeed] = useState('');
   const [searchNonce, setSearchNonce] = useState(0);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
@@ -170,6 +175,7 @@ export function BibleReaderPage({
   const [exploreTab, setExploreTab] = useState<ExplorePanelTab>('explore');
   const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [versionFilter, setVersionFilter] = useState('');
+  const [offlineVersionIds, setOfflineVersionIds] = useState<Set<string>>(() => new Set());
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
 
   const [location, setLocation] = useState<{ book: string; chapter: number }>(() => {
@@ -184,6 +190,18 @@ export function BibleReaderPage({
     if (!initialRef) return null;
     return parseScriptureReference(initialRef)?.verse ?? null;
   });
+  const [spotlightVerse, setSpotlightVerse] = useState<number | null>(null);
+
+  interface BibleNavSnapshot {
+    section: ReaderSection;
+    book: string;
+    chapter: number;
+    targetVerse: number | null;
+    spotlightVerse: number | null;
+    booksSelectedBookName: string | null;
+  }
+  const bibleNavHistoryRef = useRef<BibleNavSnapshot[]>([]);
+  const searchScrollYRef = useRef<number>(0);
 
   // Multi-verse selection (array of verse numbers in current chapter)
   const [selectedVerses, setSelectedVerses] = useState<number[]>([]);
@@ -288,6 +306,78 @@ export function BibleReaderPage({
   }, [iosPreview]);
 
   useEffect(() => {
+    const refreshOffline = () => {
+      void getOfflineLibraryStats()
+        .then((stats) => setOfflineVersionIds(new Set(stats.downloadedVersionIds)))
+        .catch(() => {
+          // non-fatal
+        });
+    };
+    refreshOffline();
+    window.addEventListener(BIBLE_OFFLINE_UPDATED_EVENT, refreshOffline);
+    return () => window.removeEventListener(BIBLE_OFFLINE_UPDATED_EVENT, refreshOffline);
+  }, [versionModalOpen]);
+
+  const pushBibleHistory = useCallback(() => {
+    const snap: BibleNavSnapshot = {
+      section,
+      book: location.book,
+      chapter: location.chapter,
+      targetVerse,
+      spotlightVerse,
+      booksSelectedBookName,
+    };
+    if (section === 'search') {
+      searchScrollYRef.current = window.scrollY;
+    }
+    bibleNavHistoryRef.current.push(snap);
+    if (bibleNavHistoryRef.current.length > 35) bibleNavHistoryRef.current.shift();
+    try {
+      window.dispatchEvent(new CustomEvent('ga-push-history-step'));
+    } catch {
+      // non-fatal
+    }
+  }, [section, location.book, location.chapter, targetVerse, spotlightVerse, booksSelectedBookName]);
+
+  const goBackOneBibleStep = useCallback(
+    (opts?: { fromUiButton?: boolean }): boolean => {
+      const prev = bibleNavHistoryRef.current.pop();
+      if (prev) {
+        if (opts?.fromUiButton) {
+          try {
+            window.dispatchEvent(new CustomEvent('ga-consume-history-step'));
+          } catch {
+            // non-fatal
+          }
+        }
+        setSection(prev.section);
+        setLocation({ book: prev.book, chapter: prev.chapter });
+        setTargetVerse(prev.targetVerse);
+        setSpotlightVerse(prev.spotlightVerse);
+        setSelectedVerses([]);
+        setBooksSelectedBookName(prev.booksSelectedBookName);
+        if (prev.section === 'search') {
+          window.requestAnimationFrame(() => {
+            window.scrollTo({ top: searchScrollYRef.current, behavior: 'auto' });
+          });
+        }
+        return true;
+      }
+      if (booksSelectedBookName) {
+        setBooksSelectedBookName(null);
+        return true;
+      }
+      if (section !== 'read') {
+        setSection('read');
+        setSpotlightVerse(null);
+        return true;
+      }
+      return false;
+    },
+    [booksSelectedBookName, section]
+  );
+
+  useEffect(() => {
     const hasModalOpen =
       versionModalOpen ||
       noteModalOpen ||
@@ -341,7 +431,12 @@ export function BibleReaderPage({
         setExploreOpen(false);
         return true;
       }
-      return false;
+      if (spotlightVerse !== null && section === 'read') {
+        setSpotlightVerse(null);
+        setTargetVerse(null);
+        return true;
+      }
+      return goBackOneBibleStep();
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -366,6 +461,9 @@ export function BibleReaderPage({
     mobileToolsOpen,
     mobileNavOpen,
     exploreOpen,
+    spotlightVerse,
+    section,
+    goBackOneBibleStep,
   ]);
 
   useEffect(() => {
@@ -668,17 +766,38 @@ export function BibleReaderPage({
     return () => window.clearTimeout(timer);
   }, [section, chapterData, targetVerse]);
 
-  const navigateTo = (book: string, chapter: number, verse?: number, switchVersion?: string) => {
+  const navigateTo = (
+    book: string,
+    chapter: number,
+    verse?: number,
+    opts?: { switchVersion?: string; spotlight?: boolean }
+  ) => {
     const meta = getBookMeta(book);
     if (!meta) return;
     const safeCh = Math.max(1, Math.min(meta.chapters, chapter));
-    if (switchVersion) {
-      updateUiPrefs((prev) => ({ ...prev, preferredVersion: switchVersion }));
+    const nextTarget = verse ?? null;
+    const moved =
+      Boolean(opts?.switchVersion) ||
+      section !== 'read' ||
+      meta.name !== location.book ||
+      safeCh !== location.chapter ||
+      nextTarget !== targetVerse;
+    if (moved) {
+      pushBibleHistory();
+    }
+    if (opts?.switchVersion) {
+      updateUiPrefs((prev) => ({ ...prev, preferredVersion: opts.switchVersion! }));
     }
     setSection('read');
     setLocation({ book: meta.name, chapter: safeCh });
-    setTargetVerse(verse ?? null);
-    setSelectedVerses(verse ? [verse] : []);
+    setTargetVerse(nextTarget);
+    if (opts?.spotlight && verse) {
+      setSpotlightVerse(verse);
+      setSelectedVerses([]);
+    } else {
+      setSpotlightVerse(null);
+      setSelectedVerses(verse ? [verse] : []);
+    }
     setMobileNavOpen(false);
     setMobileToolsOpen(false);
     if (!verse) {
@@ -687,12 +806,35 @@ export function BibleReaderPage({
   };
 
   const openSection = (next: ReaderSection, opts?: { returnToStudy?: boolean }) => {
+    if (next !== section) {
+      pushBibleHistory();
+    }
+    setSpotlightVerse(null);
+    if (next !== 'books') {
+      setBooksSelectedBookName(null);
+    }
     setReturnToStudyOnBookPick(next === 'books' && Boolean(opts?.returnToStudy));
     setSection(next);
     setMobileNavOpen(false);
     setMobileToolsOpen(false);
-    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (next === 'search') {
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: searchScrollYRef.current, behavior: 'auto' });
+      });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
   };
+
+  const handleBooksSelectName = useCallback(
+    (nextBookName: string | null) => {
+      if (nextBookName && !booksSelectedBookName) {
+        pushBibleHistory();
+      }
+      setBooksSelectedBookName(nextBookName);
+    },
+    [booksSelectedBookName, pushBibleHistory]
+  );
 
   const handleSaveHighlightLabel = (color: HighlightColor, label: string) => {
     updateUiPrefs((prev) => {
@@ -706,6 +848,10 @@ export function BibleReaderPage({
   };
 
   const handleQuickSearch = (queryText: string) => {
+    if (section !== 'search') {
+      pushBibleHistory();
+    }
+    setSpotlightVerse(null);
     setSearchSeed(queryText);
     setSearchNonce((n) => n + 1);
     setSection('search');
@@ -1322,7 +1468,9 @@ export function BibleReaderPage({
               <button
                 key={`${rec.book}-${rec.chapter}-${rec.versionId}`}
                 type="button"
-                onClick={() => navigateTo(rec.book, rec.chapter, undefined, rec.versionId)}
+                onClick={() =>
+                  navigateTo(rec.book, rec.chapter, undefined, { switchVersion: rec.versionId })
+                }
                 className={`w-full px-3 py-2 text-xs flex items-center justify-between gap-2 rounded-sm transition-colors cursor-pointer ${
                   isNight ? 'text-[#CFC7B6] hover:bg-[#191611]' : 'text-[#4A443D] hover:bg-[#E9E2D4]'
                 }`}
@@ -1341,6 +1489,20 @@ export function BibleReaderPage({
 
   return (
     <div
+      onClickCapture={(e) => {
+        if (section === 'read' && spotlightVerse !== null) {
+          const target = e.target as HTMLElement | null;
+          if (
+            target &&
+            !target.closest('header, aside, nav, [role="dialog"], [role="toolbar"]')
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            setSpotlightVerse(null);
+            setTargetVerse(null);
+          }
+        }
+      }}
       className={`min-h-[100dvh] flex overflow-x-clip transition-colors duration-200 ${
         isNight ? 'bg-[#0A0907] text-[#F1EAE0]' : 'bg-[#FAF8F3] text-[#1C1917]'
       }`}
@@ -1376,7 +1538,7 @@ export function BibleReaderPage({
         {/* Top Sanctuary Bar */}
         <header className={`sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b ${topBarBg}`}>
           <div className="h-16 px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2">
-            {/* Left: mobile menu + smart back arrow (returns to Bible when inside sections!) */}
+            {/* Left: mobile menu + smart back arrow (walks Bible history stack step-by-step!) */}
             <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
               <button
                 type="button"
@@ -1389,11 +1551,12 @@ export function BibleReaderPage({
               <button
                 type="button"
                 onClick={() => {
-                  if (section !== 'read') openSection('read');
-                  else onBack();
+                  if (!goBackOneBibleStep({ fromUiButton: true })) {
+                    onBack();
+                  }
                 }}
-                title={section !== 'read' ? 'Back to Bible' : 'Back to Home'}
-                aria-label={section !== 'read' ? 'Back to Bible chapter' : 'Back to fellowship home'}
+                title="Back"
+                aria-label="Go back"
                 className="lg:hidden inline-flex items-center justify-center w-8 h-9 sm:w-9 text-[#CFC7B6] hover:text-[#EED486] cursor-pointer touch-manipulation"
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -1694,9 +1857,12 @@ export function BibleReaderPage({
                   versionId={version.id}
                   commentaryId={commentaryId}
                   isNight={isNight}
+                  selectedBookName={booksSelectedBookName}
+                  onSelectBookName={handleBooksSelectName}
                   onSelectLocation={(b, c, v) => {
                     const stayInStudy = returnToStudyOnBookPick;
                     setReturnToStudyOnBookPick(false);
+                    setBooksSelectedBookName(null);
                     navigateTo(b, c, v);
                     if (stayInStudy) setSection('study');
                   }}
@@ -1738,15 +1904,16 @@ export function BibleReaderPage({
                 />
               )}
 
-              {section === 'search' && (
+              {/* Keep Search mounted so queries, results, filters, and scroll position stay intact on Back */}
+              <div className={section === 'search' ? '' : 'hidden'} aria-hidden={section !== 'search'}>
                 <BibleSearchSection
                   initialQuery={searchSeed}
                   searchNonce={searchNonce}
                   versionId={version.id}
                   isNight={isNight}
-                  onSelectLocation={(b, c, v) => navigateTo(b, c, v)}
+                  onSelectLocation={(b, c, v) => navigateTo(b, c, v, { spotlight: Boolean(v) })}
                 />
-              )}
+              </div>
 
               {section === 'highlights' && (
                 <BibleHighlightsSection
@@ -1966,20 +2133,26 @@ export function BibleReaderPage({
                             isSelected &&
                             selectedVerses[selectedVerses.length - 1] === v.verse;
                           const isTarget = targetVerse === v.verse;
+                          const isSpotlight = spotlightVerse === v.verse;
+                          const isDimmedBySpotlight = spotlightVerse !== null && !isSpotlight;
 
                           const bgClass = isSpokenVerse
                             ? isNight
                               ? 'bg-[#2C2412] ring-1 ring-[#D4AF37]/70'
                               : 'bg-[#F8ECC8] ring-1 ring-[#D4AF37]/70'
-                            : hlMeta
+                            : isSpotlight
                               ? isNight
-                                ? hlMeta.nightBg
-                                : hlMeta.parchmentBg
-                              : isSelected
+                                ? 'bg-[#1D180F] ring-1 ring-[#D4AF37]/75'
+                                : 'bg-[#F8F1DF] ring-1 ring-[#D4AF37]/75'
+                              : hlMeta
                                 ? isNight
-                                  ? 'bg-[#262016]'
-                                  : 'bg-[#F0E8D5]'
-                                : '';
+                                  ? hlMeta.nightBg
+                                  : hlMeta.parchmentBg
+                                : isSelected
+                                  ? isNight
+                                    ? 'bg-[#262016]'
+                                    : 'bg-[#F0E8D5]'
+                                  : '';
 
                           const inlineNotes = isLastSelected
                             ? selectedVerses
@@ -2000,18 +2173,20 @@ export function BibleReaderPage({
                                 type="button"
                                 aria-pressed={isSelected}
                                 onClick={() => toggleVerseSelection(v.verse)}
-                                className={`w-full text-left px-2.5 sm:px-3 py-1.5 rounded-xs font-serif transition-colors cursor-pointer touch-manipulation ${
+                                className={`w-full text-left px-2.5 sm:px-3 py-1.5 rounded-xs font-serif transition-[colors,opacity] duration-200 cursor-pointer touch-manipulation ${
                                   FONT_SIZE_ONLY_CLASSES[store.fontSize]
                                 } ${LINE_SPACING_CLASSES[userPrefs.lineSpacing]} ${bgClass} ${
+                                  isDimmedBySpotlight ? 'opacity-30 sm:opacity-35' : 'opacity-100'
+                                } ${
                                   isSelected
                                     ? 'underline decoration-[#D4AF37] decoration-dotted underline-offset-[5px]'
                                     : ''
                                 } ${
-                                  isTarget && !isSelected && !hlMeta
+                                  isTarget && !isSelected && !hlMeta && !isSpotlight
                                     ? 'ring-1 ring-[#D4AF37]/55'
                                     : ''
                                 } ${
-                                  !hlMeta && !isSelected && !isSpokenVerse
+                                  !hlMeta && !isSelected && !isSpokenVerse && !isSpotlight
                                     ? isNight
                                       ? 'hover:bg-[#14120D]'
                                       : 'hover:bg-[#F3EFE6]/70'
@@ -2888,7 +3063,7 @@ export function BibleReaderPage({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="px-4 py-2.5 bg-white border-b border-[#E4DDD0]">
+            <div className="px-4 py-2.5 bg-white border-b border-[#E4DDD0] space-y-2">
               <input
                 type="text"
                 value={versionFilter}
@@ -2897,6 +3072,18 @@ export function BibleReaderPage({
                 aria-label="Filter Bible translations"
                 className="w-full px-3 py-2 text-base sm:text-xs bg-[#FAF8F3] border border-[#D9D1C2] focus:outline-none focus:border-[#7F5E10]"
               />
+              <button
+                type="button"
+                onClick={() => {
+                  setVersionModalOpen(false);
+                  setVersionFilter('');
+                  openSection('books');
+                }}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#7F5E10] hover:underline cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                Download or manage offline Bible versions →
+              </button>
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-[#E4DDD0]">
               {BIBLE_VERSIONS.filter((v) => {
@@ -2905,6 +3092,7 @@ export function BibleReaderPage({
                 return `${v.shortName} ${v.name} ${v.styleNote}`.toLowerCase().includes(q);
               }).map((v) => {
                 const active = v.id === version.id;
+                const isSavedOffline = offlineVersionIds.has(v.id);
                 return (
                   <button
                     key={v.id}
@@ -2923,6 +3111,11 @@ export function BibleReaderPage({
                       <p className="text-sm font-medium text-[#1C1917]">
                         <span className="font-display text-[#7F5E10] mr-2">{v.shortName}</span>
                         {v.name}
+                        {isSavedOffline && (
+                          <span className="ml-2 text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 bg-[#EAE2D1] text-[#7F5E10]">
+                            Offline
+                          </span>
+                        )}
                       </p>
                       <p className="mt-0.5 text-xs text-[#6B6257]">
                         {v.styleNote}

@@ -1,10 +1,17 @@
 import { Capacitor } from '@capacitor/core';
+import { ANDROID_APK_DOWNLOAD_URL } from '../data/appAccess';
 import { mirrorSetStorageItem } from './persistentStorage';
 
 const LIVE_VERSION_URL = 'https://the-great-awakening.fellowship-c.workers.dev/version.json';
+const GITHUB_LATEST_RELEASE_URL =
+  'https://api.github.com/repos/jkpem44-ux/the-great-awakening-/releases/tags/latest';
+const GITHUB_APK_VERSION_URL =
+  'https://github.com/jkpem44-ux/the-great-awakening-/releases/latest/download/apk-version.json';
+
 const DISMISSED_VERSION_KEY = 'ga_dismissed_apk_version_v1';
 const LAST_LIVE_SYNC_KEY = 'ga_last_live_sync_at_v1';
 const LAST_APPLIED_VERSION_KEY = 'ga_last_applied_version_v1';
+const LAST_APPLIED_HASH_KEY = 'ga_last_applied_bundle_hash_v1';
 const LAST_GOOD_VERSION_KEY = 'ga_last_good_version_v1';
 export const LIVE_CONTENT_REFRESH_EVENT = 'ga-live-content-refresh';
 export const UPDATE_APPLIED_EVENT = 'ga-update-applied';
@@ -15,6 +22,11 @@ export const CURRENT_APP_VERSION =
     (import.meta.env as Record<string, string | undefined>).VITE_APP_VERSION ?? ''
   ).trim() || '1.0';
 
+export const CURRENT_BUNDLE_HASH =
+  typeof __APP_BUNDLE_HASH__ !== 'undefined' ? String(__APP_BUNDLE_HASH__ || '') : '';
+export const CURRENT_BUILT_AT =
+  typeof __APP_BUILT_AT__ !== 'undefined' ? String(__APP_BUILT_AT__ || '') : '';
+
 export interface AppUpdateInfo {
   hasUpdate: boolean;
   currentVersion: string;
@@ -22,7 +34,7 @@ export interface AppUpdateInfo {
   downloadUrl: string;
   publishedAt: string | null;
   checkedAt: number;
-  mode?: 'live-refresh' | 'native-required' | 'up-to-date';
+  mode?: 'live-refresh' | 'native-apk' | 'native-required' | 'up-to-date';
   bundleHash?: string | null;
   nativeRequired?: boolean;
   notes?: string | null;
@@ -37,6 +49,16 @@ interface VersionManifest {
   notes?: string;
 }
 
+interface GitHubLatestRelease {
+  tag_name?: string;
+  name?: string;
+  published_at?: string;
+  assets?: Array<{
+    name?: string;
+    browser_download_url?: string;
+  }>;
+}
+
 function validateManifestIntegrity(data: unknown): VersionManifest | null {
   if (!data || typeof data !== 'object') return null;
   const obj = data as Record<string, unknown>;
@@ -48,7 +70,8 @@ function validateManifestIntegrity(data: unknown): VersionManifest | null {
     builtAt: typeof obj.builtAt === 'string' ? obj.builtAt : undefined,
     bundleHash: typeof obj.bundleHash === 'string' ? obj.bundleHash.slice(0, 64) : undefined,
     nativeRequired: Boolean(obj.nativeRequired),
-    minNativeVersion: typeof obj.minNativeVersion === 'string' ? obj.minNativeVersion.trim() : undefined,
+    minNativeVersion:
+      typeof obj.minNativeVersion === 'string' ? obj.minNativeVersion.trim() : undefined,
     notes: typeof obj.notes === 'string' ? obj.notes.slice(0, 280) : undefined,
   };
 }
@@ -81,12 +104,10 @@ export function dismissApkUpdateVersion(version: string | null): void {
 
 function parseVersionParts(version: string): number[] {
   const cleaned = version.replace(/^v/i, '').trim();
-  return cleaned
-    .split('.')
-    .map((part) => {
-      const n = parseInt(part, 10);
-      return Number.isFinite(n) && n >= 0 ? n : 0;
-    });
+  return cleaned.split('.').map((part) => {
+    const n = parseInt(part, 10);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  });
 }
 
 export function isVersionNewer(latest: string, current: string): boolean {
@@ -132,26 +153,42 @@ export function subscribeLiveContentRefresh(cb: () => void): () => void {
 }
 
 /**
- * Checks whether a newer app version has just taken effect since the user's previous session.
- * Emits UPDATE_APPLIED_EVENT once per genuinely new version so the UI shows a brief toast
- * ONLY when an update actually applied.
+ * Checks whether a newer app version or web bundle has just taken effect since the previous session.
  */
 export function detectAndAnnounceAppliedUpdate(): string | null {
   if (typeof window === 'undefined') return null;
   try {
-    const prev = window.localStorage.getItem(LAST_APPLIED_VERSION_KEY);
-    if (!prev) {
+    const prevVersion = window.localStorage.getItem(LAST_APPLIED_VERSION_KEY);
+    const prevHash = window.localStorage.getItem(LAST_APPLIED_HASH_KEY);
+
+    if (!prevVersion) {
       window.localStorage.setItem(LAST_APPLIED_VERSION_KEY, CURRENT_APP_VERSION);
+      if (CURRENT_BUNDLE_HASH) {
+        window.localStorage.setItem(LAST_APPLIED_HASH_KEY, CURRENT_BUNDLE_HASH);
+      }
       return null;
     }
-    if (prev !== CURRENT_APP_VERSION && isVersionNewer(CURRENT_APP_VERSION, prev)) {
+
+    const versionChanged =
+      prevVersion !== CURRENT_APP_VERSION && isVersionNewer(CURRENT_APP_VERSION, prevVersion);
+    const hashChanged =
+      Boolean(CURRENT_BUNDLE_HASH) && Boolean(prevHash) && prevHash !== CURRENT_BUNDLE_HASH;
+
+    if (versionChanged || hashChanged) {
       window.localStorage.setItem(LAST_APPLIED_VERSION_KEY, CURRENT_APP_VERSION);
+      if (CURRENT_BUNDLE_HASH) {
+        window.localStorage.setItem(LAST_APPLIED_HASH_KEY, CURRENT_BUNDLE_HASH);
+      }
       window.dispatchEvent(
         new CustomEvent<{ version: string }>(UPDATE_APPLIED_EVENT, {
           detail: { version: CURRENT_APP_VERSION },
         })
       );
       return CURRENT_APP_VERSION;
+    }
+
+    if (CURRENT_BUNDLE_HASH && !prevHash) {
+      window.localStorage.setItem(LAST_APPLIED_HASH_KEY, CURRENT_BUNDLE_HASH);
     }
   } catch {
     // ignore storage errors
@@ -170,16 +207,67 @@ export function subscribeUpdateApplied(cb: (version: string) => void): () => voi
 }
 
 /**
- * Checks for seamless in-app / web updates without ever prompting Android users
- * to open a browser and re-download an APK.
- * - On Web / PWA: checks service worker + /version.json and triggers silent auto-update.
- * - On Native Android: refreshes live Fellowship content online and checks remote version.json.
+ * Forces pending Service Worker & stale web-shell caches (while keeping Bible offline storage!)
+ * to refresh and reloads cleanly to the latest build.
+ */
+export async function forceApplyWebUpdate(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await Promise.race([
+        navigator.serviceWorker.getRegistration(),
+        new Promise<undefined>((r) => window.setTimeout(() => r(undefined), 2500)),
+      ]);
+      if (reg?.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      await reg?.update().catch(() => undefined);
+    }
+    if ('caches' in window) {
+      const names = await window.caches.keys();
+      await Promise.all(
+        names
+          .filter((name) => !name.includes('bible-scripture'))
+          .map((name) => window.caches.delete(name))
+      );
+    }
+  } catch {
+    // non-fatal
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.delete('_v');
+  window.location.replace(url.toString());
+}
+
+async function fetchJsonAbortable<T>(url: string, timeoutMs = 6000): Promise<T | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/**
+ * Checks for seamless in-app / web / signed APK updates:
+ * - On Web / PWA: checks service worker, /version.json version AND bundleHash so every deploy
+ *   updates seamlessly.
+ * - On Native Android APK: refreshes live Fellowship content AND checks GitHub's permanent
+ *   latest signed APK release + Cloudflare manifest so users can install new signed builds
+ *   right over the existing app without ever uninstalling.
  */
 export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
   const now = Date.now();
   const isNative = isApkUpdateSupported();
 
-  // Fail gracefully when offline without throwing or stalling UI
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return {
       hasUpdate: false,
@@ -192,65 +280,55 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
     };
   }
 
-  // Signal live content refresh (e.g., approved testimonies & daily data) when online
   triggerLiveContentRefresh();
 
-  // Web / PWA: verify manifest integrity and stage Service Worker update silently in background
+  // -------- Web / Desktop / iOS PWA --------
   if (!isNative) {
     let swHasWaiting = false;
     try {
       const reg = await Promise.race([
         navigator.serviceWorker?.getRegistration() ?? Promise.resolve(undefined),
-        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 4000)),
+        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 3500)),
       ]);
       if (reg) {
         await Promise.race([
           reg.update(),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 4500)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
         ]);
         swHasWaiting = Boolean(reg.waiting);
         if (reg.waiting) {
           reg.waiting.postMessage({ type: 'SKIP_WAITING' });
         }
       }
-    } catch (err) {
-      console.warn('Service worker update check skipped:', err);
+    } catch {
+      // non-fatal
     }
 
-    const webController = new AbortController();
-    const webTimeout = window.setTimeout(() => webController.abort(), 5000);
-    let manifest: VersionManifest | null = null;
-    try {
-      const res = await fetch(`/version.json?t=${now}`, {
-        cache: 'no-store',
-        signal: webController.signal,
-      });
-      if (res.ok) {
-        manifest = validateManifestIntegrity(await res.json());
-        try {
-          window.localStorage.setItem(LAST_LIVE_SYNC_KEY, String(Date.now()));
-        } catch {
-          // non-fatal
-        }
+    const rawManifest = await fetchJsonAbortable<unknown>(`/version.json?t=${now}`, 5000);
+    const manifest = validateManifestIntegrity(rawManifest);
+    if (manifest) {
+      try {
+        window.localStorage.setItem(LAST_LIVE_SYNC_KEY, String(Date.now()));
+      } catch {
+        // non-fatal
       }
-    } catch (err) {
-      console.warn('Web version check unavailable:', err);
-    } finally {
-      window.clearTimeout(webTimeout);
     }
 
     const latestVersion = manifest?.version || CURRENT_APP_VERSION;
-    const newer = Boolean(manifest?.version && isVersionNewer(manifest.version, CURRENT_APP_VERSION));
-    const hasUpdate = swHasWaiting || newer;
+    const versionNewer = Boolean(
+      manifest?.version && isVersionNewer(manifest.version, CURRENT_APP_VERSION)
+    );
+    const hashChanged = Boolean(
+      manifest?.bundleHash && CURRENT_BUNDLE_HASH && manifest.bundleHash !== CURRENT_BUNDLE_HASH
+    );
+    const hasUpdate = swHasWaiting || versionNewer || hashChanged;
 
-    if (newer && manifest?.version) {
+    if (hasUpdate && manifest?.version) {
       void import('./fellowshipNotifications')
         .then(({ sendUpdateReadyLocalNotification }) =>
-          sendUpdateReadyLocalNotification(manifest!.version!, false)
+          sendUpdateReadyLocalNotification(manifest.version!, false)
         )
-        .catch((err) => {
-          console.warn('Update-ready notification skipped:', err);
-        });
+        .catch(() => undefined);
     }
 
     return {
@@ -267,63 +345,89 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
     };
   }
 
-  // Native Android: NEVER redirect users out to Chrome!
-  // Silently check remote version manifest, verify integrity, and notify in-app if a rare native APK update is required.
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 6000);
-  let manifest: VersionManifest | null = null;
+  // -------- Native Capacitor Android APK --------
+  const [liveRaw, ghApkRaw, ghRelease] = await Promise.all([
+    fetchJsonAbortable<unknown>(`${LIVE_VERSION_URL}?t=${now}`, 6000),
+    fetchJsonAbortable<unknown>(`${GITHUB_APK_VERSION_URL}?t=${now}`, 6000),
+    fetchJsonAbortable<GitHubLatestRelease>(GITHUB_LATEST_RELEASE_URL, 6500),
+  ]);
 
-  try {
-    const res = await fetch(`${LIVE_VERSION_URL}?t=${now}`, {
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (res.ok) {
-      manifest = validateManifestIntegrity(await res.json());
-      try {
-        window.localStorage.setItem(LAST_LIVE_SYNC_KEY, String(Date.now()));
-      } catch {
-        // non-fatal
-      }
-    } else {
-      console.warn(`Update manifest returned HTTP ${res.status}`);
-    }
-  } catch (err) {
-    console.warn('Native version manifest check failed:', err);
-  } finally {
-    window.clearTimeout(timeout);
+  const liveManifest = validateManifestIntegrity(liveRaw);
+  const ghApkManifest = validateManifestIntegrity(ghApkRaw);
+
+  let ghVersion: string | null = ghApkManifest?.version ?? null;
+  if (!ghVersion && ghRelease?.name) {
+    const match = ghRelease.name.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
+    if (match?.[1]) ghVersion = match[1];
   }
 
-  const latestVersion = manifest?.version || CURRENT_APP_VERSION;
-  const newer = Boolean(manifest?.version && isVersionNewer(manifest.version, CURRENT_APP_VERSION));
-  const requiresNativeApk = Boolean(
-    manifest &&
-      ((manifest.nativeRequired && newer) ||
-        (manifest.minNativeVersion && isVersionNewer(manifest.minNativeVersion, CURRENT_APP_VERSION)))
+  const apkAsset = ghRelease?.assets?.find((a) =>
+    String(a.name ?? '')
+      .toLowerCase()
+      .endsWith('.apk')
   );
-  const hasUpdate = requiresNativeApk || newer;
+  const resolvedApkUrl = apkAsset?.browser_download_url || ANDROID_APK_DOWNLOAD_URL;
+  const ghPublishedAt = ghApkManifest?.builtAt || ghRelease?.published_at || null;
 
-  if (hasUpdate && manifest?.version) {
+  const ghNewerByVersion = Boolean(ghVersion && isVersionNewer(ghVersion, CURRENT_APP_VERSION));
+  const currentBuiltMs = CURRENT_BUILT_AT ? Date.parse(CURRENT_BUILT_AT) : 0;
+  const ghPublishedMs = ghPublishedAt ? Date.parse(ghPublishedAt) : 0;
+  const liveBuiltMs = liveManifest?.builtAt ? Date.parse(liveManifest.builtAt) : 0;
+
+  const ghNewerByTime =
+    Number.isFinite(ghPublishedMs) &&
+    Number.isFinite(currentBuiltMs) &&
+    currentBuiltMs > 0 &&
+    ghPublishedMs - currentBuiltMs > 180_000 &&
+    (!ghVersion || ghVersion === CURRENT_APP_VERSION || CURRENT_APP_VERSION === '1.0');
+
+  const manifestNativeNewer = Boolean(
+    liveManifest &&
+      ((liveManifest.nativeRequired &&
+        liveManifest.version &&
+        isVersionNewer(liveManifest.version, CURRENT_APP_VERSION)) ||
+        (liveManifest.minNativeVersion &&
+          isVersionNewer(liveManifest.minNativeVersion, CURRENT_APP_VERSION)))
+  );
+
+  // Also check if web deploy is newer than APK assets even if release tag matched
+  const webBuildAhead =
+    Number.isFinite(liveBuiltMs) &&
+    Number.isFinite(currentBuiltMs) &&
+    currentBuiltMs > 0 &&
+    liveBuiltMs - currentBuiltMs > 300_000 &&
+    ghPublishedMs >= liveBuiltMs - 600_000;
+
+  const hasApkUpdate =
+    ghNewerByVersion || ghNewerByTime || manifestNativeNewer || (webBuildAhead && Boolean(ghVersion));
+
+  const latestVersion =
+    (ghVersion && isVersionNewer(ghVersion, CURRENT_APP_VERSION) ? ghVersion : null) ||
+    (liveManifest?.version && isVersionNewer(liveManifest.version, CURRENT_APP_VERSION)
+      ? liveManifest.version
+      : null) ||
+    ghVersion ||
+    CURRENT_APP_VERSION;
+
+  if (hasApkUpdate) {
     void import('./fellowshipNotifications')
       .then(({ sendUpdateReadyLocalNotification }) =>
-        sendUpdateReadyLocalNotification(manifest!.version!, requiresNativeApk)
+        sendUpdateReadyLocalNotification(latestVersion, true)
       )
-      .catch((err) => {
-        console.warn('Native update-ready notification skipped:', err);
-      });
+      .catch(() => undefined);
   }
 
   return {
-    hasUpdate,
+    hasUpdate: hasApkUpdate,
     currentVersion: CURRENT_APP_VERSION,
     latestVersion,
-    downloadUrl: '',
-    publishedAt: manifest?.builtAt ?? null,
+    downloadUrl: hasApkUpdate ? resolvedApkUrl : '',
+    publishedAt: ghPublishedAt ?? liveManifest?.builtAt ?? null,
     checkedAt: now,
-    bundleHash: manifest?.bundleHash ?? null,
-    nativeRequired: requiresNativeApk,
-    notes: manifest?.notes ?? null,
-    mode: requiresNativeApk ? 'native-required' : newer ? 'live-refresh' : 'up-to-date',
+    bundleHash: ghApkManifest?.bundleHash ?? liveManifest?.bundleHash ?? null,
+    nativeRequired: hasApkUpdate,
+    notes: liveManifest?.notes ?? null,
+    mode: hasApkUpdate ? 'native-apk' : 'up-to-date',
   };
 }
 
@@ -380,7 +484,6 @@ export async function performSafeBundleRollback(reloadAfter = true): Promise<{
       try {
         const names = await window.caches.keys();
         for (const name of names) {
-          // Strictly preserve bundled offline Bible scripture caches
           if (name.includes('bible-scripture')) continue;
           if (await window.caches.delete(name)) {
             clearedCaches += 1;
@@ -400,4 +503,3 @@ export async function performSafeBundleRollback(reloadAfter = true): Promise<{
 
   return { clearedCaches, unregisteredWorkers, restoredVersion };
 }
-

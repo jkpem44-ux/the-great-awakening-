@@ -5,21 +5,6 @@ export interface DailyVerse {
   theme: string;
 }
 
-export interface BibleVersionLink {
-  code: string;
-  name: string;
-  note: string;
-}
-
-export const BIBLE_VERSIONS: BibleVersionLink[] = [
-  { code: 'KJV', name: 'King James Version', note: 'Classic English' },
-  { code: 'AMP', name: 'Amplified Bible', note: 'Bible Gateway' },
-  { code: 'NLT', name: 'New Living Translation', note: 'Bible Gateway' },
-  { code: 'NKJV', name: 'New King James Version', note: 'Bible Gateway' },
-  { code: 'TPT', name: 'The Passion Translation', note: 'Bible Gateway' },
-  { code: 'NIV', name: 'New International Version', note: 'Bible Gateway' },
-];
-
 // 366 distinct, non-repeating King James Version (public domain) scriptures.
 // Index 0 is Romans 12:2, anchored to Sunday, December 27, 2026 (Africa/Kampala).
 export const DAILY_VERSES: DailyVerse[] = [
@@ -472,12 +457,4 @@ export function getDailyScriptureForOffset(
 
 export function getTodaysDailyScripture(now: Date = new Date()) {
   return getDailyScriptureForOffset(now, 0);
-}
-
-export function buildBibleGatewayUrl(reference: string, versionCode: string): string {
-  const params = new URLSearchParams({
-    search: reference,
-    version: versionCode,
-  });
-  return `https://www.biblegateway.com/passage/?${params.toString()}`;
 }
