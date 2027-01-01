@@ -118,6 +118,7 @@ export function normalizeDateKey(value: string): string {
     .toLowerCase()
     .replace(/^(?:mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)[\s,.-]+/i, '')
     .replace(/(\d)(st|nd|rd|th)\b/g, '$1')
+    .replace(/\b(\d{1,2})\s+of\s+([a-z]+)/g, '$1 $2')
     .replace(/,/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -256,6 +257,70 @@ export function resolveDevotionFolderLabels(
     monthLabel: 'General Devotions',
     isDated: false,
   };
+}
+
+/**
+ * Formats a Month subfolder name with a zero-padded numeric prefix so Google Drive's
+ * alphabetical folder listing is always strictly chronological
+ * (e.g. "01. January 2026" .. "12. December 2026", "99. General Devotions").
+ */
+export function getChronologicalDriveMonthName(monthLabel: string): string {
+  const trimmed = monthLabel.trim();
+  if (!trimmed || trimmed === 'Undated / Other' || trimmed === 'General Devotions') {
+    return '99. General Devotions';
+  }
+  const alreadyNumbered = trimmed.match(/^(\d{2})\.\s+(.+)$/);
+  if (alreadyNumbered) {
+    return trimmed;
+  }
+  const match = trimmed.match(/^([A-Za-z]+)\s+(\d{4})$/);
+  if (match) {
+    const monthNum = MONTH_MAP[match[1].toLowerCase()];
+    if (monthNum && monthNum >= 1 && monthNum <= 12) {
+      return `${String(monthNum).padStart(2, '0')}. ${FULL_MONTH_NAMES[monthNum - 1]} ${match[2]}`;
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Comparator that orders devotions strictly chronologically (earliest devotionDate first
+ * by default, matching Year/Month folders, with undated entries placed after dated ones).
+ */
+export function compareDevotionsChronologically(
+  a: DevotionRecord,
+  b: DevotionRecord,
+  order: 'asc' | 'desc' = 'asc'
+): number {
+  const dir = order === 'asc' ? 1 : -1;
+  const metaA = parseMonthFolderMeta(a.devotionDate);
+  const metaB = parseMonthFolderMeta(b.devotionDate);
+
+  if (metaA.isDated !== metaB.isDated) {
+    return metaA.isDated ? -1 : 1;
+  }
+  if (metaA.dateKey !== metaB.dateKey) {
+    return metaA.dateKey.localeCompare(metaB.dateKey) * dir;
+  }
+
+  const aMs = a.createdAt ? a.createdAt.toMillis() : 0;
+  const bMs = b.createdAt ? b.createdAt.toMillis() : 0;
+  if (aMs !== bMs) {
+    return (aMs - bMs) * dir;
+  }
+
+  const titleCmp = a.title.localeCompare(b.title);
+  if (titleCmp !== 0) {
+    return titleCmp * dir;
+  }
+  return a.id.localeCompare(b.id) * dir;
+}
+
+export function sortDevotionsChronologically(
+  items: DevotionRecord[],
+  order: 'asc' | 'desc' = 'asc'
+): DevotionRecord[] {
+  return [...items].sort((a, b) => compareDevotionsChronologically(a, b, order));
 }
 
 /**

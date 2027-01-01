@@ -28,7 +28,7 @@ import { loadBibleLocalUiPrefs } from '../utils/bibleStudyStorage';
 import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 import { formatFriendlyFirestoreError } from '../lib/firestoreErrors';
 import { fetchDevotionsAdmin, type DevotionRecord } from '../lib/devotionsService';
-import { parseDevotionSections, splitFurtherStudyList } from '../utils/parseDevotionText';
+import { cleanBulletLine } from '../utils/parseDevotionText';
 import {
   buildThemeEditionMap,
   groupDevotionsByMonth,
@@ -218,8 +218,13 @@ export function DevotionsPage({
       .map((peerId) => devotions.find((d) => d.id === peerId))
       .filter((d): d is DevotionRecord => Boolean(d));
   }, [selectedEdition, devotions]);
-  const sections = selected ? parseDevotionSections(selected.body) : [];
-  const studyRefs = selected ? splitFurtherStudyList(selected.furtherStudy) : [];
+  const furtherStudyLines = useMemo(
+    () =>
+      selected?.furtherStudy
+        ? selected.furtherStudy.replace(/\r\n/g, '\n').split('\n')
+        : [],
+    [selected?.furtherStudy]
+  );
 
   return (
     <div className="min-h-screen bg-[#FAF8F3] text-[#1C1917] flex flex-col">
@@ -505,13 +510,9 @@ export function DevotionsPage({
                 {/* Editorial Devotion Reader */}
                 <div className="lg:col-span-8">
                   {selected && (
-                    <article className="bg-white border border-[#D9D1C2] p-7 sm:p-11 space-y-8">
-                      <header className="text-center pb-7 border-b border-[#E4DDD0] space-y-3">
-                        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] uppercase tracking-[0.14em]">
-                          <span className="text-[#7F5E10]">
-                            {selected.seriesLabel || FELLOWSHIP_META.fullTitle}
-                          </span>
-                          <span aria-hidden="true" className="text-[#C9C0B0]">·</span>
+                    <article className="bg-white border border-[#D9D1C2] p-6 sm:p-10 space-y-6">
+                      <header className="pb-6 border-b border-[#E4DDD0] space-y-3">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] uppercase tracking-[0.12em]">
                           <span
                             className={
                               selected.status === 'ready'
@@ -534,23 +535,33 @@ export function DevotionsPage({
                           )}
                         </div>
 
-                        <h2 className="font-display text-2xl sm:text-3xl md:text-[2rem] tracking-[0.03em] text-[#1C1917] leading-snug text-balance">
+                        {selected.seriesLabel.trim() && (
+                          <p className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
+                            {selected.seriesLabel}
+                          </p>
+                        )}
+
+                        <h2 className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
                           {selected.title}
                         </h2>
 
-                        <div className="pt-1 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs sm:text-sm text-[#575049]">
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917]">
                           {selected.devotionDate && (
-                            <span className="tabular-nums">{selected.devotionDate}</span>
+                            <span className="whitespace-pre-wrap">{selected.devotionDate}</span>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => openScriptureModal(selected.scriptureRef)}
-                            className="inline-flex items-center gap-1 text-[#7F5E10] hover:underline font-medium cursor-pointer"
-                          >
-                            <BookOpen className="w-3.5 h-3.5" />
-                            {selected.scriptureRef}
-                          </button>
-                          <span>{selected.author}</span>
+                          {selected.scriptureRef && (
+                            <button
+                              type="button"
+                              onClick={() => openScriptureModal(selected.scriptureRef)}
+                              className="inline-flex items-center gap-1.5 font-sans text-[15px] font-normal not-italic text-[#7F5E10] underline decoration-[#7F5E10]/45 underline-offset-4 hover:text-[#1C1917] cursor-pointer text-left"
+                            >
+                              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                              <span>{selected.scriptureRef}</span>
+                            </button>
+                          )}
+                          {selected.author && (
+                            <span className="whitespace-pre-wrap">{selected.author}</span>
+                          )}
                         </div>
 
                         {selectedPeers.length > 0 && (
@@ -587,72 +598,60 @@ export function DevotionsPage({
                         )}
                       </header>
 
-                      {selected.scriptureQuote && (
-                        <blockquote className="py-5 px-6 bg-[#FAF8F3] border-y border-[#E4DDD0] font-serif text-lg italic leading-relaxed text-[#2B2621] text-center">
-                          “{selected.scriptureQuote}”
-                          <footer className="mt-2 not-italic text-xs tracking-[0.1em] uppercase text-[#7F5E10]">
-                            {selected.scriptureRef}
-                          </footer>
+                      {selected.scriptureQuote.trim() && (
+                        <blockquote className="py-4 px-5 bg-[#FAF8F3] border-y border-[#E4DDD0] font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
+                          {selected.scriptureQuote}
                         </blockquote>
                       )}
 
-                      {/* Structured teaching sections */}
-                      <div className="space-y-8">
-                        {sections.map((section, idx) => (
-                          <section
-                            key={idx}
-                            className={
-                              idx > 0
-                                ? 'pt-7 border-t border-[#E4DDD0] space-y-4'
-                                : 'space-y-4'
-                            }
-                          >
-                            {section.heading && (
-                              <h3 className="font-display text-lg sm:text-xl tracking-[0.03em] text-[#1C1917]">
-                                {section.heading}
-                              </h3>
-                            )}
-                            {section.paragraphs.map((p, pIdx) => (
-                              <p
-                                key={pIdx}
-                                className="text-[15.5px] leading-[1.85] text-[#2B2621]"
-                              >
-                                {p}
-                              </p>
-                            ))}
-                          </section>
-                        ))}
+                      {/* Exact typed teaching body with constant font style & size */}
+                      <div className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
+                        {selected.body}
                       </div>
 
-                      {/* Further Study clickable references */}
-                      {studyRefs.length > 0 && (
-                        <section className="pt-7 border-t border-[#E4DDD0]">
-                          <p className="text-xs uppercase tracking-[0.14em] text-[#7F5E10] font-semibold">
+                      {/* Further Study clickable references preserving typed format */}
+                      {selected.furtherStudy.trim() && (
+                        <section className="pt-6 border-t border-[#E4DDD0] space-y-2">
+                          <p className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917]">
                             Further Study
                           </p>
-                          <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                            {studyRefs.map((ref, idx) => (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={() => openScriptureModal(ref)}
-                                className="group bg-[#FAF8F3] border border-[#D9D1C2] hover:border-[#7F5E10] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[#1C1917] transition-colors cursor-pointer text-left"
-                              >
-                                <span className="truncate">{ref}</span>
-                                <BookOpen className="w-3 h-3 text-[#8B8174] group-hover:text-[#7F5E10] shrink-0" />
-                              </button>
-                            ))}
+                          <div className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917]">
+                            {furtherStudyLines.map((line, idx) => {
+                              const cleanedRef = cleanBulletLine(line);
+                              const parsed = cleanedRef ? parseScriptureReference(cleanedRef) : null;
+                              if (!line.trim()) {
+                                return <div key={idx} className="h-[1.7em]" aria-hidden="true" />;
+                              }
+                              if (parsed) {
+                                return (
+                                  <div key={idx}>
+                                    <button
+                                      type="button"
+                                      onClick={() => openScriptureModal(cleanedRef)}
+                                      className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] hover:text-[#7F5E10] underline decoration-[#7F5E10]/40 underline-offset-4 cursor-pointer text-left whitespace-pre-wrap break-words"
+                                    >
+                                      {line}
+                                    </button>
+                                  </div>
+                                );
+                              }
+                              return (
+                                <div key={idx} className="whitespace-pre-wrap break-words">
+                                  {line}
+                                </div>
+                              );
+                            })}
                           </div>
                         </section>
                       )}
 
                       {/* Closing Prayer */}
-                      {selected.prayerPoint && (
-                        <section className="bg-[#F3EFE6] border border-[#D4AF37]/35 p-6 sm:p-7 space-y-2.5">
-                          <p className="text-xs uppercase tracking-[0.14em] text-[#7F5E10] font-semibold">
-                            Prayer
+                      {selected.prayerPoint.trim() && (
+                        <section className="bg-[#F3EFE6] border border-[#D4AF37]/35 p-5 sm:p-6 space-y-2">
+                          <p className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917]">
+                            Closing Prayer
                           </p>
-                          <p className="font-serif text-[16px] italic leading-[1.85] text-[#2B2621] whitespace-pre-line">
+                          <p className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
                             {selected.prayerPoint}
                           </p>
                         </section>

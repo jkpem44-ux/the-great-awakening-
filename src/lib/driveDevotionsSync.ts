@@ -7,12 +7,14 @@ import {
   type DevotionArchiveStateRecord,
 } from '../lib/devotionArchiveStateService';
 import {
+  compareDevotionsChronologically,
+  getChronologicalDriveMonthName,
   normalizeDateKey,
   resolveDevotionFolderLabels,
+  sortDevotionsChronologically,
   type DevotionEditionInfo,
   type DevotionYearCluster,
 } from '../utils/devotionMatching';
-import { parseDevotionSections, splitFurtherStudyList } from '../utils/parseDevotionText';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -171,11 +173,26 @@ function buildFolderUrl(folderId: string): string {
 }
 
 function resolveItemFolderPath(yearLabel: string, monthLabel: string): string {
-  return `${ROOT_DRIVE_FOLDER_NAME} / ${yearLabel} / ${monthLabel}`.slice(0, 300);
+  const driveMonthName = getChronologicalDriveMonthName(monthLabel);
+  return `${ROOT_DRIVE_FOLDER_NAME} / ${yearLabel} / ${driveMonthName}`.slice(0, 300);
 }
 
 function safeDevotionAppPropId(devotionId: string): string {
   return sanitizeForDrive(devotionId).trim().slice(0, 100);
+}
+
+function formatCreatedDatePrefix(devotion: DevotionRecord): string {
+  if (!devotion.createdAt) return '';
+  try {
+    const dt = devotion.createdAt.toDate();
+    if (Number.isNaN(dt.getTime())) return '';
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  } catch {
+    return '';
+  }
 }
 
 export function buildDriveDocFileName(
@@ -183,9 +200,18 @@ export function buildDriveDocFileName(
   edition?: DevotionEditionInfo
 ): string {
   const dateKey = normalizeDateKey(devotion.devotionDate);
-  const datePart = /^\d{4}-\d{2}-\d{2}$/.test(dateKey)
-    ? dateKey
-    : sanitizeFileSegment(devotion.devotionDate || 'Undated');
+  let datePart: string;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    datePart = dateKey;
+  } else {
+    const createdPrefix = formatCreatedDatePrefix(devotion);
+    const rawDate = sanitizeFileSegment(devotion.devotionDate || '');
+    datePart = createdPrefix
+      ? rawDate
+        ? `${createdPrefix} (${rawDate})`
+        : createdPrefix
+      : rawDate || 'Undated';
+  }
   const titlePart = sanitizeFileSegment(devotion.title || 'Untitled Devotion');
   const authorPart = sanitizeFileSegment(devotion.author || '');
   const editionPart = edition ? ` [Ed. ${edition.editionNumber}]` : '';
@@ -195,82 +221,109 @@ export function buildDriveDocFileName(
   return trimmed.slice(0, 180).trim();
 }
 
-export function buildDevotionDocHtml(devotion: DevotionRecord): string {
-  const sections = parseDevotionSections(sanitizeForDrive(devotion.body));
-  const studyRefs = splitFurtherStudyList(sanitizeForDrive(devotion.furtherStudy));
+const DOC_P_STYLE =
+  'font-family:Arial,sans-serif;font-size:11pt;font-weight:normal;font-style:normal;line-height:1.5;color:#000000;margin:0 0 11pt 0;text-align:left;';
+const DOC_LINE_P_STYLE =
+  'font-family:Arial,sans-serif;font-size:11pt;font-weight:normal;font-style:normal;line-height:1.5;color:#000000;margin:0;text-align:left;';
 
-  const sectionHtml = sections
-    .map((sec) => {
-      const heading = sec.heading
-        ? `<h2 style="font-size:15pt;color:#1C1917;margin:20pt 0 8pt;border-bottom:1px solid #E4DDD0;padding-bottom:4pt;">${escapeHtml(sec.heading)}</h2>`
-        : '';
-      const paras = sec.paragraphs
-        .map((p) => `<p style="font-size:11pt;line-height:1.65;color:#2B2621;margin:0 0 10pt;">${escapeHtml(p)}</p>`)
-        .join('');
-      return heading + paras;
+function formatTypedInlineHtml(value: string): string {
+  return escapeHtml(value)
+    .replace(/\t/g, '&nbsp;&nbsp;&nbsp;&nbsp;')
+    .replace(/ {2}/g, '&nbsp; ');
+}
+
+function formatTypedLinesHtml(value: string): string {
+  const normalized = sanitizeForDrive(value);
+  if (!normalized.trim()) return '';
+  const lines = normalized.split('\n');
+  return lines
+    .map((line) => {
+      if (!line) {
+        return `<p style="${DOC_LINE_P_STYLE}">&nbsp;</p>`;
+      }
+      return `<p style="${DOC_LINE_P_STYLE}">${formatTypedInlineHtml(line)}</p>`;
     })
     .join('');
+}
 
-  const studyHtml =
-    studyRefs.length > 0
-      ? `<h2 style="font-size:13pt;color:#7F5E10;text-transform:uppercase;letter-spacing:1pt;margin:24pt 0 8pt;">Further Study</h2><ul style="font-size:11pt;line-height:1.6;color:#2B2621;margin:0 0 16pt;">${studyRefs
-          .map((ref) => `<li>${escapeHtml(ref)}</li>`)
-          .join('')}</ul>`
-      : '';
+export function buildDevotionDocHtml(devotion: DevotionRecord): string {
+  const blocks: string[] = [];
 
-  const prayerHtml = devotion.prayerPoint.trim()
-    ? `<h2 style="font-size:13pt;color:#7F5E10;text-transform:uppercase;letter-spacing:1pt;margin:20pt 0 8pt;">Closing Prayer</h2><p style="font-size:11pt;font-style:italic;line-height:1.65;color:#2B2621;white-space:pre-line;">${escapeHtml(devotion.prayerPoint)}</p>`
-    : '';
+  if (devotion.seriesLabel.trim()) {
+    blocks.push(`<p style="${DOC_P_STYLE}">${formatTypedInlineHtml(devotion.seriesLabel)}</p>`);
+  }
 
-  const quoteHtml = devotion.scriptureQuote.trim()
-    ? `<blockquote style="border-left:3px solid #D4AF37;padding:8pt 14pt;margin:16pt 0;background:#FAF8F3;font-style:italic;color:#2B2621;">“${escapeHtml(devotion.scriptureQuote)}”</blockquote>`
-    : '';
+  blocks.push(`<p style="${DOC_P_STYLE}">${formatTypedInlineHtml(devotion.title)}</p>`);
 
-  const seriesHtml = devotion.seriesLabel.trim()
-    ? `<p style="font-size:10pt;letter-spacing:2pt;text-transform:uppercase;color:#7F5E10;text-align:center;margin:0 0 6pt;">${escapeHtml(devotion.seriesLabel)}</p>`
-    : '';
+  const metaParts = [
+    devotion.devotionDate.trim() ? `Date: ${devotion.devotionDate.trim()}` : '',
+    devotion.scriptureRef.trim() ? `Theme Scripture: ${devotion.scriptureRef.trim()}` : '',
+    devotion.author.trim() ? `Preacher: ${devotion.author.trim()}` : '',
+  ].filter(Boolean);
+  if (metaParts.length > 0) {
+    blocks.push(`<p style="${DOC_P_STYLE}">${formatTypedInlineHtml(metaParts.join(' | '))}</p>`);
+  }
+
+  if (devotion.scriptureQuote.trim()) {
+    blocks.push(`${formatTypedLinesHtml(devotion.scriptureQuote)}<p style="${DOC_LINE_P_STYLE}">&nbsp;</p>`);
+  }
+
+  if (devotion.body.trim()) {
+    blocks.push(`${formatTypedLinesHtml(devotion.body)}<p style="${DOC_LINE_P_STYLE}">&nbsp;</p>`);
+  }
+
+  if (devotion.furtherStudy.trim()) {
+    blocks.push(
+      `<p style="${DOC_LINE_P_STYLE}">Further Study</p>${formatTypedLinesHtml(devotion.furtherStudy)}<p style="${DOC_LINE_P_STYLE}">&nbsp;</p>`
+    );
+  }
+
+  if (devotion.prayerPoint.trim()) {
+    blocks.push(
+      `<p style="${DOC_LINE_P_STYLE}">Closing Prayer</p>${formatTypedLinesHtml(devotion.prayerPoint)}`
+    );
+  }
 
   return `<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><title>${escapeHtml(devotion.title)}</title></head>
-<body style="font-family:Georgia,serif;color:#1C1917;max-width:680px;margin:0 auto;">
-  <p style="font-size:9pt;letter-spacing:2pt;text-transform:uppercase;color:#6B6257;text-align:center;margin:0 0 8pt;">The Great Awakening Fellowship</p>
-  ${seriesHtml}
-  <h1 style="font-size:20pt;color:#1C1917;text-align:center;margin:0 0 10pt;">${escapeHtml(devotion.title)}</h1>
-  <p style="font-size:10pt;color:#575049;text-align:center;margin:0 0 18pt;border-bottom:1px solid #D9D1C2;padding-bottom:12pt;">
-    <strong>Date:</strong> ${escapeHtml(devotion.devotionDate)} &nbsp;·&nbsp;
-    <strong>Theme Scripture:</strong> ${escapeHtml(devotion.scriptureRef)} &nbsp;·&nbsp;
-    <strong>Preacher:</strong> ${escapeHtml(devotion.author)}
-  </p>
-  ${quoteHtml}
-  ${sectionHtml}
-  ${studyHtml}
-  ${prayerHtml}
+<body style="font-family:Arial,sans-serif;font-size:11pt;font-weight:normal;font-style:normal;line-height:1.5;color:#000000;">
+${blocks.join('\n')}
 </body>
 </html>`;
 }
 
 function buildSimpleFallbackHtml(devotion: DevotionRecord): string {
   const safeBody = sanitizeForDrive(devotion.body).slice(0, 450000);
-  const paragraphs = safeBody
-    .split(/\n{2,}/)
-    .map((p) => `<p>${escapeHtml(p.trim()).replace(/\n/g, '<br>')}</p>`)
+  const bodyHtml = safeBody
+    .split('\n')
+    .map((line) =>
+      line
+        ? `<p style="${DOC_LINE_P_STYLE}">${escapeHtml(line)}</p>`
+        : `<p style="${DOC_LINE_P_STYLE}">&nbsp;</p>`
+    )
     .join('');
 
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>` +
-    `<h1>${escapeHtml(devotion.title)}</h1>` +
-    `<p><strong>Date:</strong> ${escapeHtml(devotion.devotionDate)} | <strong>Scripture:</strong> ${escapeHtml(devotion.scriptureRef)} | <strong>Preacher:</strong> ${escapeHtml(devotion.author)}</p>` +
-    (devotion.scriptureQuote.trim()
-      ? `<p><em>"${escapeHtml(devotion.scriptureQuote)}"</em></p>`
+  return (
+    `<!DOCTYPE html><html><head><meta charset="utf-8"></head>` +
+    `<body style="font-family:Arial,sans-serif;font-size:11pt;font-weight:normal;font-style:normal;line-height:1.5;color:#000000;">` +
+    (devotion.seriesLabel.trim()
+      ? `<p style="${DOC_P_STYLE}">${escapeHtml(devotion.seriesLabel)}</p>`
       : '') +
-    paragraphs +
+    `<p style="${DOC_P_STYLE}">${escapeHtml(devotion.title)}</p>` +
+    `<p style="${DOC_P_STYLE}">Date: ${escapeHtml(devotion.devotionDate)} | Theme Scripture: ${escapeHtml(devotion.scriptureRef)} | Preacher: ${escapeHtml(devotion.author)}</p>` +
+    (devotion.scriptureQuote.trim()
+      ? `<p style="${DOC_P_STYLE}">${escapeHtml(devotion.scriptureQuote).replace(/\n/g, '<br>')}</p>`
+      : '') +
+    bodyHtml +
     (devotion.furtherStudy.trim()
-      ? `<h2>Further Study</h2><p>${escapeHtml(devotion.furtherStudy).replace(/\n/g, '<br>')}</p>`
+      ? `<p style="${DOC_LINE_P_STYLE}">&nbsp;</p><p style="${DOC_LINE_P_STYLE}">Further Study</p><p style="${DOC_P_STYLE}">${escapeHtml(devotion.furtherStudy).replace(/\n/g, '<br>')}</p>`
       : '') +
     (devotion.prayerPoint.trim()
-      ? `<h2>Closing Prayer</h2><p>${escapeHtml(devotion.prayerPoint).replace(/\n/g, '<br>')}</p>`
+      ? `<p style="${DOC_LINE_P_STYLE}">Closing Prayer</p><p style="${DOC_P_STYLE}">${escapeHtml(devotion.prayerPoint).replace(/\n/g, '<br>')}</p>`
       : '') +
-    `</body></html>`;
+    `</body></html>`
+  );
 }
 
 function parseDriveErrorInfo(rawBody: string): { reason: string; message: string } {
@@ -456,12 +509,12 @@ async function findRootFolder(token: string, rootHintId?: string | null): Promis
   return named.files?.[0]?.id ?? null;
 }
 
-async function findChildFolder(
+async function findChildFolderEntry(
   token: string,
   parentId: string,
-  name: string,
+  names: string | string[],
   roleTag?: { role: 'year' | 'month'; key: string; value: string }
-): Promise<string | null> {
+): Promise<{ id: string; name: string } | null> {
   const safeParent = escapeDriveQueryValue(parentId);
   if (roleTag) {
     const tagParams = new URLSearchParams({
@@ -476,22 +529,83 @@ async function findChildFolder(
       `${DRIVE_API_BASE}/files?${tagParams.toString()}`,
       token
     );
-    if (tagData.files?.[0]?.id) return tagData.files[0].id;
+    if (tagData.files?.[0]?.id) {
+      return { id: tagData.files[0].id, name: tagData.files[0].name || '' };
+    }
   }
 
-  const nameParams = new URLSearchParams({
-    q: `mimeType = '${FOLDER_MIME}' and name = '${escapeDriveQueryValue(name)}' and '${safeParent}' in parents and trashed = false`,
-    fields: 'files(id, name)',
-    pageSize: '10',
-    spaces: 'drive',
-    includeItemsFromAllDrives: 'true',
-    supportsAllDrives: 'true',
-  });
-  const data = await driveFetchJson<{ files?: DriveFileEntry[] }>(
-    `${DRIVE_API_BASE}/files?${nameParams.toString()}`,
-    token
+  const candidateNames = Array.isArray(names) ? names : [names];
+  for (const candidateName of candidateNames) {
+    const cleanName = candidateName.trim();
+    if (!cleanName) continue;
+    const nameParams = new URLSearchParams({
+      q: `mimeType = '${FOLDER_MIME}' and name = '${escapeDriveQueryValue(cleanName)}' and '${safeParent}' in parents and trashed = false`,
+      fields: 'files(id, name)',
+      pageSize: '10',
+      spaces: 'drive',
+      includeItemsFromAllDrives: 'true',
+      supportsAllDrives: 'true',
+    });
+    const data = await driveFetchJson<{ files?: DriveFileEntry[] }>(
+      `${DRIVE_API_BASE}/files?${nameParams.toString()}`,
+      token
+    );
+    if (data.files?.[0]?.id) {
+      return { id: data.files[0].id, name: data.files[0].name || cleanName };
+    }
+  }
+  return null;
+}
+
+async function renameDriveFolder(
+  token: string,
+  folderId: string,
+  newName: string,
+  extraAppProps?: Record<string, string>
+): Promise<void> {
+  await driveFetchJson<{ id?: string }>(
+    `${DRIVE_API_BASE}/files/${encodeURIComponent(folderId)}?fields=id&supportsAllDrives=true`,
+    token,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: newName.trim(),
+        appProperties: {
+          fellowshipApp: 'gaf-devotions',
+          ...(extraAppProps ?? {}),
+        },
+      }),
+    }
   );
-  return data.files?.[0]?.id ?? null;
+}
+
+async function findOrRenameMonthFolder(
+  token: string,
+  yearFolderId: string,
+  yearLabel: string,
+  canonicalMonthLabel: string
+): Promise<string | null> {
+  const driveMonthName = getChronologicalDriveMonthName(canonicalMonthLabel);
+  const found = await findChildFolderEntry(
+    token,
+    yearFolderId,
+    [driveMonthName, canonicalMonthLabel],
+    {
+      role: 'month',
+      key: 'monthLabel',
+      value: canonicalMonthLabel,
+    }
+  );
+  if (!found) return null;
+  if (found.name.trim() !== driveMonthName) {
+    await renameDriveFolder(token, found.id, driveMonthName, {
+      folderRole: 'month',
+      yearLabel,
+      monthLabel: canonicalMonthLabel,
+    }).catch(() => {});
+  }
+  return found.id;
 }
 
 async function createDriveFolder(
@@ -665,14 +779,17 @@ async function uploadDevotionAsGoogleDoc(
 }
 
 /**
- * Updates an existing Google Doc in place when a devotion is edited, keeping the
- * exact same fileId & URL so zero duplicates are ever created.
+ * Updates an existing Google Doc in place when a devotion is edited or reformatted,
+ * keeping the exact same fileId & URL so zero duplicates are ever created, and
+ * moving parents if the devotion's date moved it to another chronological Month folder.
  */
 async function updateDevotionGoogleDoc(
   token: string,
   fileId: string,
   fileName: string,
-  devotion: DevotionRecord
+  devotion: DevotionRecord,
+  targetFolderId?: string,
+  currentParents?: string[]
 ): Promise<string> {
   const metadata = {
     name: sanitizeForDrive(fileName).trim().slice(0, 180) || 'Untitled Devotion',
@@ -682,10 +799,26 @@ async function updateDevotionGoogleDoc(
     },
   };
 
+  const queryParams = new URLSearchParams({
+    uploadType: 'multipart',
+    fields: 'id',
+    supportsAllDrives: 'true',
+  });
+
+  if (targetFolderId && (!currentParents || !currentParents.includes(targetFolderId))) {
+    queryParams.set('addParents', targetFolderId);
+    if (currentParents && currentParents.length > 0) {
+      const toRemove = currentParents.filter((p) => p !== targetFolderId).join(',');
+      if (toRemove) {
+        queryParams.set('removeParents', toRemove);
+      }
+    }
+  }
+
   const tryPatch = async (html: string): Promise<string> => {
     const { boundary, body } = buildMultipartDocBody(metadata, html);
     const updated = await driveFetchJson<{ id?: string }>(
-      `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(fileId)}?uploadType=multipart&fields=id&supportsAllDrives=true`,
+      `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(fileId)}?${queryParams.toString()}`,
       token,
       {
         method: 'PATCH',
@@ -774,12 +907,12 @@ export async function ensureFolderHierarchy(
   let yearFolderId = batchCache?.yearFolders.get(yearLabel) || '';
   if (!yearFolderId) {
     yearFolderId = await getOrCreateFolderWithMutex(`year::${rootFolderId}::${yearLabel}`, async () => {
-      const found = await findChildFolder(token, rootFolderId, yearLabel, {
+      const found = await findChildFolderEntry(token, rootFolderId, yearLabel, {
         role: 'year',
         key: 'yearLabel',
         value: yearLabel,
       });
-      if (found) return found;
+      if (found) return found.id;
       createdFoldersCount += 1;
       return await createDriveFolder(token, yearLabel, rootFolderId, {
         folderRole: 'year',
@@ -790,19 +923,21 @@ export async function ensureFolderHierarchy(
   }
 
   const monthCacheKey = `${yearLabel}::${monthLabel}`;
+  const driveMonthName = getChronologicalDriveMonthName(monthLabel);
   let monthFolderId = batchCache?.monthFolders.get(monthCacheKey) || '';
   if (!monthFolderId) {
     monthFolderId = await getOrCreateFolderWithMutex(
       `month::${yearFolderId}::${monthLabel}`,
       async () => {
-        const found = await findChildFolder(token, yearFolderId, monthLabel, {
-          role: 'month',
-          key: 'monthLabel',
-          value: monthLabel,
-        });
-        if (found) return found;
+        const existingId = await findOrRenameMonthFolder(
+          token,
+          yearFolderId,
+          yearLabel,
+          monthLabel
+        );
+        if (existingId) return existingId;
         createdFoldersCount += 1;
-        return await createDriveFolder(token, monthLabel, yearFolderId, {
+        return await createDriveFolder(token, driveMonthName, yearFolderId, {
           folderRole: 'month',
           yearLabel,
           monthLabel,
@@ -892,7 +1027,11 @@ export async function autoUploadSingleDevotionToDrive(params: {
           folderDocs.ids.get(safeDevotionAppPropId(devotion.id)) ??
           folderDocs.names.get(fileName.trim().toLowerCase());
         if (matchId) {
-          existingFile = { id: matchId, name: fileName };
+          existingFile = {
+            id: matchId,
+            name: fileName,
+            parents: [hierarchy.monthFolderId],
+          };
         }
       }
 
@@ -900,14 +1039,38 @@ export async function autoUploadSingleDevotionToDrive(params: {
 
       if (existingFile?.id) {
         let activeFileId = existingFile.id;
-        if (updateContentIfSynced) {
-          activeFileId = await updateDevotionGoogleDoc(token, activeFileId, fileName, devotion);
+        const parentMismatch = Boolean(
+          existingFile.parents?.[0] && existingFile.parents[0] !== hierarchy.monthFolderId
+        );
+        const nameMismatch = Boolean(
+          existingFile.name && existingFile.name.trim() !== fileName.trim()
+        );
+        const shouldUpdateDoc = Boolean(
+          updateContentIfSynced ||
+            devotion.driveSyncStatus !== 'synced' ||
+            parentMismatch ||
+            nameMismatch
+        );
+
+        if (shouldUpdateDoc) {
+          activeFileId = await updateDevotionGoogleDoc(
+            token,
+            activeFileId,
+            fileName,
+            devotion,
+            hierarchy.monthFolderId,
+            existingFile.parents
+          );
         }
+
+        const resolvedFolderId = shouldUpdateDoc
+          ? hierarchy.monthFolderId
+          : existingFile.parents?.[0] ?? hierarchy.monthFolderId;
         const docUrl = buildDocUrl(activeFileId);
         await updateDevotionDriveSyncState(devotion.id, {
           driveSyncStatus: 'synced',
           driveFileId: activeFileId,
-          driveFolderId: existingFile.parents?.[0] ?? hierarchy.monthFolderId,
+          driveFolderId: resolvedFolderId,
           driveFolderPath: hierarchy.folderPath,
           driveDocUrl: docUrl,
           driveSyncedBy: syncedBy,
@@ -930,10 +1093,10 @@ export async function autoUploadSingleDevotionToDrive(params: {
           // Non-fatal if metadata save races with another admin
         });
         return {
-          status: updateContentIfSynced ? 'uploaded' : 'already_exists',
+          status: shouldUpdateDoc ? 'uploaded' : 'already_exists',
           rootFolderId: hierarchy.rootFolderId,
           rootFolderUrl,
-          folderId: existingFile.parents?.[0] ?? hierarchy.monthFolderId,
+          folderId: resolvedFolderId,
           folderPath: hierarchy.folderPath,
           fileId: activeFileId,
           docUrl,
@@ -1047,15 +1210,21 @@ export async function planDriveSync(
   let skippedCount = 0;
   let totalDevotions = 0;
 
-  for (const yearCluster of yearClusters) {
+  const sortedClusters = [...yearClusters].sort((a, b) => {
+    if (a.isDated !== b.isDated) return a.isDated ? -1 : 1;
+    return a.yearKey.localeCompare(b.yearKey);
+  });
+
+  for (const yearCluster of sortedClusters) {
     const safeYearLabel = yearCluster.yearLabel.trim() || 'Undated / Other';
     let yearId: string | null = null;
     if (rootFolderId) {
-      yearId = await findChildFolder(token, rootFolderId, safeYearLabel, {
+      const foundYear = await findChildFolderEntry(token, rootFolderId, safeYearLabel, {
         role: 'year',
         key: 'yearLabel',
         value: safeYearLabel,
       });
+      yearId = foundYear?.id ?? null;
     }
     if (yearId) {
       existingYearIds[safeYearLabel] = yearId;
@@ -1063,18 +1232,18 @@ export async function planDriveSync(
       yearsToCreate.push(safeYearLabel);
     }
 
-    for (const monthFolder of yearCluster.months) {
+    const sortedMonths = [...yearCluster.months].sort((a, b) =>
+      a.monthKey.localeCompare(b.monthKey)
+    );
+
+    for (const monthFolder of sortedMonths) {
       const { monthLabel: safeMonthLabel } = normalizeClusterLabels(
         safeYearLabel,
         monthFolder.monthLabel
       );
       let monthId: string | null = null;
       if (yearId) {
-        monthId = await findChildFolder(token, yearId, safeMonthLabel, {
-          role: 'month',
-          key: 'monthLabel',
-          value: safeMonthLabel,
-        });
+        monthId = await findOrRenameMonthFolder(token, yearId, safeYearLabel, safeMonthLabel);
       }
 
       const monthCompositeKey = `${safeYearLabel}::${safeMonthLabel}`;
@@ -1097,7 +1266,8 @@ export async function planDriveSync(
         });
       }
 
-      for (const item of monthFolder.items) {
+      const chronoItems = sortDevotionsChronologically(monthFolder.items, 'asc');
+      for (const item of chronoItems) {
         totalDevotions += 1;
         const fileName = buildDriveDocFileName(item, editionMap[item.id]);
         const matchInFolderId =
@@ -1130,6 +1300,8 @@ export async function planDriveSync(
       }
     }
   }
+
+  uploads.sort((a, b) => compareDevotionsChronologically(a.devotion, b.devotion, 'asc'));
 
   return {
     rootFolderId,
@@ -1181,13 +1353,13 @@ export async function executeDriveSync(
 
   for (const yearLabel of plan.yearsToCreate) {
     onProgress?.(`Creating "${yearLabel}" folder...`, 0, plan.uploads.length);
-    const existing = await findChildFolder(token, rootFolderId, yearLabel, {
+    const existing = await findChildFolderEntry(token, rootFolderId, yearLabel, {
       role: 'year',
       key: 'yearLabel',
       value: yearLabel,
     });
     if (existing) {
-      yearIds[yearLabel] = existing;
+      yearIds[yearLabel] = existing.id;
     } else {
       yearIds[yearLabel] = await createDriveFolder(token, yearLabel, rootFolderId, {
         folderRole: 'year',
@@ -1199,6 +1371,7 @@ export async function executeDriveSync(
 
   for (const entry of plan.monthsToCreate) {
     const compositeKey = `${entry.yearLabel}::${entry.monthLabel}`;
+    const driveMonthName = getChronologicalDriveMonthName(entry.monthLabel);
     let parentYearId = yearIds[entry.yearLabel];
     if (!parentYearId) {
       parentYearId = await createDriveFolder(token, entry.yearLabel, rootFolderId, {
@@ -1208,16 +1381,17 @@ export async function executeDriveSync(
       yearIds[entry.yearLabel] = parentYearId;
       createdFoldersCount += 1;
     }
-    onProgress?.(`Creating "${entry.monthLabel}" subfolder...`, 0, plan.uploads.length);
-    const existingMonth = await findChildFolder(token, parentYearId, entry.monthLabel, {
-      role: 'month',
-      key: 'monthLabel',
-      value: entry.monthLabel,
-    });
-    if (existingMonth) {
-      monthIds[compositeKey] = existingMonth;
+    onProgress?.(`Creating "${driveMonthName}" subfolder...`, 0, plan.uploads.length);
+    const existingMonthId = await findOrRenameMonthFolder(
+      token,
+      parentYearId,
+      entry.yearLabel,
+      entry.monthLabel
+    );
+    if (existingMonthId) {
+      monthIds[compositeKey] = existingMonthId;
     } else {
-      monthIds[compositeKey] = await createDriveFolder(token, entry.monthLabel, parentYearId, {
+      monthIds[compositeKey] = await createDriveFolder(token, driveMonthName, parentYearId, {
         folderRole: 'month',
         yearLabel: entry.yearLabel,
         monthLabel: entry.monthLabel,
@@ -1376,8 +1550,8 @@ export async function executeDriveSync(
 
 /**
  * Automatically uploads devotions that are not yet marked 'synced' in Firestore
- * using a shared batch folder cache and gentle inter-item pacing to avoid
- * Google Drive rate-limit errors.
+ * strictly in chronological order using a shared batch folder cache and gentle
+ * inter-item pacing to avoid Google Drive rate-limit errors.
  */
 export async function syncPendingDevotionsToDrive(params: {
   token: string;
@@ -1405,12 +1579,15 @@ export async function syncPendingDevotionsToDrive(params: {
     onProgress,
   } = params;
 
-  const pending = devotions.filter((d) => {
-    const isSynced = d.driveSyncStatus === 'synced' && Boolean(d.driveFileId);
-    if (isSynced) return false;
-    if (onlyPendingWithoutErrors && d.driveSyncStatus === 'failed') return false;
-    return true;
-  });
+  const pending = sortDevotionsChronologically(
+    devotions.filter((d) => {
+      const isSynced = d.driveSyncStatus === 'synced' && Boolean(d.driveFileId);
+      if (isSynced) return false;
+      if (onlyPendingWithoutErrors && d.driveSyncStatus === 'failed') return false;
+      return true;
+    }),
+    'asc'
+  );
 
   let uploadedCount = 0;
   let alreadyExistsCount = 0;
@@ -1434,6 +1611,7 @@ export async function syncPendingDevotionsToDrive(params: {
         callerEmail,
         sharedArchiveState,
         batchCache,
+        updateContentIfSynced: Boolean(item.driveFileId),
       });
       if (res.rootFolderUrl) rootFolderUrl = res.rootFolderUrl;
       if (res.status === 'uploaded') uploadedCount += 1;
@@ -1458,6 +1636,82 @@ export async function syncPendingDevotionsToDrive(params: {
 }
 
 /**
+ * Updates EVERY devotion (already-uploaded and pending) in strict chronological order
+ * inside Google Drive in place — renaming Month subfolders chronologically
+ * ("01. January 2026" .. "12. December 2026"), updating content with the constant-font
+ * exact typed format, and ordering filenames chronologically with zero duplicates.
+ */
+export async function refreshUploadedDevotionsInDrive(params: {
+  token: string;
+  devotions: DevotionRecord[];
+  editionMap: Record<string, DevotionEditionInfo>;
+  driveEmail: string | null;
+  callerEmail: string;
+  sharedArchiveState?: DevotionArchiveStateRecord | null;
+  onProgress?: (statusText: string, done: number, total: number) => void;
+}): Promise<{
+  updatedCount: number;
+  failedItems: Array<{ id: string; title: string; error: string }>;
+  rootFolderUrl: string;
+}> {
+  const {
+    token,
+    devotions,
+    editionMap,
+    driveEmail,
+    callerEmail,
+    sharedArchiveState,
+    onProgress,
+  } = params;
+
+  const ordered = sortDevotionsChronologically(devotions, 'asc');
+  let updatedCount = 0;
+  const failedItems: Array<{ id: string; title: string; error: string }> = [];
+  let rootFolderUrl = sharedArchiveState?.rootFolderUrl || '';
+  const batchCache = createBatchHierarchyCache(sharedArchiveState?.rootFolderId);
+
+  for (let i = 0; i < ordered.length; i++) {
+    const item = ordered[i];
+    onProgress?.(
+      `Updating "${item.title}" in chronological order (${i + 1} of ${ordered.length})...`,
+      i,
+      ordered.length
+    );
+    try {
+      const res = await autoUploadSingleDevotionToDrive({
+        token,
+        devotion: item,
+        edition: editionMap[item.id],
+        driveEmail,
+        callerEmail,
+        sharedArchiveState,
+        batchCache,
+        updateContentIfSynced: true,
+      });
+      if (res.rootFolderUrl) rootFolderUrl = res.rootFolderUrl;
+      if (res.status === 'uploaded' || res.status === 'already_exists') {
+        updatedCount += 1;
+      }
+      if (i + 1 < ordered.length) {
+        await delay(BATCH_UPLOAD_PACING_MS);
+      }
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        throw err;
+      }
+      failedItems.push({
+        id: item.id,
+        title: item.title,
+        error: err instanceof Error ? err.message : 'Update failed.',
+      });
+    }
+  }
+
+  onProgress?.('All Drive files updated chronologically.', ordered.length, ordered.length);
+  return { updatedCount, failedItems, rootFolderUrl };
+}
+
+/**
  * Ensures a specific Year folder (and optional Month subfolder) exists inside
  * the fellowship's Google Drive root folder. Useful for opening a new year cleanly.
  */
@@ -1478,17 +1732,17 @@ export async function createYearAndMonthFolderInDrive(
   }
 
   const yearLabel = `${yearNumber.trim()} Devotions`;
-  let yearId = await findChildFolder(token, rootFolderId, yearLabel, {
+  const existingYear = await findChildFolderEntry(token, rootFolderId, yearLabel, {
     role: 'year',
     key: 'yearLabel',
     value: yearLabel,
   });
-  if (!yearId) {
-    yearId = await createDriveFolder(token, yearLabel, rootFolderId, {
-      folderRole: 'year',
-      yearLabel,
-    });
-  }
+  const yearId = existingYear
+    ? existingYear.id
+    : await createDriveFolder(token, yearLabel, rootFolderId, {
+        folderRole: 'year',
+        yearLabel,
+      });
 
   await saveDevotionArchiveState(
     {
@@ -1502,23 +1756,20 @@ export async function createYearAndMonthFolderInDrive(
   ).catch(() => {});
 
   if (monthName && monthName.trim()) {
-    const monthLabel = `${monthName.trim()} ${yearNumber.trim()}`;
-    let monthId = await findChildFolder(token, yearId, monthLabel, {
-      role: 'month',
-      key: 'monthLabel',
-      value: monthLabel,
-    });
+    const canonicalMonthLabel = `${monthName.trim()} ${yearNumber.trim()}`;
+    const driveMonthName = getChronologicalDriveMonthName(canonicalMonthLabel);
+    let monthId = await findOrRenameMonthFolder(token, yearId, yearLabel, canonicalMonthLabel);
     if (!monthId) {
-      monthId = await createDriveFolder(token, monthLabel, yearId, {
+      monthId = await createDriveFolder(token, driveMonthName, yearId, {
         folderRole: 'month',
         yearLabel,
-        monthLabel,
+        monthLabel: canonicalMonthLabel,
       });
     }
     return {
       rootFolderId,
       yearFolderUrl: buildFolderUrl(monthId),
-      createdLabel: `${yearLabel} / ${monthLabel}`,
+      createdLabel: `${yearLabel} / ${driveMonthName}`,
     };
   }
 

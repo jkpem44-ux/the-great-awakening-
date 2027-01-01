@@ -1,4 +1,5 @@
 import { FELLOWSHIP_META } from '../data/fellowshipData';
+import { DEVOTION_LIMITS } from '../lib/devotionsService';
 
 export interface ParsedDevotionDraft {
   seriesLabel: string;
@@ -17,8 +18,8 @@ export interface DevotionSection {
   paragraphs: string[];
 }
 
-// Converts decorative mathematical Unicode bold/italic characters (e.g. 𝑻𝒉𝒆 𝑭𝒖𝒍𝒍 𝑨𝒓𝒎𝒐𝒖𝒓)
-// into crisp readable standard letters while preserving normal punctuation and emojis.
+// Normalizes decorative Unicode characters temporarily for matching/lookup ONLY.
+// Never alter stored typed devotion content with this helper.
 export function normalizeFancyUnicode(text: string): string {
   return text.normalize('NFKD').replace(/\uFE0F/g, '');
 }
@@ -33,6 +34,16 @@ function stripOrnaments(line: string): string {
     .replace(/[\s:：\-–—_|]+$/, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+function preserveTypedLine(line: string): string {
+  return line.replace(/[ \t]+$/, '');
+}
+
+function extractRawValueAfterColon(rawLine: string): string {
+  const colonIdx = rawLine.search(/[:：]/);
+  if (colonIdx === -1) return preserveTypedLine(rawLine).trim();
+  return preserveTypedLine(rawLine.slice(colonIdx + 1)).trim();
 }
 
 function isDividerLine(line: string): boolean {
@@ -74,7 +85,7 @@ function extractLeadingEmojiHeading(rawLine: string): string {
   );
 }
 
-function cleanBulletLine(line: string): string {
+export function cleanBulletLine(line: string): string {
   return normalizeFancyUnicode(line)
     .replace(/^[•·\-*–—▪▫►▸]\s*/, '')
     .trim();
@@ -82,7 +93,8 @@ function cleanBulletLine(line: string): string {
 
 /**
  * Smart parser for The Great Awakening Fellowship devotions.
- * Works cleanly both WITH a "REVIVAL NIGHT X" header AND WITHOUT one.
+ * Fills the structured devotion fields while preserving EVERY line, symbol,
+ * spacing, casing, bullet, divider, and punctuation mark exactly as typed.
  */
 export function parseFellowshipDevotionText(rawInput: string): ParsedDevotionDraft {
   const normalizedInput = rawInput.replace(/\r\n/g, '\n');
@@ -105,31 +117,30 @@ export function parseFellowshipDevotionText(rawInput: string): ParsedDevotionDra
   let firstDividerSeen = false;
 
   for (const rawLine of rawLines) {
-    const trimmed = rawLine.trim();
+    const lineRightTrimmed = preserveTypedLine(rawLine);
+    const trimmed = lineRightTrimmed.trim();
 
     if (!trimmed) {
-      if (mode === 'body' && bodyLines.length > 0 && bodyLines[bodyLines.length - 1] !== '') {
+      if (mode === 'body' && bodyLines.length > 0) {
         bodyLines.push('');
-      } else if (
-        mode === 'prayer' &&
-        prayerLines.length > 0 &&
-        prayerLines[prayerLines.length - 1] !== ''
-      ) {
+      } else if (mode === 'furtherStudy' && furtherStudyItems.length > 0) {
+        furtherStudyItems.push('');
+      } else if (mode === 'prayer' && prayerLines.length > 0) {
         prayerLines.push('');
       }
       continue;
     }
 
     if (isDividerLine(trimmed)) {
-      if (!firstDividerSeen) {
+      if (!firstDividerSeen && mode === 'header') {
         firstDividerSeen = true;
         mode = 'body';
       } else if (mode === 'body') {
-        if (bodyLines.length > 0 && bodyLines[bodyLines.length - 1] !== '') {
-          bodyLines.push('');
-        }
-        bodyLines.push('---');
-        bodyLines.push('');
+        bodyLines.push(lineRightTrimmed);
+      } else if (mode === 'furtherStudy') {
+        furtherStudyItems.push(lineRightTrimmed);
+      } else if (mode === 'prayer') {
+        prayerLines.push(lineRightTrimmed);
       }
       continue;
     }
@@ -138,7 +149,7 @@ export function parseFellowshipDevotionText(rawInput: string): ParsedDevotionDra
     const cleaned = stripOrnaments(trimmed);
 
     // Check Further Study heading anywhere after header
-    if (/^(?:🕊️?|📚|📖|✍️?|📝)?\s*further\s+study\b/i.test(plain)) {
+    if (/^(?:🕊️?|📚|📖|✍️?|📝)?\s*further\s+study\s*:?\s*$/i.test(plain)) {
       mode = 'furtherStudy';
       continue;
     }
@@ -149,15 +160,19 @@ export function parseFellowshipDevotionText(rawInput: string): ParsedDevotionDra
       continue;
     }
 
-    // Extract inline metadata (Date, Theme Scripture, Preacher/Author)
-    const dateMatch = plain.match(/^(?:📅|🗓️?)?\s*(?:date\s*:?\s*)?(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4})\s*$/i);
+    // Extract inline metadata (Date, Theme Scripture, Preacher/Author) without altering typed value
+    const dateMatch = plain.match(
+      /^(?:📅|🗓️?)?\s*(?:date\s*:?\s*)?(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4})\s*$/i
+    );
     if (dateMatch && !devotionDate && mode === 'header') {
-      devotionDate = dateMatch[1];
+      devotionDate = rawLine.includes(':')
+        ? extractRawValueAfterColon(rawLine)
+        : trimmed.replace(/^(?:📅|🗓️?)\s*/, '');
       continue;
     }
     const labeledDateMatch = plain.match(/^(?:📅|🗓️?)?\s*date\s*:\s*(.+)$/i);
     if (labeledDateMatch && !devotionDate && mode === 'header') {
-      devotionDate = stripOrnaments(labeledDateMatch[1]);
+      devotionDate = extractRawValueAfterColon(rawLine) || stripOrnaments(labeledDateMatch[1]);
       continue;
     }
 
@@ -165,7 +180,7 @@ export function parseFellowshipDevotionText(rawInput: string): ParsedDevotionDra
       /^(?:📖|📜)?\s*(?:theme\s+scripture|scripture|text|anchor\s+scripture|memory\s+verse)\s*:\s*(.+)$/i
     );
     if (scriptureMatch && !scriptureRef) {
-      scriptureRef = stripOrnaments(scriptureMatch[1]);
+      scriptureRef = extractRawValueAfterColon(rawLine) || stripOrnaments(scriptureMatch[1]);
       continue;
     }
 
@@ -173,19 +188,18 @@ export function parseFellowshipDevotionText(rawInput: string): ParsedDevotionDra
       /^(?:🎙️?|👤|✍️?)?\s*(?:preacher|speaker|author|minister|by)\s*:\s*(.+)$/i
     );
     if (authorMatch && !author) {
-      author = stripOrnaments(authorMatch[1]);
+      author = extractRawValueAfterColon(rawLine) || stripOrnaments(authorMatch[1]);
       continue;
     }
 
-    // Route content based on current mode
+    // Route content based on current mode, keeping typed line verbatim
     if (mode === 'furtherStudy') {
-      const refItem = cleanBulletLine(trimmed);
-      if (refItem) furtherStudyItems.push(refItem);
+      furtherStudyItems.push(lineRightTrimmed);
       continue;
     }
 
     if (mode === 'prayer') {
-      prayerLines.push(plain.trim());
+      prayerLines.push(lineRightTrimmed);
       continue;
     }
 
@@ -194,87 +208,87 @@ export function parseFellowshipDevotionText(rawInput: string): ParsedDevotionDra
         continue;
       }
       if (isSectionEmojiHeading(trimmed)) {
-        // No divider before the first section heading (some devotions skip the divider)
         mode = 'body';
-        bodyLines.push(`## ${extractLeadingEmojiHeading(trimmed)}`);
-        bodyLines.push('');
+        bodyLines.push(lineRightTrimmed);
         continue;
       }
       if (isSeriesLine(cleaned) && !seriesLabel) {
-        seriesLabel = cleaned.toUpperCase();
+        seriesLabel = trimmed;
         continue;
       }
-      if (isOrnamentalHeader(trimmed) || (!title && cleaned.length >= 2 && cleaned.length <= 120)) {
-        headerLines.push(cleaned);
+      if (isOrnamentalHeader(trimmed) || (!title && cleaned.length >= 2 && cleaned.length <= 140)) {
+        headerLines.push(trimmed);
         continue;
       }
-      // If we hit a regular long paragraph without a divider, switch into body mode
-      if (cleaned.length > 60) {
+      if (cleaned.length > 75) {
         mode = 'body';
-        bodyLines.push(plain.trim());
+        bodyLines.push(lineRightTrimmed);
         continue;
       }
-      headerLines.push(cleaned);
+      headerLines.push(trimmed);
       continue;
     }
 
-    // Body mode
-    if (isSectionEmojiHeading(trimmed)) {
-      const heading = extractLeadingEmojiHeading(trimmed);
-      if (bodyLines.length > 0 && bodyLines[bodyLines.length - 1] !== '') {
-        bodyLines.push('');
-      }
-      bodyLines.push(`## ${heading}`);
-      bodyLines.push('');
-    } else {
-      bodyLines.push(plain.trim());
-    }
+    // Body mode: preserve exact line as typed (no ## prefix injection, no whitespace normalization)
+    bodyLines.push(lineRightTrimmed);
   }
 
-  // Decide seriesLabel vs title from collected headerLines
+  // Decide seriesLabel vs title from collected headerLines verbatim
   if (!title && headerLines.length > 0) {
-    if (!seriesLabel && headerLines.length >= 2 && isSeriesLine(headerLines[0])) {
-      seriesLabel = headerLines[0].toUpperCase();
+    const firstClean = stripOrnaments(headerLines[0]);
+    if (!seriesLabel && headerLines.length >= 2 && isSeriesLine(firstClean)) {
+      seriesLabel = headerLines[0];
       title = headerLines[1];
+      if (headerLines.length >= 3 && !scriptureQuote) {
+        scriptureQuote = headerLines.slice(2).join('\n').trim();
+      }
     } else {
       title = headerLines[0];
       if (headerLines.length >= 2 && !scriptureQuote) {
-        const extra = headerLines.slice(1).join(' ').trim();
-        if (extra.length > 0 && extra.length <= 1000) {
+        const extra = headerLines.slice(1).join('\n').trim();
+        if (extra.length > 0 && extra.length <= DEVOTION_LIMITS.SCRIPTURE_QUOTE_MAX) {
           scriptureQuote = extra;
         }
       }
     }
   }
 
-  // Collapse excess blank lines and remove leading/trailing dividers from body
-  const cleanedBody = bodyLines
-    .join('\n')
-    .replace(/(?:^|\n)---\s*(?:\n|$)/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-
-  const cleanedPrayer = prayerLines
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  const cleanedBody = bodyLines.join('\n').replace(/^\n+|\n+$/g, '');
+  const cleanedFurtherStudy = furtherStudyItems.join('\n').replace(/^\n+|\n+$/g, '');
+  const cleanedPrayer = prayerLines.join('\n').replace(/^\n+|\n+$/g, '');
 
   return {
-    seriesLabel: seriesLabel.slice(0, 80),
-    title: title.slice(0, 120),
-    devotionDate: devotionDate.slice(0, 40),
-    scriptureRef: scriptureRef.slice(0, 80),
-    scriptureQuote: scriptureQuote.slice(0, 1000),
-    body: cleanedBody.slice(0, 20000),
-    furtherStudy: furtherStudyItems.join('\n').slice(0, 1000),
-    prayerPoint: cleanedPrayer.slice(0, 2500),
-    author: (author || FELLOWSHIP_META.leader).slice(0, 80),
+    seriesLabel: seriesLabel.slice(0, DEVOTION_LIMITS.SERIES_LABEL_MAX),
+    title: title.slice(0, DEVOTION_LIMITS.TITLE_MAX),
+    devotionDate: devotionDate.slice(0, DEVOTION_LIMITS.DEVOTION_DATE_MAX),
+    scriptureRef: scriptureRef.slice(0, DEVOTION_LIMITS.SCRIPTURE_REF_MAX),
+    scriptureQuote: scriptureQuote.slice(0, DEVOTION_LIMITS.SCRIPTURE_QUOTE_MAX),
+    body: cleanedBody.slice(0, DEVOTION_LIMITS.BODY_MAX),
+    furtherStudy: cleanedFurtherStudy.slice(0, DEVOTION_LIMITS.FURTHER_STUDY_MAX),
+    prayerPoint: cleanedPrayer.slice(0, DEVOTION_LIMITS.PRAYER_POINT_MAX),
+    author: (author || FELLOWSHIP_META.leader).slice(0, DEVOTION_LIMITS.AUTHOR_MAX),
   };
 }
 
 /**
- * Splits a saved devotion body into structured sections whenever `## Heading` lines appear,
- * while gracefully supporting plain-paragraph devotions with no subheadings.
+ * Checks whether an older stored devotion still contains system-inserted Markdown `## `
+ * section markers added by the previous importer.
+ */
+export function hasLegacyHeadingMarkers(body: string | undefined): boolean {
+  if (!body) return false;
+  return /^[ \t]*##\s+/m.test(body);
+}
+
+/**
+ * Removes legacy system-inserted `## ` heading prefixes from stored devotion text
+ * while keeping every typed word, line break, and character unchanged.
+ */
+export function stripLegacyHeadingMarkers(body: string): string {
+  return body.replace(/^([ \t]*)##[ \t]+/gm, '$1');
+}
+
+/**
+ * Splits a devotion body into sections while preserving exact typed line breaks.
  */
 export function parseDevotionSections(body: string): DevotionSection[] {
   const lines = body.replace(/\r\n/g, '\n').split('\n');
@@ -283,7 +297,7 @@ export function parseDevotionSections(body: string): DevotionSection[] {
   let buffer: string[] = [];
 
   const flushParagraph = () => {
-    const text = buffer.join(' ').replace(/\s{2,}/g, ' ').trim();
+    const text = buffer.join('\n').replace(/^\n+|\n+$/g, '');
     if (text) {
       current.paragraphs.push(text);
     }
@@ -299,14 +313,11 @@ export function parseDevotionSections(body: string): DevotionSection[] {
   };
 
   for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
+    const lineRightTrimmed = preserveTypedLine(rawLine);
+    const trimmed = lineRightTrimmed.trim();
 
     if (!trimmed) {
       flushParagraph();
-      continue;
-    }
-
-    if (isDividerLine(trimmed)) {
       continue;
     }
 
@@ -322,7 +333,7 @@ export function parseDevotionSections(body: string): DevotionSection[] {
       continue;
     }
 
-    buffer.push(trimmed);
+    buffer.push(lineRightTrimmed);
   }
 
   flushSection();

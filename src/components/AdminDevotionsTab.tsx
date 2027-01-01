@@ -50,13 +50,14 @@ import { isNativeAndroidApp } from '../lib/memberSyncService';
 import {
   autoUploadSingleDevotionToDrive,
   DriveAuthExpiredError,
+  syncPendingDevotionsToDrive,
 } from '../lib/driveDevotionsSync';
 import { formatFriendlyFirestoreError } from '../lib/firestoreErrors';
 import { FELLOWSHIP_META } from '../data/fellowshipData';
 import {
-  parseDevotionSections,
+  hasLegacyHeadingMarkers,
   parseFellowshipDevotionText,
-  splitFurtherStudyList,
+  stripLegacyHeadingMarkers,
 } from '../utils/parseDevotionText';
 import {
   buildThemeEditionMap,
@@ -331,44 +332,28 @@ export function AdminDevotionsTab({
       return;
     }
 
-    const rawFields: DevotionProofreadFields = {
-      title: parsed.title,
-      scriptureQuote: parsed.scriptureQuote,
-      body: parsed.body,
-      prayerPoint: parsed.prayerPoint,
-    };
-    const proofread = proofreadDevotionFields(rawFields);
-
     setIgnoredDuplicate(null);
     setSeriesLabel(parsed.seriesLabel);
-    setTitle(proofread.fields.title);
+    setTitle(parsed.title);
     setDevotionDate(parsed.devotionDate);
     setScriptureRef(parsed.scriptureRef);
-    setScriptureQuote(proofread.fields.scriptureQuote);
-    setBody(proofread.fields.body);
+    setScriptureQuote(parsed.scriptureQuote);
+    setBody(parsed.body);
     setFurtherStudy(parsed.furtherStudy);
-    setPrayerPoint(proofread.fields.prayerPoint);
+    setPrayerPoint(parsed.prayerPoint);
     setAuthor(parsed.author);
     setPasteRaw('');
     setShowPasteBox(false);
-    setGrammarSummary(
-      proofread.hasChanges
-        ? { result: proofread, source: 'paste', undoSnapshot: rawFields }
-        : null
-    );
+    setGrammarSummary(null);
     onError(null);
-
-    const grammarNote = proofread.hasChanges
-      ? ` Light grammar check fixed ${proofread.totalChanges} ${proofread.totalChanges === 1 ? 'item' : 'items'} while keeping the exact words and length.`
-      : '';
 
     if (screened.status === 'same_theme_variant') {
       onNotice(
-        `Same theme found (${screened.variants.length} existing) — different edition detected! Review the comparison notes below, then click Save.${grammarNote}`
+        `Same theme found (${screened.variants.length} existing) — different edition detected! Your exact typed wording and formatting were kept intact. Review the comparison notes below, then click Save.`
       );
     } else {
       onNotice(
-        `Devotion formatted and filled in! Check the details below and click Save when ready.${grammarNote}`
+        'Devotion filled in with your exact typed wording, line breaks, and formatting! Check the details below and click Save when ready.'
       );
     }
   };
@@ -473,6 +458,7 @@ export function AdminDevotionsTab({
     const failedTitles: string[] = [];
 
     try {
+      const updatedIds = new Set<string>();
       for (const item of validItems) {
         const d = item.devotion;
         try {
@@ -488,9 +474,42 @@ export function AdminDevotionsTab({
             author: d.author,
             status: d.status,
           });
+          updatedIds.add(d.id);
           updatedCount += 1;
         } catch {
           failedTitles.push(d.title);
+        }
+      }
+
+      const activeToken = getDriveAccessToken();
+      let driveSyncNote = '';
+      if (activeToken && updatedIds.size > 0 && !isNativeAndroidApp()) {
+        try {
+          const updatedRecords = validItems
+            .filter((i) => updatedIds.has(i.devotion.id))
+            .map((i) => ({
+              ...i.devotion,
+              title: i.result.fields.title,
+              scriptureQuote: i.result.fields.scriptureQuote,
+              body: i.result.fields.body,
+              prayerPoint: i.result.fields.prayerPoint,
+              driveSyncStatus: 'pending' as const,
+            }));
+          const driveRes = await syncPendingDevotionsToDrive({
+            token: activeToken,
+            devotions: updatedRecords,
+            editionMap,
+            driveEmail: getDriveTokenEmail(),
+            callerEmail,
+            sharedArchiveState: archiveState,
+          });
+          if (driveRes.uploadedCount > 0) {
+            driveSyncNote = ` Updated ${driveRes.uploadedCount} file(s) in Google Drive.`;
+          }
+        } catch (err) {
+          if (err instanceof DriveAuthExpiredError) {
+            clearDriveAccessToken();
+          }
         }
       }
 
@@ -504,7 +523,93 @@ export function AdminDevotionsTab({
         );
       } else {
         onNotice(
-          `Updated ${updatedCount} existing ${updatedCount === 1 ? 'devotion' : 'devotions'} with light grammar and spelling fixes — exact words and length preserved.${skippedCount > 0 ? ` (${skippedCount} older entry/entries skipped because a required field is missing.)` : ''}`
+          `Updated ${updatedCount} existing ${updatedCount === 1 ? 'devotion' : 'devotions'} with light grammar and spelling fixes — exact words and length preserved.${skippedCount > 0 ? ` (${skippedCount} older entry/entries skipped because a required field is missing.)` : ''}${driveSyncNote}`
+        );
+      }
+    } finally {
+      setBatchApplying(false);
+      setBusyAction(false);
+    }
+  };
+
+  const handleAdjustLegacyFormatting = async () => {
+    const legacyItems = devotions.filter((d) => hasLegacyHeadingMarkers(d.body));
+    if (legacyItems.length === 0 || busyAction || batchApplying) return;
+
+    setBatchApplying(true);
+    setBusyAction(true);
+    onError(null);
+    onNotice(null);
+
+    let updatedCount = 0;
+    const adjustedRecords: DevotionRecord[] = [];
+    const failedTitles: string[] = [];
+
+    try {
+      for (const d of legacyItems) {
+        const cleanBody = stripLegacyHeadingMarkers(d.body);
+        const inputPayload = {
+          seriesLabel: d.seriesLabel ?? '',
+          title: d.title,
+          devotionDate: d.devotionDate ?? '',
+          scriptureRef: d.scriptureRef,
+          scriptureQuote: d.scriptureQuote ?? '',
+          body: cleanBody,
+          furtherStudy: d.furtherStudy ?? '',
+          prayerPoint: d.prayerPoint,
+          author: d.author,
+          status: d.status,
+        };
+        if (validateDevotionInput(inputPayload)) {
+          failedTitles.push(d.title);
+          continue;
+        }
+        try {
+          await updateDevotionAdmin(d.id, inputPayload);
+          updatedCount += 1;
+          adjustedRecords.push({
+            ...d,
+            body: cleanBody,
+            driveSyncStatus: 'pending',
+          });
+        } catch {
+          failedTitles.push(d.title);
+        }
+      }
+
+      if (selectedId !== 'new' && hasLegacyHeadingMarkers(body)) {
+        setBody(stripLegacyHeadingMarkers(body));
+      }
+
+      let driveNote =
+        ' Marked as pending so Google Drive updates automatically when Drive is connected.';
+      const activeToken = getDriveAccessToken();
+      if (activeToken && adjustedRecords.length > 0 && !isNativeAndroidApp()) {
+        try {
+          const driveRes = await syncPendingDevotionsToDrive({
+            token: activeToken,
+            devotions: adjustedRecords,
+            editionMap,
+            driveEmail: getDriveTokenEmail(),
+            callerEmail,
+            sharedArchiveState: archiveState,
+          });
+          driveNote = ` Immediately updated ${driveRes.uploadedCount} file(s) in Google Drive in chronological order.`;
+        } catch (err) {
+          if (err instanceof DriveAuthExpiredError) {
+            clearDriveAccessToken();
+          }
+        }
+      }
+
+      await onRefresh();
+      if (failedTitles.length > 0) {
+        onError(
+          `Adjusted ${updatedCount} devotion(s), but ${failedTitles.length} could not be updated: ${failedTitles.slice(0, 3).join(', ')}.`
+        );
+      } else {
+        onNotice(
+          `Adjusted ${updatedCount} existing ${updatedCount === 1 ? 'devotion' : 'devotions'} to preserve typed formatting.${driveNote}`
         );
       }
     } finally {
@@ -645,13 +750,13 @@ export function AdminDevotionsTab({
             driveEmail: getDriveTokenEmail(),
             callerEmail,
             sharedArchiveState: archiveState,
-            updateContentIfSynced: wasEdit && Boolean(existingBeforeSave?.driveFileId),
+            updateContentIfSynced: wasEdit,
           });
           await onRefresh().catch(() => {});
           if (driveRes.status === 'uploaded') {
             onNotice(
               `${baseNotice} ${
-                wasEdit && existingBeforeSave?.driveFileId
+                wasEdit
                   ? 'Updated in Google Drive'
                   : 'Uploaded immediately to Google Drive'
               } (${driveRes.folderPath}).`
@@ -722,6 +827,7 @@ export function AdminDevotionsTab({
         driveEmail: getDriveTokenEmail(),
         callerEmail,
         sharedArchiveState: archiveState,
+        updateContentIfSynced: Boolean(record.driveFileId),
       });
       await onRefresh();
       if (res.status === 'already_exists') {
@@ -760,8 +866,10 @@ export function AdminDevotionsTab({
   };
 
   const readyCount = devotions.filter((d) => d.status === 'ready').length;
-  const previewSections = parseDevotionSections(body);
-  const previewStudyRefs = splitFurtherStudyList(furtherStudy);
+  const legacyFormatCount = useMemo(
+    () => devotions.filter((d) => hasLegacyHeadingMarkers(d.body)).length,
+    [devotions]
+  );
 
   return (
     <div className="p-5 sm:p-7 flex-1 space-y-5">
@@ -770,12 +878,23 @@ export function AdminDevotionsTab({
         <div className="flex items-start gap-2 min-w-0 flex-1">
           <Lock className="w-4 h-4 text-[#7F5E10] shrink-0 mt-0.5" />
           <p>
-            <span className="font-semibold text-[#1C1917]">Private — Admins Only.</span> No word
-            limit with automatic duplicate screening and gentle grammar fixes that preserve your
-            exact words, meaning, and length.
+            <span className="font-semibold text-[#1C1917]">Private — Admins Only.</span> Saved
+            devotions preserve your exact typed format, wording, line breaks, and constant font
+            style, ordered chronologically.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {legacyFormatCount > 0 && (
+            <button
+              type="button"
+              disabled={busyAction || batchApplying}
+              onClick={() => void handleAdjustLegacyFormatting()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-[#7F5E10] bg-white text-[#7F5E10] hover:bg-[#FAF8F3] transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Adjust Legacy Format ({legacyFormatCount})
+            </button>
+          )}
           {devotions.length > 0 && (
             <button
               type="button"
@@ -1236,8 +1355,7 @@ export function AdminDevotionsTab({
                     <span className="font-medium text-[#1C1917]">with Revival Night</span> and{' '}
                     <span className="font-medium text-[#1C1917]">without</span>), paste it below,
                     and click <span className="font-medium text-[#1C1917]">Auto-Fill Fields</span>.
-                    Decorative letters, lines, headings, Further Study, and Prayer are sorted
-                    automatically.
+                    Your exact typed wording, line breaks, and formatting are kept intact.
                   </p>
                 </div>
               </div>
@@ -1452,17 +1570,17 @@ export function AdminDevotionsTab({
             )}
 
           {previewMode ? (
-            <article className="bg-[#FAF8F3] border border-[#D9D1C2] p-6 sm:p-8 space-y-6">
-              <div className="text-center pb-5 border-b border-[#E4DDD0] space-y-2">
+            <article className="bg-[#FAF8F3] border border-[#D9D1C2] p-6 sm:p-8 space-y-5">
+              <div className="pb-5 border-b border-[#E4DDD0] space-y-2">
                 {seriesLabel.trim() && (
-                  <p className="text-xs font-semibold tracking-[0.18em] uppercase text-[#7F5E10]">
+                  <p className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
                     {seriesLabel}
                   </p>
                 )}
-                <h4 className="font-display text-2xl text-[#1C1917] leading-snug">
+                <h4 className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
                   {title || 'Untitled Devotion'}
                 </h4>
-                <p className="text-xs text-[#575049]">
+                <p className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
                   {[
                     devotionDate.trim(),
                     scriptureRef.trim() ? `Theme Scripture: ${scriptureRef}` : '',
@@ -1474,52 +1592,32 @@ export function AdminDevotionsTab({
               </div>
 
               {scriptureQuote.trim() && (
-                <blockquote className="py-4 px-5 bg-white border-y border-[#E4DDD0] font-serif text-base italic leading-relaxed text-[#2B2621] text-center">
-                  “{scriptureQuote}”
+                <blockquote className="py-4 px-5 bg-white border-y border-[#E4DDD0] font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
+                  {scriptureQuote}
                 </blockquote>
               )}
 
-              <div className="space-y-6">
-                {previewSections.map((section, idx) => (
-                  <div
-                    key={idx}
-                    className={idx > 0 ? 'pt-5 border-t border-[#E4DDD0] space-y-3' : 'space-y-3'}
-                  >
-                    {section.heading && (
-                      <h5 className="font-display text-base tracking-[0.03em] text-[#1C1917]">
-                        {section.heading}
-                      </h5>
-                    )}
-                    {section.paragraphs.map((p, pIdx) => (
-                      <p key={pIdx} className="text-[14.5px] leading-[1.8] text-[#2B2621]">
-                        {p}
-                      </p>
-                    ))}
-                  </div>
-                ))}
+              <div className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
+                {body}
               </div>
 
-              {previewStudyRefs.length > 0 && (
-                <div className="pt-5 border-t border-[#E4DDD0]">
-                  <p className="text-xs uppercase tracking-[0.12em] text-[#7F5E10] font-semibold">
+              {furtherStudy.trim() && (
+                <div className="pt-5 border-t border-[#E4DDD0] space-y-2">
+                  <p className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917]">
                     Further Study
                   </p>
-                  <ul className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-[#2B2621]">
-                    {previewStudyRefs.map((ref, idx) => (
-                      <li key={idx} className="bg-white border border-[#E4DDD0] px-3 py-1.5">
-                        {ref}
-                      </li>
-                    ))}
-                  </ul>
+                  <p className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
+                    {furtherStudy}
+                  </p>
                 </div>
               )}
 
               {prayerPoint.trim() && (
-                <div className="pt-5 border-t border-[#E4DDD0]">
-                  <p className="text-xs uppercase tracking-[0.12em] text-[#7F5E10] font-semibold">
-                    Prayer
+                <div className="pt-5 border-t border-[#E4DDD0] space-y-2">
+                  <p className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917]">
+                    Closing Prayer
                   </p>
-                  <p className="mt-2 text-[14.5px] italic leading-[1.8] text-[#3B352E] whitespace-pre-line">
+                  <p className="font-sans text-[15px] font-normal not-italic leading-[1.7] text-[#1C1917] whitespace-pre-wrap break-words">
                     {prayerPoint}
                   </p>
                 </div>
@@ -1544,7 +1642,7 @@ export function AdminDevotionsTab({
                     maxLength={DEVOTION_LIMITS.SERIES_LABEL_MAX}
                     placeholder="e.g. REVIVAL NIGHT 10"
                     disabled={busyAction}
-                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 font-sans text-[15px] font-normal leading-[1.7] text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
                   />
                 </div>
 
@@ -1564,7 +1662,7 @@ export function AdminDevotionsTab({
                     maxLength={DEVOTION_LIMITS.DEVOTION_DATE_MAX}
                     placeholder="15/12/2026"
                     disabled={busyAction}
-                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#7F5E10]"
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 font-sans text-[15px] font-normal leading-[1.7] text-[#1C1917] tabular-nums focus:outline-none focus:border-[#7F5E10]"
                   />
                 </div>
 
@@ -1580,7 +1678,7 @@ export function AdminDevotionsTab({
                     value={status}
                     onChange={(e) => setStatus(e.target.value as DevotionStatus)}
                     disabled={busyAction}
-                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3 py-2.5 font-sans text-[15px] font-normal leading-[1.7] text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
                   >
                     <option value="draft">Draft (Private)</option>
                     <option value="ready">Ready for Future Shuffle</option>
@@ -1602,7 +1700,7 @@ export function AdminDevotionsTab({
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g. The Full Armour Of God"
                   disabled={busyAction}
-                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 font-sans text-[15px] font-normal leading-[1.7] text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
                 />
               </div>
 
@@ -1622,7 +1720,7 @@ export function AdminDevotionsTab({
                     maxLength={DEVOTION_LIMITS.SCRIPTURE_REF_MAX}
                     placeholder="e.g. Ephesians 6:10–13"
                     disabled={busyAction}
-                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 font-sans text-[15px] font-normal leading-[1.7] text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
                   />
                 </div>
 
@@ -1641,7 +1739,7 @@ export function AdminDevotionsTab({
                     maxLength={DEVOTION_LIMITS.AUTHOR_MAX}
                     placeholder="e.g. Minister Joel Mugalya"
                     disabled={busyAction}
-                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 font-sans text-[15px] font-normal leading-[1.7] text-[#1C1917] focus:outline-none focus:border-[#7F5E10]"
                   />
                 </div>
               </div>
@@ -1661,7 +1759,7 @@ export function AdminDevotionsTab({
                   rows={2}
                   disabled={busyAction}
                   placeholder="Optional key verse text..."
-                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
+                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 font-sans text-[15px] font-normal leading-[1.7] text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
                 />
               </div>
 
@@ -1684,12 +1782,12 @@ export function AdminDevotionsTab({
                   onChange={(e) => setBody(e.target.value)}
                   rows={10}
                   disabled={busyAction}
-                  placeholder="Start any section heading with ## Heading (automatically created when using Quick Paste)..."
-                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
+                  placeholder="Type or paste the teaching body exactly as it should appear..."
+                  className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 font-sans text-[15px] font-normal leading-[1.7] text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
                 />
                 <p className="mt-1 text-[11px] text-[#6B6257]">
-                  Tip: Lines starting with <code className="text-[#7F5E10]">## </code> display as
-                  clean section headings with dividers between them.
+                  Saved and uploaded to Google Drive exactly as typed — line breaks, spacing, and
+                  constant font style &amp; size are preserved.
                 </p>
               </div>
 
@@ -1712,7 +1810,7 @@ export function AdminDevotionsTab({
                     rows={4}
                     disabled={busyAction}
                     placeholder={'Ephesians 6:14–18\nJohn 17:17\nIsaiah 45:19'}
-                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 font-sans text-[15px] font-normal leading-[1.7] text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
                   />
                 </div>
 
@@ -1731,7 +1829,7 @@ export function AdminDevotionsTab({
                     rows={4}
                     disabled={busyAction}
                     placeholder="Closing prayer..."
-                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
+                    className="w-full bg-[#FAF8F3] border border-[#CFC7B7] px-3.5 py-2.5 font-sans text-[15px] font-normal leading-[1.7] text-[#1C1917] focus:outline-none focus:border-[#7F5E10] resize-y"
                   />
                 </div>
               </div>

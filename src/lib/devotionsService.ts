@@ -22,6 +22,7 @@ import {
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestoreErrors';
 import { SAFE_ID_PATTERN } from './testimoniesService';
+import { sortDevotionsChronologically } from '../utils/devotionMatching';
 
 // Verbatim validation bounds synchronized with firebase-blueprint.json and firestore.rules
 export const DEVOTION_LIMITS = {
@@ -196,14 +197,7 @@ function mapDocToDevotion(id: string, data: Record<string, unknown>): DevotionRe
 }
 
 function sortDevotions(items: DevotionRecord[]): DevotionRecord[] {
-  return [...items].sort((a, b) => {
-    if (a.status !== b.status) {
-      return a.status === 'ready' ? -1 : 1;
-    }
-    const aMs = a.updatedAt ? a.updatedAt.toMillis() : a.createdAt ? a.createdAt.toMillis() : 0;
-    const bMs = b.updatedAt ? b.updatedAt.toMillis() : b.createdAt ? b.createdAt.toMillis() : 0;
-    return bMs - aMs;
-  });
+  return sortDevotionsChronologically(items, 'asc');
 }
 
 export async function fetchDevotionsAdmin(): Promise<DevotionRecord[]> {
@@ -333,6 +327,8 @@ export async function updateDevotionAdmin(id: string, input: DevotionInput): Pro
       prayerPoint: normalizeText(input.prayerPoint, DEVOTION_LIMITS.PRAYER_POINT_MAX),
       author: normalizeText(input.author, DEVOTION_LIMITS.AUTHOR_MAX),
       status: input.status,
+      driveSyncStatus: 'pending',
+      driveLastError: '',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

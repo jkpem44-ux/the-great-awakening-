@@ -39,6 +39,7 @@ import {
   DriveAuthExpiredError,
   executeDriveSync,
   planDriveSync,
+  refreshUploadedDevotionsInDrive,
   ROOT_DRIVE_FOLDER_NAME,
   syncPendingDevotionsToDrive,
   type DriveSyncPlan,
@@ -46,6 +47,7 @@ import {
 } from '../lib/driveDevotionsSync';
 import {
   buildThemeEditionMap,
+  getChronologicalDriveMonthName,
   groupDevotionsByYearAndMonth,
 } from '../utils/devotionMatching';
 
@@ -442,6 +444,68 @@ export function AdminDevotionArchivesTab({
     }
   };
 
+  const handleRefreshExistingDriveFiles = async () => {
+    const token = getDriveAccessToken();
+    if (!token) {
+      handleExpiredToken();
+      onError('Your Google Drive session expired. Please reconnect with Google first.');
+      return;
+    }
+    if (devotions.length === 0) {
+      onNotice('There are no devotions to update in Google Drive yet.');
+      return;
+    }
+
+    setBusyAction(true);
+    onError(null);
+    onNotice(null);
+    setSyncPlan(null);
+    setSyncProgress({
+      text: `Updating all ${devotions.length} Google Drive file${
+        devotions.length === 1 ? '' : 's'
+      } and Month folders chronologically...`,
+      done: 0,
+      total: devotions.length,
+    });
+    try {
+      const res = await refreshUploadedDevotionsInDrive({
+        token,
+        devotions,
+        editionMap,
+        driveEmail,
+        callerEmail,
+        sharedArchiveState: archiveState,
+        onProgress: (text, done, total) => {
+          setSyncProgress({ text, done, total });
+        },
+      });
+      if (res.failedItems.length > 0) {
+        onError(
+          `Updated ${res.updatedCount} Google Drive file${
+            res.updatedCount === 1 ? '' : 's'
+          } chronologically, and ${res.failedItems.length} failed (${res.failedItems
+            .slice(0, 2)
+            .map((f) => f.title)
+            .join(', ')}). You can retry safely without duplicates.`
+        );
+      } else {
+        onNotice(
+          `Updated all ${res.updatedCount} Google Drive file${
+            res.updatedCount === 1 ? '' : 's'
+          } & Month subfolders chronologically with constant font formatting.`
+        );
+      }
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        handleExpiredToken();
+      }
+      onError(err instanceof Error ? err.message : 'Could not update Google Drive files.');
+    } finally {
+      setBusyAction(false);
+      setSyncProgress(null);
+    }
+  };
+
   const handleCreateYearOrMonthFolder = async () => {
     const token = getDriveAccessToken();
     if (!token) {
@@ -712,6 +776,18 @@ export function AdminDevotionArchivesTab({
                 <span>Check &amp; Sync to Google Drive</span>
               </button>
 
+              {devotions.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => void handleRefreshExistingDriveFiles()}
+                  className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-4 sm:px-5 py-2.5 min-h-[44px] sm:min-h-0 text-xs font-medium uppercase tracking-[0.05em] border border-[#1C1917] bg-white text-[#1C1917] hover:bg-[#F3EFE6] transition-colors cursor-pointer disabled:opacity-60 text-center leading-snug touch-manipulation"
+                >
+                  <CloudUpload className="w-3.5 h-3.5 shrink-0 text-[#7F5E10]" />
+                  <span>Update Drive Files &amp; Order ({devotions.length})</span>
+                </button>
+              )}
+
               {(lastSyncResult?.rootFolderUrl || archiveState?.rootFolderUrl) && (
                 <a
                   href={lastSyncResult?.rootFolderUrl || archiveState?.rootFolderUrl}
@@ -775,7 +851,7 @@ export function AdminDevotionArchivesTab({
                     <span className="font-medium">
                       {syncPlan.monthsToCreate.length > 0
                         ? syncPlan.monthsToCreate
-                            .map((m) => `${m.monthLabel}`)
+                            .map((m) => `${getChronologicalDriveMonthName(m.monthLabel)}`)
                             .join(', ')
                         : 'None (all already exist)'}
                     </span>
