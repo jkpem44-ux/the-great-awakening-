@@ -26,7 +26,7 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           name: 'The Great Awakening Fellowship',
-          short_name: 'GA Fellowship',
+          short_name: 'GAFellowship',
           description:
             'Arise, Revive, Impact — Daily Scripture, multi-version Bible with Study notes, prayer requests & fellowship (Joel 2:28).',
           theme_color: '#070705',
@@ -62,7 +62,12 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/privacy\.html$/, /^\/terms\.html$/],
+          navigateFallbackDenylist: [
+            /^\/privacy\.html$/,
+            /^\/terms\.html$/,
+            /^\/version\.json$/,
+            /^\/api\//,
+          ],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           runtimeCaching: [
             {

@@ -957,8 +957,9 @@ export default function App() {
   }
 
   if (isAppExperience) {
-    // First-launch onboarding runs STRICTLY inside native Android APK or installed standalone PWA
-    const requiresOnboardingGate = isNativeAndroid || deviceContext.isStandalonePwa;
+    // First-launch onboarding gate runs STRICTLY inside the native Capacitor Android APK shell;
+    // desktop/laptop browsers and installed desktop PWAs open directly without blocking.
+    const requiresOnboardingGate = isNativeAndroid;
     if (requiresOnboardingGate) {
       if (!notifOnboardingChoice) {
         return (

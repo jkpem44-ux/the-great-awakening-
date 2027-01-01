@@ -1,14 +1,19 @@
 import { Capacitor } from '@capacitor/core';
 
 export type DeviceOs = 'android' | 'ios' | 'desktop';
+export type ShellTarget = 'native-android' | 'standalone-pwa' | 'web';
 
 export interface DeviceContext {
   os: DeviceOs;
   isNativeApp: boolean;
+  isNativeAndroid: boolean;
+  isAndroidWebView: boolean;
+  isDesktopBrowser: boolean;
   isStandalonePwa: boolean;
   isIosWebFallback: boolean;
   isAppMode: boolean;
   isMobile: boolean;
+  shellTarget: ShellTarget;
   saveLabel: string;
   platformLabel: string;
 }
@@ -16,16 +21,43 @@ export interface DeviceContext {
 const IOS_WEBAPP_FALLBACK_KEY = 'ga_ios_webapp_fallback_v1';
 export const IOS_WEBAPP_MODE_EVENT = 'ga-ios-webapp-mode';
 
-function detectDeviceOs(isNativeApp: boolean): DeviceOs {
+function detectNativePlatform(): { isNativeApp: boolean; nativePlatform: string } {
+  try {
+    const isNativeApp = Capacitor.isNativePlatform();
+    const nativePlatform = isNativeApp ? Capacitor.getPlatform() : 'web';
+    return { isNativeApp, nativePlatform };
+  } catch {
+    return { isNativeApp: false, nativePlatform: 'web' };
+  }
+}
+
+function detectAndroidWebView(isNativeAndroid: boolean): boolean {
+  if (isNativeAndroid) return true;
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /Android/i.test(ua) && (/;\s*wv\)/i.test(ua) || /Version\/\d+\.\d+\s+Chrome\//i.test(ua));
+}
+
+function detectDeviceOs(isNativeAndroid: boolean): DeviceOs {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  if (isNativeAndroid) {
+    return 'android';
+  }
+  // Explicitly recognize desktop operating systems (Windows, macOS desktop, Linux desktop, ChromeOS)
+  if (/CrOS|Windows NT|Win64|WOW64/i.test(ua)) {
+    return 'desktop';
+  }
   if (/iPhone|iPad|iPod/i.test(ua)) {
     return 'ios';
   }
   if (/Macintosh/i.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1) {
     return 'ios';
   }
-  if (/Android/i.test(ua) || isNativeApp) {
+  if (/Android/i.test(ua)) {
     return 'android';
+  }
+  if (/Macintosh|X11|Linux/i.test(ua)) {
+    return 'desktop';
   }
   if (typeof window !== 'undefined' && /Mobile|Opera Mini|IEMobile/i.test(ua)) {
     return 'android';
@@ -66,23 +98,20 @@ export function setIosWebAppFallback(enabled: boolean): void {
 
 /**
  * Detects OS (Android, iPhone/iOS, laptop/desktop) and runtime context
- * (Capacitor native APK vs OS standalone PWA vs iPhone web-app fallback vs website).
- * Desktop/laptop and Android mobile browsers stay on the website experience by default,
- * ignoring ?view=app unless running inside Capacitor or an installed OS standalone PWA.
+ * (native Capacitor Android / WebView vs OS standalone PWA vs standard browser).
+ * Desktop/laptop browsers (Windows, macOS, Linux, ChromeOS) and regular mobile browsers
+ * always stay on the web experience with zero Android-only walls or APK redirects.
  */
 export function detectDeviceContext(): DeviceContext {
-  let isNativeApp = false;
-  try {
-    isNativeApp = Capacitor.isNativePlatform();
-  } catch {
-    isNativeApp = false;
-  }
-
-  const os = detectDeviceOs(isNativeApp);
-  const isStandalonePwa = isStandaloneAppDisplay();
+  const { isNativeApp, nativePlatform } = detectNativePlatform();
+  const isNativeAndroid = isNativeApp && nativePlatform === 'android';
+  const isAndroidWebView = detectAndroidWebView(isNativeAndroid);
+  const os = detectDeviceOs(isNativeAndroid);
+  const isStandalonePwa = !isNativeApp && isStandaloneAppDisplay();
+  const isDesktopBrowser = !isNativeApp && !isAndroidWebView && os === 'desktop' && !isStandalonePwa;
 
   let isIosWebFallback = false;
-  // Never allow regular mobile browser visits (Android/iOS/desktop) to enter the App Shell via URL query params.
+  // Never allow regular browser visits (desktop/Android/iOS) to enter the App Shell via URL query params.
   // Clear any legacy browser fallback marker so public visitors stay strictly on the editorial website.
   if (typeof window !== 'undefined' && !isNativeApp && !isStandalonePwa) {
     try {
@@ -95,12 +124,18 @@ export function detectDeviceContext(): DeviceContext {
 
   const isMobile =
     isNativeApp ||
+    isAndroidWebView ||
     os !== 'desktop' ||
     (typeof window !== 'undefined' && navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
   const isAppMode = isNativeApp || isStandalonePwa;
+  const shellTarget: ShellTarget = isNativeAndroid
+    ? 'native-android'
+    : isStandalonePwa
+      ? 'standalone-pwa'
+      : 'web';
 
   const saveLabel = isMobile ? 'Save to Phone' : 'Save to Computer';
-  const platformLabel = isNativeApp
+  const platformLabel = isNativeAndroid
     ? 'Android App'
     : os === 'ios'
       ? isStandalonePwa
@@ -109,7 +144,9 @@ export function detectDeviceContext(): DeviceContext {
       : os === 'android'
         ? isStandalonePwa
           ? 'Android Web App'
-          : 'Android Browser'
+          : isAndroidWebView
+            ? 'Android WebView'
+            : 'Android Browser'
         : isStandalonePwa
           ? 'Desktop Web App'
           : 'Desktop / Laptop';
@@ -117,10 +154,14 @@ export function detectDeviceContext(): DeviceContext {
   return {
     os,
     isNativeApp,
+    isNativeAndroid,
+    isAndroidWebView,
+    isDesktopBrowser,
     isStandalonePwa,
     isIosWebFallback,
     isAppMode,
     isMobile,
+    shellTarget,
     saveLabel,
     platformLabel,
   };
