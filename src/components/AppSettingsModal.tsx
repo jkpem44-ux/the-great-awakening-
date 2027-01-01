@@ -483,12 +483,28 @@ export function AppSettingsModal({
                   onClick={async () => {
                     if (testGatheringBusy) return;
                     setTestGatheringBusy(true);
+                    let timeoutId: number | null = null;
                     try {
-                      const res = await sendTestNotification('fellowship');
+                      const res = await Promise.race([
+                        sendTestNotification('fellowship'),
+                        new Promise<never>((_, reject) => {
+                          timeoutId = window.setTimeout(
+                            () => reject(new Error('Test alert timed out after 10 seconds.')),
+                            10_000
+                          );
+                        }),
+                      ]);
                       flashFeedback(res.message);
-                    } catch {
-                      flashFeedback('Could not send test gathering alert right now.');
+                    } catch (err) {
+                      const msg =
+                        err instanceof Error && err.message
+                          ? err.message
+                          : typeof err === 'string'
+                            ? err
+                            : 'Unknown error.';
+                      flashFeedback(`Test gathering alert failed: ${msg}`);
                     } finally {
+                      if (timeoutId !== null) window.clearTimeout(timeoutId);
                       setTestGatheringBusy(false);
                     }
                   }}

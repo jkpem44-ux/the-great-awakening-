@@ -137,22 +137,40 @@ export function NotificationSettingsCard() {
     lastTestTapRef.current = nowMs;
     setTesting(true);
     setStatus(null);
+    let timeoutId: number | null = null;
     try {
-      const result = await sendTestNotification(kind);
+      const result = await Promise.race([
+        sendTestNotification(kind),
+        new Promise<never>((_, reject) => {
+          timeoutId = window.setTimeout(
+            () => reject(new Error('Test alert timed out after 10 seconds.')),
+            10_000
+          );
+        }),
+      ]);
       setStatus({ ok: result.ok, text: result.message });
-      if (result.previewTitle && result.previewBody && (result.mode === 'toast' || !result.ok)) {
+      if (result.previewTitle && result.previewBody) {
         setToastPreview({ title: result.previewTitle, body: result.previewBody });
         if (toastTimerRef.current !== null) {
           window.clearTimeout(toastTimerRef.current);
         }
         toastTimerRef.current = window.setTimeout(() => setToastPreview(null), 5000);
       }
-    } catch {
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : typeof err === 'string'
+            ? err
+            : 'Unknown notification error.';
       setStatus({
         ok: false,
-        text: 'Could not trigger test alert right now. Please check permissions.',
+        text: `Test alert failed: ${msg}`,
       });
     } finally {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
       setTesting(false);
     }
   };

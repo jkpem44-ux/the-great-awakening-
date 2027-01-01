@@ -258,14 +258,68 @@ async function ensureSingleChannel(
       );
       initializedChannelIds.add(ch.id);
     } catch {
-      // Mark attempted only on success? Keep safe by caching after attempt so repeated taps never stall HyperOS IPC.
-      initializedChannelIds.add(ch.id);
+      // Do NOT poison initializedChannelIds on failure so future calls (like Test) can retry cleanly.
     } finally {
       pendingChannelPromises.delete(ch.id);
     }
   })();
   pendingChannelPromises.set(ch.id, creation);
   await creation;
+}
+
+function formatNotificationError(err: unknown): string {
+  if (!err) return 'Unknown notification error';
+  if (typeof err === 'string') return err;
+  const rec = typeof err === 'object' ? (err as Record<string, unknown>) : null;
+  const code = typeof rec?.code === 'string' && rec.code.trim() ? rec.code.trim() : '';
+  const msg =
+    err instanceof Error && err.message
+      ? err.message
+      : typeof rec?.message === 'string' && rec.message.trim()
+        ? rec.message.trim()
+        : '';
+  if (code && msg && !msg.includes(code)) return `${msg} (${code})`;
+  return msg || code || 'Unknown notification error';
+}
+
+async function ensureChannelForNotification(
+  LocalNotifications: Awaited<typeof import('@capacitor/local-notifications')>['LocalNotifications'],
+  kind: 'daily' | 'fellowship',
+  soundFile: NotificationSoundFile
+): Promise<string> {
+  const channelId = resolveNotificationChannelId(kind, soundFile);
+  const channelDef =
+    kind === 'fellowship'
+      ? {
+          id: channelId,
+          name: 'Fellowship Schedule',
+          description: '30-minute reminders before fellowship gatherings',
+          importance: 4 as const,
+          visibility: 1 as const,
+          sound: soundFile,
+          vibration: true,
+          lights: true,
+          lightColor: '#D4AF37',
+        }
+      : {
+          id: channelId,
+          name: 'Daily Scripture',
+          description: 'Gentle morning Daily Scripture alerts',
+          importance: 4 as const,
+          visibility: 1 as const,
+          sound: soundFile,
+          vibration: true,
+          lights: true,
+          lightColor: '#D4AF37',
+        };
+  // Always call createChannel (idempotent on Android 8+) right before scheduling a test alert.
+  await withNativeTimeout(
+    LocalNotifications.createChannel(channelDef),
+    NATIVE_IPC_TIMEOUT_MS,
+    `createChannel:${channelId}`
+  );
+  initializedChannelIds.add(channelId);
+  return channelId;
 }
 
 async function ensureNativeChannels() {
@@ -665,27 +719,40 @@ export async function rescheduleStreakReminder(): Promise<void> {
   if (!prefs.streakReminderEnabled) return;
   try {
     const { LocalNotifications } = await import('@capacitor/local-notifications');
-    const perm = await LocalNotifications.checkPermissions();
+    const perm = await withNativeTimeout(
+      LocalNotifications.checkPermissions(),
+      NATIVE_IPC_TIMEOUT_MS,
+      'checkPermissions:streak'
+    );
     if (perm.display !== 'granted') return;
     await ensureNativeChannels();
-    await LocalNotifications.cancel({ notifications: [{ id: STREAK_ID }] }).catch(() => {});
+    await withNativeTimeout(
+      LocalNotifications.cancel({ notifications: [{ id: STREAK_ID }] }),
+      NATIVE_IPC_TIMEOUT_MS,
+      'cancel:streak'
+    ).catch(() => {});
     const remindAt = new Date(Date.now() + TWENTY_HOURS_MS);
     const copy = buildStreakReminderMessage();
     const dailySound = resolveSelectedSound('daily');
     const dailyChannelId = resolveNotificationChannelId('daily', dailySound);
-    await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: STREAK_ID,
-          title: copy.title,
-          body: copy.body,
-          sound: dailySound,
-          channelId: dailyChannelId,
-          schedule: { at: remindAt, allowWhileIdle: true },
-          extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
-        },
-      ],
-    });
+    await withNativeTimeout(
+      LocalNotifications.schedule({
+        notifications: [
+          {
+            id: STREAK_ID,
+            title: copy.title,
+            body: copy.body,
+            sound: dailySound,
+            channelId: dailyChannelId,
+            isExactNotification: false,
+            schedule: { at: remindAt, allowWhileIdle: true },
+            extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
+          },
+        ],
+      }),
+      NATIVE_SCHEDULE_TIMEOUT_MS,
+      'schedule:streak'
+    );
   } catch {
     // non-fatal
   }
@@ -742,77 +809,107 @@ export async function sendTestNotification(
         mode: 'toast',
         previewTitle: title,
         previewBody: body,
-        message: 'Test alert sent — wait a moment before tapping again.',
+        message: 'Test alert already scheduled — wait a moment before tapping again.',
       };
     }
     testAlertInFlight = true;
     lastTestAlertAtMs = nowMs;
     try {
-      return await runSerializedNative(async () => {
-        try {
-          const LocalNotifications = await ensureNativeChannels();
-          let perm = await withNativeTimeout(
-            LocalNotifications.checkPermissions(),
-            NATIVE_IPC_TIMEOUT_MS,
-            'checkPermissions:test'
-          );
-          if (perm.display === 'prompt') {
-            perm = await withNativeTimeout(
-              LocalNotifications.requestPermissions(),
-              NATIVE_SCHEDULE_TIMEOUT_MS,
-              'requestPermissions:test'
-            );
-          }
-          if (perm.display !== 'granted') {
-            return {
-              ok: false,
-              mode: 'toast' as const,
-              previewTitle: title,
-              previewBody: body,
-              message:
-                'Notifications are currently blocked. Allow them in Android Settings → Apps → GA Fellowship → Notifications.',
-            };
-          }
-          const channelId = resolveNotificationChannelId(kind, soundFile);
-          const testId = nextTestNotificationId();
-          await withNativeTimeout(
-            LocalNotifications.schedule({
-              notifications: [
-                {
-                  id: testId,
-                  title,
-                  body,
-                  sound: soundFile,
-                  channelId,
-                  foreground: true,
-                  autoCancel: true,
-                  extra: {
-                    targetHash,
-                    channel: channelId,
-                  },
-                },
-              ],
-            }),
-            NATIVE_SCHEDULE_TIMEOUT_MS,
-            'schedule:test'
-          );
-          return {
-            ok: true,
-            mode: 'native' as const,
-            previewTitle: title,
-            previewBody: body,
-            message: 'Test alert sent! Look at your notification bar.',
-          };
-        } catch {
-          return {
-            ok: false,
-            mode: 'toast' as const,
-            previewTitle: title,
-            previewBody: body,
-            message: 'Could not trigger Android notification right now. Please check app permissions.',
-          };
-        }
-      });
+      // Run directly with strict per-step timeouts (never blocked behind a stalled nativeQueue)
+      const mod = await withNativeTimeout(
+        import('@capacitor/local-notifications'),
+        NATIVE_IPC_TIMEOUT_MS,
+        'import:local-notifications'
+      );
+      const LocalNotifications = mod?.LocalNotifications;
+      if (!LocalNotifications) {
+        return {
+          ok: false,
+          mode: 'toast',
+          previewTitle: title,
+          previewBody: body,
+          message: 'Native notification plugin is unavailable on this build.',
+        };
+      }
+
+      // 1. Confirm POST_NOTIFICATIONS permission before scheduling
+      let perm = await withNativeTimeout(
+        LocalNotifications.checkPermissions(),
+        NATIVE_IPC_TIMEOUT_MS,
+        'checkPermissions:test'
+      );
+      if (perm.display === 'prompt') {
+        perm = await withNativeTimeout(
+          LocalNotifications.requestPermissions(),
+          NATIVE_SCHEDULE_TIMEOUT_MS,
+          'requestPermissions:test'
+        );
+      }
+      if (perm.display !== 'granted') {
+        return {
+          ok: false,
+          mode: 'toast',
+          previewTitle: title,
+          previewBody: body,
+          message: `Notifications permission is "${perm.display}". Allow them in Android Settings → Apps → GA Fellowship → Notifications.`,
+        };
+      }
+
+      // 2. Guarantee the Android 8+ channel exists right before scheduling (idempotent)
+      const channelId = await ensureChannelForNotification(LocalNotifications, kind, soundFile);
+
+      // 3. Schedule 1.5s ahead with allowWhileIdle and isExactNotification: false so Android
+      //    never drops a past/immediate timestamp or hangs on the exact-alarm settings prompt.
+      const testId = nextTestNotificationId();
+      const scheduleAt = new Date(Date.now() + 1500);
+      const schedResult = await withNativeTimeout(
+        LocalNotifications.schedule({
+          notifications: [
+            {
+              id: testId,
+              title,
+              body,
+              sound: soundFile,
+              channelId,
+              foreground: true,
+              autoCancel: true,
+              isExactNotification: false,
+              schedule: {
+                at: scheduleAt,
+                allowWhileIdle: true,
+              },
+              extra: {
+                targetHash,
+                channel: channelId,
+              },
+            },
+          ],
+        }),
+        NATIVE_SCHEDULE_TIMEOUT_MS,
+        'schedule:test'
+      );
+
+      const warningText = schedResult?.warning?.message
+        ? ` (${schedResult.warning.message})`
+        : '';
+
+      return {
+        ok: true,
+        mode: 'native',
+        previewTitle: title,
+        previewBody: body,
+        message: `Test alert scheduled${warningText}. It will appear in a moment.`,
+      };
+    } catch (err) {
+      const detail = formatNotificationError(err);
+      console.error('Native test notification failed:', err);
+      return {
+        ok: false,
+        mode: 'toast',
+        previewTitle: title,
+        previewBody: body,
+        message: `Test alert failed: ${detail}`,
+      };
     } finally {
       testAlertInFlight = false;
     }
