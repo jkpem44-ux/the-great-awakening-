@@ -869,7 +869,11 @@ export default function App() {
           isAdmin={isAdmin}
           onBack={navigateBack}
           onOpenPrayerRequest={() => navigateToHash('#prayer-request')}
-          onOpenBible={(ref) => navigateToHash(`#bible?ref=${encodeURIComponent(ref)}`)}
+          onOpenBible={
+            isAppExperience
+              ? (ref) => navigateToHash(`#bible?ref=${encodeURIComponent(ref)}`)
+              : undefined
+          }
         />
         <AdminModal
           open={adminOpen}

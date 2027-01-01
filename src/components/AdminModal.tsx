@@ -711,15 +711,6 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
                     <span className="hidden sm:inline">App Preview</span>
                   </button>
                 )}
-                <a
-                  href={ANDROID_APK_DOWNLOAD_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-full bg-[#1C1A15] border border-[#3A3429] hover:border-[#D4AF37]/60 text-xs text-[#EED486] transition-colors"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Android APK</span>
-                </a>
                 <button
                   type="button"
                   onClick={() => void loadDashboardData()}

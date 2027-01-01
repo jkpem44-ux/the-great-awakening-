@@ -68,7 +68,10 @@ function withNativeTimeout<T>(promise: Promise<T>, ms: number, label: string): P
 }
 
 function runSerializedNative<T>(task: () => Promise<T>): Promise<T> {
-  const run = nativeQueue.then(task, task);
+  // Never let a stalled earlier plugin call wedge the queue permanently.
+  const previous = withNativeTimeout(nativeQueue, NATIVE_SCHEDULE_TIMEOUT_MS + 2000, 'nativeQueue')
+    .catch(() => undefined);
+  const run = previous.then(task);
   nativeQueue = run.then(
     () => undefined,
     () => undefined
@@ -313,13 +316,35 @@ async function ensureChannelForNotification(
           lightColor: '#D4AF37',
         };
   // Always call createChannel (idempotent on Android 8+) right before scheduling a test alert.
-  await withNativeTimeout(
-    LocalNotifications.createChannel(channelDef),
-    NATIVE_IPC_TIMEOUT_MS,
-    `createChannel:${channelId}`
-  );
-  initializedChannelIds.add(channelId);
-  return channelId;
+  try {
+    await withNativeTimeout(
+      LocalNotifications.createChannel(channelDef),
+      NATIVE_IPC_TIMEOUT_MS,
+      `createChannel:${channelId}`
+    );
+    initializedChannelIds.add(channelId);
+    return channelId;
+  } catch (err) {
+    // Some Android OEM ROMs reject a channel referencing a custom raw sound; retry with system default chime.
+    console.warn('Custom sound channel failed; retrying with default sound:', err);
+    const fallbackId = `${channelId}_default`;
+    await withNativeTimeout(
+      LocalNotifications.createChannel({
+        id: fallbackId,
+        name: channelDef.name,
+        description: channelDef.description,
+        importance: 4,
+        visibility: 1,
+        vibration: true,
+        lights: true,
+        lightColor: '#D4AF37',
+      }),
+      NATIVE_IPC_TIMEOUT_MS,
+      `createChannel:${fallbackId}`
+    );
+    initializedChannelIds.add(fallbackId);
+    return fallbackId;
+  }
 }
 
 async function ensureNativeChannels() {
@@ -428,7 +453,10 @@ export async function applyNotificationPrefs(
           NATIVE_IPC_TIMEOUT_MS,
           'checkPermissions'
         );
-        if (perm.display === 'prompt' && requestPermission) {
+        if (
+          (perm.display === 'prompt' || perm.display === 'prompt-with-rationale') &&
+          requestPermission
+        ) {
           perm = await withNativeTimeout(
             LocalNotifications.requestPermissions(),
             NATIVE_SCHEDULE_TIMEOUT_MS,
@@ -465,6 +493,7 @@ export async function applyNotificationPrefs(
         body: string;
         sound: string;
         channelId: string;
+        isExactNotification: boolean;
         schedule: { at: Date; allowWhileIdle: boolean };
         extra: { targetHash: string; channel: string };
       }> = [];
@@ -489,6 +518,7 @@ export async function applyNotificationPrefs(
             body: truncateText(scripture.verse.text, 140),
             sound: dailySound,
             channelId: dailyChannelId,
+            isExactNotification: false,
             schedule: { at: target, allowWhileIdle: true },
             extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
           });
@@ -520,6 +550,7 @@ export async function applyNotificationPrefs(
               })} for prayer and the Word.`,
               sound: fellowshipSound,
               channelId: fellowshipChannelId,
+              isExactNotification: false,
               schedule: { at: remindAt, allowWhileIdle: true },
               extra: { targetHash: '#schedule', channel: fellowshipChannelId },
             });
@@ -537,6 +568,7 @@ export async function applyNotificationPrefs(
           body: copy.body,
           sound: dailySound,
           channelId: dailyChannelId,
+          isExactNotification: false,
           schedule: { at: remindAt, allowWhileIdle: true },
           extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
         });
@@ -558,12 +590,13 @@ export async function applyNotificationPrefs(
           ? `Saved! Daily Scripture set for ${formatTime12Hour(prefs.dailyVerseTime)} (${notifications.length} alerts scheduled).`
           : `Saved! ${notifications.length} phone reminders scheduled.`,
       };
-      } catch {
+      } catch (err) {
+        console.warn('applyNotificationPrefs failed:', err);
         return {
           ok: false,
           permission: 'denied' as const,
           scheduledCount: 0,
-          message: 'Could not update phone reminders right now. Please try again.',
+          message: `Could not update phone reminders: ${formatNotificationError(err)}`,
         };
       }
     });
@@ -730,7 +763,9 @@ export async function rescheduleStreakReminder(): Promise<void> {
       LocalNotifications.cancel({ notifications: [{ id: STREAK_ID }] }),
       NATIVE_IPC_TIMEOUT_MS,
       'cancel:streak'
-    ).catch(() => {});
+    ).catch((err) => {
+      console.warn('Streak notification cancel skipped:', err);
+    });
     const remindAt = new Date(Date.now() + TWENTY_HOURS_MS);
     const copy = buildStreakReminderMessage();
     const dailySound = resolveSelectedSound('daily');
@@ -838,7 +873,7 @@ export async function sendTestNotification(
         NATIVE_IPC_TIMEOUT_MS,
         'checkPermissions:test'
       );
-      if (perm.display === 'prompt') {
+      if (perm.display === 'prompt' || perm.display === 'prompt-with-rationale') {
         perm = await withNativeTimeout(
           LocalNotifications.requestPermissions(),
           NATIVE_SCHEDULE_TIMEOUT_MS,
@@ -901,6 +936,7 @@ export async function sendTestNotification(
         message: `Test alert scheduled${warningText}. It will appear in a moment.`,
       };
     } catch (err) {
+      lastTestAlertAtMs = 0; // Allow immediate retry after a failure
       const detail = formatNotificationError(err);
       console.error('Native test notification failed:', err);
       return {
@@ -1302,6 +1338,7 @@ function buildFiveDayNotifications() {
       })} for prayer and the Word.`,
       sound: fellowshipSound,
       channelId: fellowshipChannelId,
+      isExactNotification: false,
       schedule: {
         at: remindAt,
         allowWhileIdle: true,
@@ -1319,15 +1356,29 @@ async function rescheduleFiveDayRemindersSilently(): Promise<void> {
   if (!isNativeNotificationPlatform()) return;
   try {
     const LocalNotifications = await ensureNativeChannels();
-    const perm = await LocalNotifications.checkPermissions();
+    const perm = await withNativeTimeout(
+      LocalNotifications.checkPermissions(),
+      NATIVE_IPC_TIMEOUT_MS,
+      'checkPermissions:5day-silent'
+    );
     if (perm.display !== 'granted') return;
-    await LocalNotifications.cancel({
-      notifications: FIVE_DAY_IDS.map((id) => ({ id })),
-    }).catch(() => {});
+    await withNativeTimeout(
+      LocalNotifications.cancel({
+        notifications: FIVE_DAY_IDS.map((id) => ({ id })),
+      }),
+      NATIVE_IPC_TIMEOUT_MS,
+      'cancel:5day-silent'
+    ).catch((err) => {
+      console.warn('Silent 5-day cancel skipped:', err);
+    });
     const notifications = buildFiveDayNotifications();
-    await LocalNotifications.schedule({ notifications });
-  } catch {
-    // non-fatal
+    await withNativeTimeout(
+      LocalNotifications.schedule({ notifications }),
+      NATIVE_SCHEDULE_TIMEOUT_MS,
+      'schedule:5day-silent'
+    );
+  } catch (err) {
+    console.warn('Silent 5-day reschedule skipped:', err);
   }
 }
 
@@ -1397,7 +1448,7 @@ export async function scheduleAllFiveDaysLocally(): Promise<SyncNotificationsRes
         NATIVE_IPC_TIMEOUT_MS,
         'checkPermissions:5day'
       );
-      if (perm.display === 'prompt') {
+      if (perm.display === 'prompt' || perm.display === 'prompt-with-rationale') {
         perm = await withNativeTimeout(
           LocalNotifications.requestPermissions(),
           NATIVE_SCHEDULE_TIMEOUT_MS,
@@ -1420,7 +1471,9 @@ export async function scheduleAllFiveDaysLocally(): Promise<SyncNotificationsRes
         }),
         NATIVE_IPC_TIMEOUT_MS,
         'cancel:5day'
-      ).catch(() => {});
+      ).catch((err) => {
+        console.warn('5-day cancel skipped:', err);
+      });
 
       const notifications = buildFiveDayNotifications();
       await withNativeTimeout(
@@ -1445,12 +1498,13 @@ export async function scheduleAllFiveDaysLocally(): Promise<SyncNotificationsRes
         scheduledCount: notifications.length,
         message: `All ${notifications.length} weekly reminders are set on this device for 30 minutes before each gathering.`,
       };
-    } catch {
+    } catch (err) {
+      console.warn('scheduleAllFiveDaysLocally failed:', err);
       return {
         ok: false,
         permission: 'denied' as const,
         scheduledCount: 0,
-        message: 'Could not schedule local 5-day alerts right now. Please try again.',
+        message: `Could not schedule local 5-day alerts: ${formatNotificationError(err)}`,
       };
     }
   });
@@ -1583,7 +1637,7 @@ export async function scheduleSingleNightLocally(item: {
         NATIVE_IPC_TIMEOUT_MS,
         'checkPermissions:single'
       );
-      if (perm.display === 'prompt') {
+      if (perm.display === 'prompt' || perm.display === 'prompt-with-rationale') {
         perm = await withNativeTimeout(
           LocalNotifications.requestPermissions(),
           NATIVE_SCHEDULE_TIMEOUT_MS,
@@ -1618,6 +1672,7 @@ export async function scheduleSingleNightLocally(item: {
               body: `Join at ${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} for prayer and the Word.`,
               sound: fellowshipSound,
               channelId: fellowshipChannelId,
+              isExactNotification: false,
               schedule: {
                 at: remindAt,
                 allowWhileIdle: true,
@@ -1641,12 +1696,13 @@ export async function scheduleSingleNightLocally(item: {
         scheduledCount: 1,
         message: `Reminder scheduled for ${item.title}! (Rings 30 min before gathering)`,
       };
-    } catch {
+    } catch (err) {
+      console.warn('scheduleSingleFellowshipReminder failed:', err);
       return {
         ok: false,
         permission: 'denied' as const,
         scheduledCount: 0,
-        message: 'Could not schedule reminder right now. Please try again.',
+        message: `Could not schedule reminder: ${formatNotificationError(err)}`,
       };
     }
   });
@@ -1691,7 +1747,11 @@ export async function sendUpdateReadyLocalNotification(
         );
         if (perm.display !== 'granted') return;
         const dailySound = resolveSelectedSound('daily');
-        const dailyChannelId = resolveNotificationChannelId('daily', dailySound);
+        const dailyChannelId = await ensureChannelForNotification(
+          LocalNotifications,
+          'daily',
+          dailySound
+        );
         await withNativeTimeout(
           LocalNotifications.schedule({
             notifications: [
@@ -1703,6 +1763,11 @@ export async function sendUpdateReadyLocalNotification(
                 channelId: dailyChannelId,
                 foreground: true,
                 autoCancel: true,
+                isExactNotification: false,
+                schedule: {
+                  at: new Date(Date.now() + 1500),
+                  allowWhileIdle: true,
+                },
                 extra: {
                   targetHash: '#top',
                   channel: dailyChannelId,
@@ -1713,8 +1778,8 @@ export async function sendUpdateReadyLocalNotification(
           NATIVE_SCHEDULE_TIMEOUT_MS,
           'schedule:update'
         );
-      } catch {
-        // Non-fatal
+      } catch (err) {
+        console.warn('Update-ready local notification failed:', err);
       }
     });
     return;

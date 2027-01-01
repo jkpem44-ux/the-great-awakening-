@@ -450,8 +450,8 @@ export function BibleReaderPage({
           showToast(`Synced ${mergedLocalCount} saved item(s) to Google`);
         }
       })
-      .catch(() => {
-        // Keep reading smoothly with local copy
+      .catch((err) => {
+        console.warn('[bibleSync] Failed to load cloud study data:', err);
       })
       .finally(() => {
         if (active) setCloudSyncing(false);
@@ -492,7 +492,9 @@ export function BibleReaderPage({
     if (lastSavedStateKeyRef.current === stateKey) return;
     const timer = window.setTimeout(() => {
       lastSavedStateKeyRef.current = stateKey;
-      void saveCloudStudyState(authUser.uid, location, store.fontSize, store.theme).catch(() => {});
+      void saveCloudStudyState(authUser.uid, location, store.fontSize, store.theme).catch((err) =>
+        console.warn('[bibleSync] Failed to save study state:', err)
+      );
     }, 1200);
     return () => window.clearTimeout(timer);
   }, [authUser, location, store.fontSize, store.theme]);
@@ -819,9 +821,13 @@ export function BibleReaderPage({
     if (authUser) {
       for (const item of updatedEntries) {
         if (!item.entry) {
-          void deleteCloudHighlight(authUser.uid, item.key).catch(() => {});
+          void deleteCloudHighlight(authUser.uid, item.key).catch((err) =>
+            console.warn('[bibleSync] Failed to delete highlight:', err)
+          );
         } else {
-          void saveCloudHighlight(authUser.uid, item.entry).catch(() => {});
+          void saveCloudHighlight(authUser.uid, item.entry).catch((err) =>
+            console.warn('[bibleSync] Failed to save highlight:', err)
+          );
         }
       }
     }
@@ -842,7 +848,11 @@ export function BibleReaderPage({
       return { ...prev, highlights: nextHighlights };
     });
     if (authUser) {
-      for (const k of keys) void deleteCloudHighlight(authUser.uid, k).catch(() => {});
+      for (const k of keys) {
+        void deleteCloudHighlight(authUser.uid, k).catch((err) =>
+          console.warn('[bibleSync] Failed to delete highlight:', err)
+        );
+      }
     }
     showToast(`Cleared highlights on ${selectedRefLabel}`);
   };
@@ -853,7 +863,11 @@ export function BibleReaderPage({
       delete nextHighlights[key];
       return { ...prev, highlights: nextHighlights };
     });
-    if (authUser) void deleteCloudHighlight(authUser.uid, key).catch(() => {});
+    if (authUser) {
+      void deleteCloudHighlight(authUser.uid, key).catch((err) =>
+        console.warn('[bibleSync] Failed to delete highlight:', err)
+      );
+    }
     showToast(`Removed highlight from ${ref}`);
   };
 
@@ -894,8 +908,15 @@ export function BibleReaderPage({
     });
 
     if (authUser) {
-      if (!nextEntry) void deleteCloudNote(authUser.uid, key).catch(() => {});
-      else void saveCloudNote(authUser.uid, nextEntry).catch(() => {});
+      if (!nextEntry) {
+        void deleteCloudNote(authUser.uid, key).catch((err) =>
+          console.warn('[bibleSync] Failed to delete note:', err)
+        );
+      } else {
+        void saveCloudNote(authUser.uid, nextEntry).catch((err) =>
+          console.warn('[bibleSync] Failed to save note:', err)
+        );
+      }
     }
 
     setNoteModalOpen(false);
@@ -908,7 +929,11 @@ export function BibleReaderPage({
       delete nextNotes[key];
       return { ...prev, notes: nextNotes };
     });
-    if (authUser) void deleteCloudNote(authUser.uid, key).catch(() => {});
+    if (authUser) {
+      void deleteCloudNote(authUser.uid, key).catch((err) =>
+        console.warn('[bibleSync] Failed to delete note:', err)
+      );
+    }
     showToast(`Deleted note for ${ref}`);
   };
 
@@ -1076,7 +1101,9 @@ export function BibleReaderPage({
           authUser.uid,
           Object.values(result.store.highlights),
           Object.values(result.store.notes)
-        ).catch(() => {});
+        ).catch((err) =>
+          console.warn('[bibleSync] Failed to upload imported study entries:', err)
+        );
       }
       showToast(`Restored ${result.importedHighlights} highlight(s) & ${result.importedNotes} note(s).`);
     } catch (err) {

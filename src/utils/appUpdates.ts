@@ -199,38 +199,58 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
   if (!isNative) {
     let swHasWaiting = false;
     try {
-      const reg = await navigator.serviceWorker?.getRegistration();
+      const reg = await Promise.race([
+        navigator.serviceWorker?.getRegistration() ?? Promise.resolve(undefined),
+        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 4000)),
+      ]);
       if (reg) {
-        await reg.update();
+        await Promise.race([
+          reg.update(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 4500)),
+        ]);
         swHasWaiting = Boolean(reg.waiting);
         if (reg.waiting) {
           reg.waiting.postMessage({ type: 'SKIP_WAITING' });
         }
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      console.warn('Service worker update check skipped:', err);
     }
 
+    const webController = new AbortController();
+    const webTimeout = window.setTimeout(() => webController.abort(), 5000);
     let manifest: VersionManifest | null = null;
     try {
-      const res = await fetch(`/version.json?t=${now}`, { cache: 'no-store' });
+      const res = await fetch(`/version.json?t=${now}`, {
+        cache: 'no-store',
+        signal: webController.signal,
+      });
       if (res.ok) {
         manifest = validateManifestIntegrity(await res.json());
+        try {
+          window.localStorage.setItem(LAST_LIVE_SYNC_KEY, String(Date.now()));
+        } catch {
+          // non-fatal
+        }
       }
-    } catch {
-      // Offline or dev server without version.json
+    } catch (err) {
+      console.warn('Web version check unavailable:', err);
+    } finally {
+      window.clearTimeout(webTimeout);
     }
 
     const latestVersion = manifest?.version || CURRENT_APP_VERSION;
     const newer = Boolean(manifest?.version && isVersionNewer(manifest.version, CURRENT_APP_VERSION));
     const hasUpdate = swHasWaiting || newer;
 
-    if (hasUpdate && manifest?.version) {
+    if (newer && manifest?.version) {
       void import('./fellowshipNotifications')
         .then(({ sendUpdateReadyLocalNotification }) =>
           sendUpdateReadyLocalNotification(manifest!.version!, false)
         )
-        .catch(() => {});
+        .catch((err) => {
+          console.warn('Update-ready notification skipped:', err);
+        });
     }
 
     return {
@@ -250,7 +270,7 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
   // Native Android: NEVER redirect users out to Chrome!
   // Silently check remote version manifest, verify integrity, and notify in-app if a rare native APK update is required.
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 5000);
+  const timeout = window.setTimeout(() => controller.abort(), 6000);
   let manifest: VersionManifest | null = null;
 
   try {
@@ -260,36 +280,41 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
     });
     if (res.ok) {
       manifest = validateManifestIntegrity(await res.json());
+      try {
+        window.localStorage.setItem(LAST_LIVE_SYNC_KEY, String(Date.now()));
+      } catch {
+        // non-fatal
+      }
+    } else {
+      console.warn(`Update manifest returned HTTP ${res.status}`);
     }
-  } catch {
-    // Graceful when offline or CORS-restricted
+  } catch (err) {
+    console.warn('Native version manifest check failed:', err);
   } finally {
     window.clearTimeout(timeout);
   }
 
-  try {
-    window.localStorage.setItem(LAST_LIVE_SYNC_KEY, String(Date.now()));
-  } catch {
-    // non-fatal
-  }
-
   const latestVersion = manifest?.version || CURRENT_APP_VERSION;
+  const newer = Boolean(manifest?.version && isVersionNewer(manifest.version, CURRENT_APP_VERSION));
   const requiresNativeApk = Boolean(
     manifest &&
-      ((manifest.nativeRequired && manifest.version && isVersionNewer(manifest.version, CURRENT_APP_VERSION)) ||
+      ((manifest.nativeRequired && newer) ||
         (manifest.minNativeVersion && isVersionNewer(manifest.minNativeVersion, CURRENT_APP_VERSION)))
   );
+  const hasUpdate = requiresNativeApk || newer;
 
-  if (requiresNativeApk && manifest?.version) {
+  if (hasUpdate && manifest?.version) {
     void import('./fellowshipNotifications')
       .then(({ sendUpdateReadyLocalNotification }) =>
-        sendUpdateReadyLocalNotification(manifest!.version!, true)
+        sendUpdateReadyLocalNotification(manifest!.version!, requiresNativeApk)
       )
-      .catch(() => {});
+      .catch((err) => {
+        console.warn('Native update-ready notification skipped:', err);
+      });
   }
 
   return {
-    hasUpdate: requiresNativeApk,
+    hasUpdate,
     currentVersion: CURRENT_APP_VERSION,
     latestVersion,
     downloadUrl: '',
@@ -298,7 +323,7 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
     bundleHash: manifest?.bundleHash ?? null,
     nativeRequired: requiresNativeApk,
     notes: manifest?.notes ?? null,
-    mode: requiresNativeApk ? 'native-required' : 'up-to-date',
+    mode: requiresNativeApk ? 'native-required' : newer ? 'live-refresh' : 'up-to-date',
   };
 }
 

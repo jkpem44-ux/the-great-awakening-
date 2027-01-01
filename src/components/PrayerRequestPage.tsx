@@ -217,7 +217,9 @@ export function PrayerRequestPage({
       for (const updated of changed) {
         upsertLocalPrayerReceipt(updated);
         if (authUser) {
-          void saveCloudPrayerReceipt(authUser.uid, updated).catch(() => {});
+          void saveCloudPrayerReceipt(authUser.uid, updated).catch((err) =>
+            console.warn('[prayerSync] Failed to update cloud receipt:', err)
+          );
         }
       }
       setReceipts(results);
@@ -250,7 +252,9 @@ export function PrayerRequestPage({
         }
         setReceipts(merged);
       })
-      .catch(() => {})
+      .catch((err) => {
+        console.warn('[prayerSync] Failed to merge cloud receipts:', err);
+      })
       .finally(() => {
         if (active) setCloudSyncing(false);
       });
@@ -368,7 +372,9 @@ export function PrayerRequestPage({
       }
       setReceipts(loadSavedPrayerReceipts());
       if (authUser) {
-        void saveCloudPrayerReceipt(authUser.uid, result.receipt).catch(() => {});
+        void saveCloudPrayerReceipt(authUser.uid, result.receipt).catch((err) =>
+          console.warn('[prayerSync] Failed to save submitted receipt:', err)
+        );
       }
       setSubmittedReceipt(result.receipt);
     } catch (err) {
@@ -436,7 +442,9 @@ export function PrayerRequestPage({
       const nextList = upsertLocalPrayerReceipt(merged);
       setReceipts(nextList);
       if (authUser) {
-        void saveCloudPrayerReceipt(authUser.uid, merged).catch(() => {});
+        void saveCloudPrayerReceipt(authUser.uid, merged).catch((err) =>
+          console.warn('[prayerSync] Failed to save looked-up receipt:', err)
+        );
       }
       setLookupCode('');
       setMineNotice(
@@ -483,7 +491,9 @@ export function PrayerRequestPage({
       };
       upsertLocalPrayerReceipt(updated);
       if (authUser) {
-        void saveCloudPrayerReceipt(authUser.uid, updated).catch(() => {});
+        void saveCloudPrayerReceipt(authUser.uid, updated).catch((err) =>
+          console.warn('[prayerSync] Failed to sync answered receipt:', err)
+        );
       }
       setReceipts((prev) =>
         prev.map((item) => (item.trackerId === receipt.trackerId ? updated : item))
@@ -514,7 +524,9 @@ export function PrayerRequestPage({
       };
       upsertLocalPrayerReceipt(updated);
       if (authUser) {
-        void saveCloudPrayerReceipt(authUser.uid, updated).catch(() => {});
+        void saveCloudPrayerReceipt(authUser.uid, updated).catch((err) =>
+          console.warn('[prayerSync] Failed to sync removal request:', err)
+        );
       }
       setReceipts((prev) =>
         prev.map((item) => (item.trackerId === receipt.trackerId ? updated : item))
@@ -534,7 +546,9 @@ export function PrayerRequestPage({
     const next = removeLocalPrayerReceipt(trackerId);
     setReceipts(next);
     if (authUser) {
-      void deleteCloudPrayerReceipt(authUser.uid, trackerId).catch(() => {});
+      void deleteCloudPrayerReceipt(authUser.uid, trackerId).catch((err) =>
+        console.warn('[prayerSync] Failed to delete cloud receipt:', err)
+      );
     }
     setMineNotice(
       authUser ? 'Removed from your saved list.' : 'Removed from this device.'

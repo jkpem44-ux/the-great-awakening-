@@ -134,6 +134,7 @@ export function AppSettingsModal({
   );
   const [queueCount, setQueueCount] = useState<number>(() => getSyncQueueCount());
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedbackTone, setFeedbackTone] = useState<'ok' | 'error'>('ok');
   const deviceInfo = detectDeviceContext();
 
   const refreshBackgroundStatus = async () => {
@@ -203,11 +204,12 @@ export function AppSettingsModal({
 
   const nativeApk = isApkUpdateSupported();
 
-  const flashFeedback = (msg: string) => {
+  const flashFeedback = (msg: string, tone: 'ok' | 'error' = 'ok') => {
+    setFeedbackTone(tone);
     setFeedback(msg);
     window.setTimeout(() => {
       setFeedback((curr) => (curr === msg ? null : curr));
-    }, 3600);
+    }, 5200);
   };
 
   const handleRequestPermission = async () => {
@@ -417,11 +419,15 @@ export function AppSettingsModal({
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4">
           {feedback && (
             <div
-              role="status"
-              className="rounded-xl bg-[#EEF7F0] border border-[#166534]/25 px-3.5 py-2.5 text-xs text-[#166534] flex items-center gap-2"
+              role={feedbackTone === 'error' ? 'alert' : 'status'}
+              className={`rounded-xl px-3.5 py-2.5 text-xs flex items-start gap-2 border ${
+                feedbackTone === 'error'
+                  ? 'bg-[#FFF7ED] border-[#9A3412]/35 text-[#7C2D12]'
+                  : 'bg-[#EEF7F0] border-[#166534]/25 text-[#166534]'
+              }`}
             >
-              <Check className="w-4 h-4 shrink-0" />
-              <span>{feedback}</span>
+              {feedbackTone === 'ok' && <Check className="w-4 h-4 shrink-0 mt-0.5" />}
+              <span className="leading-relaxed">{feedback}</span>
             </div>
           )}
 
@@ -494,7 +500,7 @@ export function AppSettingsModal({
                           );
                         }),
                       ]);
-                      flashFeedback(res.message);
+                      flashFeedback(res.message, res.ok ? 'ok' : 'error');
                     } catch (err) {
                       const msg =
                         err instanceof Error && err.message
@@ -502,7 +508,7 @@ export function AppSettingsModal({
                           : typeof err === 'string'
                             ? err
                             : 'Unknown error.';
-                      flashFeedback(`Test gathering alert failed: ${msg}`);
+                      flashFeedback(`Test gathering alert failed: ${msg}`, 'error');
                     } finally {
                       if (timeoutId !== null) window.clearTimeout(timeoutId);
                       setTestGatheringBusy(false);
