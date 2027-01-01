@@ -203,6 +203,15 @@ export function BibleReaderPage({
   const [relatedFilter, setRelatedFilter] = useState<RelatedFilterMode>('balanced');
   const [inlineShowAllRelated, setInlineShowAllRelated] = useState(false);
   const [footerSnippets, setFooterSnippets] = useState<Record<string, string>>({});
+  const [onlineRefreshNonce, setOnlineRefreshNonce] = useState(0);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setOnlineRefreshNonce((n) => n + 1);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
 
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
@@ -527,7 +536,7 @@ export function BibleReaderPage({
     void loadChapter(version.id, location.book, location.chapter);
   }, [version.id, location.book, location.chapter, loadChapter]);
 
-  // Load OpenBible cross-references silently in background
+  // Load OpenBible cross-references silently in background (auto-upgrades when back online)
   useEffect(() => {
     let active = true;
     setLoadingCrossRefs(true);
@@ -541,7 +550,7 @@ export function BibleReaderPage({
     return () => {
       active = false;
     };
-  }, [location.book, location.chapter]);
+  }, [location.book, location.chapter, onlineRefreshNonce]);
 
   // Load Study Bible commentary when user opens Study page or taps a verse inline
   const shouldLoadCommentary =
@@ -560,7 +569,7 @@ export function BibleReaderPage({
     return () => {
       active = false;
     };
-  }, [shouldLoadCommentary, commentaryId, location.book, location.chapter]);
+  }, [shouldLoadCommentary, commentaryId, location.book, location.chapter, onlineRefreshNonce]);
 
   // Reset inline related expansion when verse selection, chapter, or filter changes
   useEffect(() => {
@@ -1682,6 +1691,8 @@ export function BibleReaderPage({
                 <BibleBooksSection
                   currentBook={location.book}
                   currentChapter={location.chapter}
+                  versionId={version.id}
+                  commentaryId={commentaryId}
                   isNight={isNight}
                   onSelectLocation={(b, c, v) => {
                     const stayInStudy = returnToStudyOnBookPick;
@@ -1933,6 +1944,13 @@ export function BibleReaderPage({
                               Switch to KJV
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => openSection('books')}
+                            className="px-4 py-2 text-xs border border-[#D4AF37]/50 cursor-pointer"
+                          >
+                            Offline Bible Library
+                          </button>
                         </div>
                       </div>
                     ) : chapterData ? (

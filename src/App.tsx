@@ -239,12 +239,16 @@ export default function App() {
   const isAdminPreviewRoute = activeHash === '#app-preview';
   const isAppExperience =
     isNativeAndroid || deviceContext.isStandalonePwa || (isAdmin && isAdminPreviewRoute);
+  const isOnboardingActive =
+    isNativeAndroid && (!notifOnboardingChoice || (!authUser && !guestModeChosen));
 
   useEffect(() => {
+    // Do not run native channel IPC behind Step 1 of onboarding on cold launch
+    if (isOnboardingActive) return;
     void initializeFellowshipNotifications().catch((error: unknown) => {
       console.warn('Notification channels could not be initialized on startup.', error);
     });
-  }, []);
+  }, [isOnboardingActive]);
 
   useEffect(() => {
     if (!authBootstrapReady || !adminAccessResolved) return;
@@ -341,7 +345,7 @@ export default function App() {
     window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
     window.addEventListener(RESET_TIPS_EVENT, onResetTips);
 
-    const stopAutoMusic = initAutoStartBackgroundMusic();
+    const stopAutoMusic = isOnboardingActive ? () => {} : initAutoStartBackgroundMusic();
 
     let toastTimer: number | null = null;
     const showApplied = (ver: string) => {
@@ -362,10 +366,10 @@ export default function App() {
       window.removeEventListener(RESET_TIPS_EVENT, onResetTips);
       if (toastTimer !== null) window.clearTimeout(toastTimer);
     };
-  }, [isAppExperience]);
+  }, [isAppExperience, isOnboardingActive]);
 
   useEffect(() => {
-    if (!activeSeason || isSubPage || lessPopups) return;
+    if (!activeSeason || isSubPage || lessPopups || isOnboardingActive) return;
     const todayKey = getTodayDateKey();
     try {
       if (window.localStorage.getItem(SEASON_LAST_SHOWN_KEY) === todayKey) return;
@@ -381,7 +385,7 @@ export default function App() {
       setSeasonModalOpen(true);
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [activeSeason, isSubPage, lessPopups]);
+  }, [activeSeason, isSubPage, lessPopups, isOnboardingActive]);
 
   const handleCloseSeasonModal = useCallback(() => {
     setSeasonModalOpen(false);
@@ -964,6 +968,7 @@ export default function App() {
       if (!notifOnboardingChoice) {
         return (
           <AppOnboardingGate
+            key="notifications"
             step="notifications"
             onNotifStepComplete={(choice) => setNotifOnboardingChoice(choice)}
             onAuthComplete={() => undefined}
@@ -976,6 +981,7 @@ export default function App() {
         }
         return (
           <AppOnboardingGate
+            key="auth"
             step="auth"
             onNotifStepComplete={(choice) => setNotifOnboardingChoice(choice)}
             onAuthComplete={(user) => {

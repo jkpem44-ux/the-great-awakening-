@@ -101,11 +101,11 @@ export default defineConfig(() => {
             {
               // Offline Bible chapters, Study Bible commentaries & cross-references (immutable CacheFirst)
               urlPattern:
-                /^https:\/\/(bible\.helloao\.org|api\.midvash\.com|bolls\.life|cdn\.jsdelivr\.net\/gh\/aruljohn\/Bible-kjv)\/.*/i,
+                /^https:\/\/(bible\.helloao\.org|api\.midvash\.com|bolls\.life|bible-api\.com|cdn\.jsdelivr\.net\/gh\/aruljohn\/Bible-kjv)\/.*/i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'bible-scripture-cache',
-                expiration: {maxEntries: 1500, maxAgeSeconds: 60 * 60 * 24 * 365},
+                expiration: {maxEntries: 3500, maxAgeSeconds: 60 * 60 * 24 * 365},
                 cacheableResponse: {statuses: [0, 200]},
               },
             },

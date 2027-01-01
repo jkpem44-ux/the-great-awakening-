@@ -8,8 +8,8 @@ import {
   signInMemberWithGoogle,
 } from '../lib/memberSyncService';
 import {
-  enableAllRemindersWithPermission,
-  initializeFellowshipNotifications,
+  enableDefaultRemindersAfterGrant,
+  requestOsNotificationPermissionNow,
 } from '../utils/fellowshipNotifications';
 import { mirrorSetStorageItem } from '../utils/persistentStorage';
 import { MemberAuthForm } from './MemberAuthForm';
@@ -53,6 +53,8 @@ export function AppOnboardingGate({
   onAuthComplete,
 }: AppOnboardingGateProps) {
   const [notifBusy, setNotifBusy] = useState(false);
+  const [notifDenied, setNotifDenied] = useState(false);
+  const [emblemError, setEmblemError] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -62,17 +64,34 @@ export function AppOnboardingGate({
     if (notifBusy) return;
     setNotifBusy(true);
     setNotifNotice(null);
-    let outcome: OnboardingNotifChoice = 'declined';
+    setNotifDenied(false);
     try {
-      await initializeFellowshipNotifications();
-      const result = await enableAllRemindersWithPermission();
-      outcome = result.permission === 'granted' ? 'allowed' : 'declined';
+      // Prompt the phone's own OS permission dialog immediately on tap (zero queue/channel lag)
+      const outcome = await requestOsNotificationPermissionNow();
+      if (outcome === 'granted') {
+        saveOnboardingNotifChoice('allowed');
+        // Move straight to Step 2 with zero delay; schedule channels & reminders quietly in background
+        void enableDefaultRemindersAfterGrant().catch((err) => {
+          console.warn('Background reminder scheduling skipped:', err);
+        });
+        onNotifStepComplete('allowed');
+        return;
+      }
+      saveOnboardingNotifChoice('declined');
+      setNotifDenied(true);
+      setNotifNotice(
+        outcome === 'unsupported'
+          ? 'This device does not support system alerts. You can still use everything offline.'
+          : 'Permission was not granted. You can enable it anytime in Phone Settings → Apps → GA Fellowship → Notifications.'
+      );
     } catch {
-      outcome = 'declined';
+      saveOnboardingNotifChoice('declined');
+      setNotifDenied(true);
+      setNotifNotice(
+        'Could not open the phone notification prompt right now. You can enable it anytime in Phone Settings.'
+      );
     } finally {
-      saveOnboardingNotifChoice(outcome);
       setNotifBusy(false);
-      onNotifStepComplete(outcome);
     }
   };
 
@@ -109,23 +128,23 @@ export function AppOnboardingGate({
       role="dialog"
       aria-modal="true"
       aria-label={step === 'notifications' ? 'Notification preferences' : 'Account setup'}
-      className="fixed inset-0 z-[90] bg-[#070705] text-[#FAF5E9] flex flex-col overflow-y-auto px-5 pt-[max(1.75rem,env(safe-area-inset-top))] pb-[max(1.75rem,env(safe-area-inset-bottom))]"
+      className="min-h-[100dvh] w-full bg-[#070705] bg-[radial-gradient(circle_at_50%_14%,rgba(212,175,55,0.16),transparent_56%)] text-[#FAF5E9] flex flex-col overflow-y-auto px-5 pt-[max(1.75rem,env(safe-area-inset-top))] pb-[max(1.75rem,env(safe-area-inset-bottom))]"
     >
-      {/* Subtle warm obsidian-to-amber halo matching App Shell */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_14%,rgba(212,175,55,0.16),transparent_56%)]"
-      />
-
-      <div className="relative z-10 w-full max-w-md mx-auto my-auto flex flex-col items-center">
+      <div className="w-full max-w-md mx-auto my-auto flex flex-col items-center">
         {/* Step indicator & branding */}
         <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-16 h-16 rounded-full border border-[#D4AF37]/60 bg-[#0D0B07] flex items-center justify-center shadow-[0_0_28px_rgba(212,175,55,0.18)] mb-3.5 overflow-hidden">
-            <img
-              src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
-              alt="The Great Awakening Fellowship"
-              className="w-full h-full object-cover"
-            />
+          <div className="w-16 h-16 rounded-full border border-[#D4AF37]/60 bg-[#0D0B07] flex items-center justify-center shadow-[0_0_24px_rgba(212,175,55,0.18)] mb-3.5 overflow-hidden">
+            {emblemError ? (
+              <span className="font-display text-xl tracking-[0.08em] text-[#EED486]">GA</span>
+            ) : (
+              <img
+                src="/assets/aistudio/WhatsApp_Image_2026-11-28_at_15.04.13_fc726ff9.jpeg"
+                alt="The Great Awakening Fellowship"
+                decoding="async"
+                onError={() => setEmblemError(true)}
+                className="w-full h-full object-cover"
+              />
+            )}
           </div>
           <p className="text-[10.5px] font-semibold uppercase tracking-[0.22em] text-[#D4AF37]">
             The Great Awakening Fellowship
@@ -182,29 +201,41 @@ export function AppOnboardingGate({
             )}
 
             <div className="space-y-2.5 pt-1">
-              <button
-                type="button"
-                disabled={notifBusy}
-                onClick={() => void handleAllowNotifications()}
-                className="w-full min-h-[48px] rounded-2xl bg-[#D4AF37] hover:bg-[#EED486] text-[#0A0907] font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-65 cursor-pointer"
-              >
-                {notifBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Bell className="w-4 h-4" />
-                )}
-                <span>{notifBusy ? 'Setting up reminders...' : 'Allow Notifications'}</span>
-              </button>
+              {notifDenied ? (
+                <button
+                  type="button"
+                  onClick={handleSkipNotifications}
+                  className="w-full min-h-[48px] rounded-2xl bg-[#D4AF37] hover:bg-[#EED486] text-[#0A0907] font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <span>Continue</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={notifBusy}
+                  onClick={() => void handleAllowNotifications()}
+                  className="w-full min-h-[48px] rounded-2xl bg-[#D4AF37] hover:bg-[#EED486] text-[#0A0907] font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-65 cursor-pointer"
+                >
+                  {notifBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Bell className="w-4 h-4" />
+                  )}
+                  <span>{notifBusy ? 'Opening permission prompt...' : 'Allow Notifications'}</span>
+                </button>
+              )}
 
-              <button
-                type="button"
-                disabled={notifBusy}
-                onClick={handleSkipNotifications}
-                className="w-full min-h-[44px] rounded-2xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#CFC7B6] text-xs font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                <BellOff className="w-3.5 h-3.5" />
-                <span>Not Now</span>
-              </button>
+              {!notifDenied && (
+                <button
+                  type="button"
+                  disabled={notifBusy}
+                  onClick={handleSkipNotifications}
+                  className="w-full min-h-[44px] rounded-2xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#CFC7B6] text-xs font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  <BellOff className="w-3.5 h-3.5" />
+                  <span>Not Now</span>
+                </button>
+              )}
             </div>
           </div>
         ) : (

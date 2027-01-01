@@ -309,18 +309,38 @@ jobs:
                   )
               open(gradle_path, "w", encoding="utf-8").write(txt)
 
-          # Ensure Android 13+ POST_NOTIFICATIONS permission is present and RECORD_AUDIO is never included
+          # Ensure Android 13+ POST_NOTIFICATIONS & DND policy access permissions are present and RECORD_AUDIO is never included
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           if os.path.exists(manifest_path):
               mtxt = open(manifest_path, "r", encoding="utf-8").read()
-              if "android.permission.POST_NOTIFICATIONS" not in mtxt:
-                  mtxt = mtxt.replace(
-                      "<application",
-                      '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n\n    <application',
-                      1,
-                  )
+              for perm_name in (
+                  "android.permission.POST_NOTIFICATIONS",
+                  "android.permission.ACCESS_NOTIFICATION_POLICY",
+              ):
+                  if perm_name not in mtxt:
+                      mtxt = mtxt.replace(
+                          "<application",
+                          f'    <uses-permission android:name="{perm_name}" />\n\n    <application',
+                          1,
+                      )
               mtxt = re.sub(r'\s*<uses-permission[^>]*RECORD_AUDIO[^>]*/>', "", mtxt)
               open(manifest_path, "w", encoding="utf-8").write(mtxt)
+
+          # Copy & register native DndBypassPlugin so users can opt in to DND/silent-mode priority alerts
+          plugin_src = "android-native/DndBypassPlugin.java"
+          app_java_dir = "android/app/src/main/java/org/greatawakeningfellowship/app"
+          if os.path.exists(plugin_src) and os.path.isdir(app_java_dir):
+              shutil.copy2(plugin_src, os.path.join(app_java_dir, "DndBypassPlugin.java"))
+              main_activity = os.path.join(app_java_dir, "MainActivity.java")
+              if os.path.exists(main_activity):
+                  matxt = open(main_activity, "r", encoding="utf-8").read()
+                  if "registerPlugin(DndBypassPlugin.class)" not in matxt:
+                      matxt = matxt.replace(
+                          "super.onCreate(savedInstanceState);",
+                          "registerPlugin(DndBypassPlugin.class);\n        super.onCreate(savedInstanceState);",
+                          1,
+                      )
+                      open(main_activity, "w", encoding="utf-8").write(matxt)
           PY
 
       - name: Build & sign Release Android APK with permanent keystore

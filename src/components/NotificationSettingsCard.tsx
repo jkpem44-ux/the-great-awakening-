@@ -1,8 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
-import { Bell, BellRing, Check, Clock, Loader2, Minus, Plus, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Bell,
+  BellRing,
+  Check,
+  Clock,
+  ExternalLink,
+  Loader2,
+  Minus,
+  Plus,
+  ShieldAlert,
+  Volume2,
+  X,
+} from 'lucide-react';
 import {
   applyNotificationPrefs,
   formatTime12Hour,
+  getActiveNotificationChannelId,
   isNativeNotificationPlatform,
   loadNotificationPrefs,
   saveNotificationPrefs,
@@ -10,6 +23,19 @@ import {
   subscribeNotificationPrefsChange,
   type NotificationPrefs,
 } from '../utils/fellowshipNotifications';
+import {
+  getDndStatus,
+  isDndBypassSupportedPlatform,
+  openDndAccessSettings,
+  openNotificationChannelSettings,
+  type DndStatus,
+} from '../utils/dndBypass';
+import {
+  loadUserPreferences,
+  subscribeUserPreferences,
+  updateUserPreferences,
+  type UserPreferences,
+} from '../utils/userPreferences';
 
 const PRESET_TIMES = [
   { label: '6 AM', value: '06:00' },
@@ -32,6 +58,9 @@ function shiftMinutes(hhmm: string, deltaMinutes: number): string {
 
 export function NotificationSettingsCard() {
   const [prefs, setPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs());
+  const [userPrefs, setUserPrefs] = useState<UserPreferences>(() => loadUserPreferences());
+  const [dndStatus, setDndStatus] = useState<DndStatus | null>(null);
+  const [dndBusy, setDndBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [testing, setTesting] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -41,12 +70,64 @@ export function NotificationSettingsCard() {
   const prefsRef = useRef<NotificationPrefs>(prefs);
   prefsRef.current = prefs;
   const native = isNativeNotificationPlatform();
+  const androidNative = isDndBypassSupportedPlatform();
+  const prevDndGrantedRef = useRef<boolean | null>(null);
+
+  const refreshDndStatus = useCallback(async (resyncIfNewlyGranted = false) => {
+    if (!androidNative) return;
+    const chId = await getActiveNotificationChannelId('daily');
+    const nextStatus = await getDndStatus(chId);
+    const wasGranted = prevDndGrantedRef.current;
+    prevDndGrantedRef.current = nextStatus.granted;
+    setDndStatus(nextStatus);
+    if (
+      resyncIfNewlyGranted &&
+      wasGranted === false &&
+      nextStatus.granted &&
+      loadUserPreferences().bypassDndEnabled
+    ) {
+      const current = loadNotificationPrefs();
+      if (
+        current.dailyVerseEnabled ||
+        current.gatheringReminderEnabled ||
+        current.streakReminderEnabled
+      ) {
+        void applyNotificationPrefs(current, false);
+      }
+      setStatus({
+        ok: true,
+        text: 'Do Not Disturb access enabled! Priority pop-up alerts are now active.',
+      });
+    }
+  }, [androidNative]);
 
   useEffect(() => {
     return subscribeNotificationPrefsChange((updated) => {
       setPrefs(updated);
     });
   }, []);
+
+  useEffect(() => {
+    return subscribeUserPreferences((updated) => {
+      setUserPrefs(updated);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!androidNative) return;
+    void refreshDndStatus(false);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshDndStatus(true);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [androidNative, refreshDndStatus]);
 
   useEffect(() => {
     return () => {
@@ -58,6 +139,84 @@ export function NotificationSettingsCard() {
       }
     };
   }, []);
+
+  const handlePriorityToggle = async (key: 'bypassDndEnabled' | 'ringInSilentMode') => {
+    const nextValue = !userPrefs[key];
+    const updated = updateUserPreferences(() => ({ [key]: nextValue }));
+    setUserPrefs(updated);
+    setStatus(null);
+    const current = prefsRef.current;
+    const anyOn =
+      current.dailyVerseEnabled ||
+      current.gatheringReminderEnabled ||
+      current.streakReminderEnabled;
+    if (anyOn) {
+      setSyncing(true);
+      try {
+        await applyNotificationPrefs(current, false);
+      } catch {
+        setStatus({
+          ok: false,
+          text: 'Preference saved, but could not refresh scheduled alerts right now.',
+        });
+      } finally {
+        setSyncing(false);
+      }
+    }
+    if (androidNative) {
+      await refreshDndStatus(false);
+    }
+    if (key === 'bypassDndEnabled' && nextValue) {
+      if (dndStatus?.pluginAvailable && !dndStatus.granted) {
+        setStatus({
+          ok: false,
+          text: 'Tap "Allow DND Bypass" below to approve Do Not Disturb access in Android Settings.',
+        });
+      } else if (dndStatus?.granted) {
+        setStatus({
+          ok: true,
+          text: 'Priority alerts will now break through Do Not Disturb.',
+        });
+      } else if (dndStatus && !dndStatus.pluginAvailable) {
+        setStatus({
+          ok: true,
+          text: 'Heads-up pop-up priority enabled. Install the latest APK update to unlock direct DND bypass.',
+        });
+      }
+    } else if (key === 'ringInSilentMode' && nextValue) {
+      setStatus({
+        ok: true,
+        text: 'Alerts will use the alarm audio channel so they can chime in Silent or Vibrate mode.',
+      });
+    }
+  };
+
+  const handleOpenDndSettings = async () => {
+    setDndBusy(true);
+    setStatus(null);
+    try {
+      const res = await openDndAccessSettings();
+      if (!res.ok && res.message) {
+        setStatus({ ok: false, text: res.message });
+      }
+    } finally {
+      setDndBusy(false);
+    }
+  };
+
+  const handleOpenChannelSettings = async () => {
+    setDndBusy(true);
+    setStatus(null);
+    try {
+      const channelId = await getActiveNotificationChannelId('daily');
+      const res = await openNotificationChannelSettings(channelId);
+      if (!res.ok && res.message) {
+        setStatus({ ok: false, text: res.message });
+      }
+    } finally {
+      setDndBusy(false);
+    }
+  };
 
   const commitPrefs = async (next: NotificationPrefs, requestPermission = true) => {
     setSyncing(true);
@@ -344,6 +503,133 @@ export function NotificationSettingsCard() {
             />
           </span>
         </button>
+
+        {/* Android-only Do Not Disturb & Silent Mode Priority Alerts */}
+        {androidNative && (
+          <div className="rounded-xl bg-[#F8F3E9] border border-[#E7DEC9] overflow-hidden">
+            <div className="px-4 py-3 flex items-start justify-between gap-2.5 border-b border-[#E7DEC9] bg-[#FDFBF5]">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-full bg-[#1C1917] text-[#EED486] flex items-center justify-center shrink-0 mt-0.5">
+                  <ShieldAlert className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[#1C1917]">Do Not Disturb &amp; Silent Mode</p>
+                  <p className="text-[11px] text-[#6B6257] leading-relaxed">
+                    Let priority alerts pop up over DND or chime like an alarm in silent mode.
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-[0.06em] shrink-0 whitespace-nowrap border ${
+                  dndStatus?.granted
+                    ? 'bg-[#ECFDF5] border-[#BBF7D0] text-[#166534]'
+                    : dndStatus && !dndStatus.pluginAvailable
+                      ? 'bg-[#F3EFE6] border-[#DDD4C1] text-[#6B6257]'
+                      : 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                }`}
+              >
+                {dndStatus?.granted
+                  ? 'Allowed'
+                  : dndStatus && !dndStatus.pluginAvailable
+                    ? 'Update App'
+                    : 'Needs Access'}
+              </span>
+            </div>
+
+            <div className="divide-y divide-[#E7DEC9]">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={userPrefs.bypassDndEnabled}
+                onClick={() => void handlePriorityToggle('bypassDndEnabled')}
+                className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#F3ECDC] active:scale-[0.99] transition-all cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[#1C1917]">Pop-up Over Do Not Disturb</p>
+                  <p className="text-[11px] text-[#6B6257]">
+                    Uses a high-priority banner channel that can override DND
+                  </p>
+                </div>
+                <span
+                  className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors shrink-0 ${
+                    userPrefs.bypassDndEnabled ? 'bg-[#1C1917]' : 'bg-[#D6CEBE]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 rounded-full shadow-xs transition-transform ${
+                      userPrefs.bypassDndEnabled
+                        ? 'translate-x-6 bg-[#EED486]'
+                        : 'translate-x-1 bg-white'
+                    }`}
+                  />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={userPrefs.ringInSilentMode}
+                onClick={() => void handlePriorityToggle('ringInSilentMode')}
+                className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#F3ECDC] active:scale-[0.99] transition-all cursor-pointer"
+              >
+                <div className="min-w-0 flex items-start gap-2">
+                  <Volume2 className="w-4 h-4 text-[#9A7418] shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[#1C1917]">Chime in Silent Mode</p>
+                    <p className="text-[11px] text-[#6B6257]">
+                      Plays via the alarm stream even when ringer is silent or vibrate
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors shrink-0 ${
+                    userPrefs.ringInSilentMode ? 'bg-[#1C1917]' : 'bg-[#D6CEBE]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 rounded-full shadow-xs transition-transform ${
+                      userPrefs.ringInSilentMode
+                        ? 'translate-x-6 bg-[#EED486]'
+                        : 'translate-x-1 bg-white'
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
+
+            <div className="border-t border-[#E7DEC9] bg-[#FDFBF5] px-4 py-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={dndBusy}
+                  onClick={() => void handleOpenDndSettings()}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] text-xs font-medium cursor-pointer disabled:opacity-60"
+                >
+                  {dndBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  )}
+                  <span>{dndStatus?.granted ? 'Manage DND Access' : 'Allow DND Bypass'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={dndBusy}
+                  onClick={() => void handleOpenChannelSettings()}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-[#D9D1C2] bg-white hover:border-[#9A7418] text-xs font-medium text-[#1C1917] cursor-pointer disabled:opacity-60"
+                >
+                  <BellRing className="w-3.5 h-3.5 text-[#9A7418]" />
+                  <span>Channel Settings</span>
+                </button>
+              </div>
+              <p className="text-[11px] text-[#6B6257] leading-relaxed">
+                {dndStatus && !dndStatus.pluginAvailable
+                  ? 'Rebuild & install the latest Android APK to unlock the direct Do Not Disturb Access toggle.'
+                  : 'Android requires one-time approval in Settings before any app can break through Do Not Disturb.'}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {toastPreview && (

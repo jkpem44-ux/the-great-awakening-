@@ -160,8 +160,13 @@ export function initAutoStartBackgroundMusic(): () => void {
   syncLifecycleListeners();
   if (typeof window === 'undefined' || autoStartAttached) return () => {};
   autoStartAttached = true;
+  let disposed = false;
 
   const tryStartOnGesture = () => {
+    if (disposed) {
+      cleanup();
+      return;
+    }
     const prefs = loadUserPreferences();
     if (!prefs.musicEnabled) {
       cleanup();
@@ -181,6 +186,7 @@ export function initAutoStartBackgroundMusic(): () => void {
   };
 
   const cleanup = () => {
+    disposed = true;
     window.removeEventListener('pointerdown', tryStartOnGesture, true);
     window.removeEventListener('touchend', tryStartOnGesture, true);
     window.removeEventListener('keydown', tryStartOnGesture, true);
@@ -190,12 +196,17 @@ export function initAutoStartBackgroundMusic(): () => void {
   // Attempt immediately (works inside some Capacitor WebViews) then attach gesture fallback
   if (loadUserPreferences().musicEnabled) {
     void playBackgroundMusic().then((started) => {
+      if (disposed) return;
       if (!started) {
         window.addEventListener('pointerdown', tryStartOnGesture, { capture: true, passive: true });
         window.addEventListener('touchend', tryStartOnGesture, { capture: true, passive: true });
         window.addEventListener('keydown', tryStartOnGesture, { capture: true, passive: true });
+      } else {
+        autoStartAttached = false;
       }
     });
+  } else {
+    autoStartAttached = false;
   }
 
   return cleanup;

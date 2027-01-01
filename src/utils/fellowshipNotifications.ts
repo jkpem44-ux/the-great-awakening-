@@ -6,6 +6,11 @@ import { getNextFellowshipOccurrence } from './timezone';
 import { duckBackgroundMusicTemporarily } from './backgroundMusic';
 import { loadUserPreferences, type NotificationSoundFile } from './userPreferences';
 import { mirrorSetStorageItem } from './persistentStorage';
+import {
+  ensureNativePriorityChannel,
+  isDndAccessGranted,
+  isDndPluginAvailable,
+} from './dndBypass';
 
 const PREFS_KEY = 'ga_notification_prefs_v1';
 const AUTO_PROMPTED_KEY = 'ga_notif_auto_prompted_v1';
@@ -25,11 +30,13 @@ const TEST_ID_SLOTS = 9;
 const TWENTY_HOURS_MS = 20 * 60 * 60 * 1000;
 const NATIVE_IPC_TIMEOUT_MS = 4500;
 const NATIVE_SCHEDULE_TIMEOUT_MS = 6000;
+const NATIVE_PERMISSION_TIMEOUT_MS = 90_000;
 const TEST_ALERT_COOLDOWN_MS = 900;
 
 let testIdCursor = 0;
 let lastTestAlertAtMs = 0;
 let testAlertInFlight = false;
+let lastFullSyncAtMs = 0;
 let nativeQueue: Promise<unknown> = Promise.resolve();
 const initializedChannelIds = new Set<string>();
 const pendingChannelPromises = new Map<string, Promise<void>>();
@@ -84,15 +91,31 @@ function resolveSelectedSound(kind: 'daily' | 'fellowship'): NotificationSoundFi
   return kind === 'fellowship' ? userPrefs.fellowshipSound : userPrefs.dailySound;
 }
 
+export type NotificationPriorityMode = 'none' | 'priority' | 'alarm' | 'dnd' | 'dnd_alarm';
+
 export function resolveNotificationChannelId(
   kind: 'daily' | 'fellowship',
-  soundFile?: NotificationSoundFile
+  soundFile?: NotificationSoundFile,
+  priorityMode: NotificationPriorityMode = 'none'
 ): string {
   const sound = soundFile ?? resolveSelectedSound(kind);
   const soundBase = sound.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-  return kind === 'fellowship'
-    ? `${FELLOWSHIP_SCHEDULE_CHANNEL_ID}_${soundBase}`
-    : `${DAILY_SCRIPTURE_CHANNEL_ID}_${soundBase}`;
+  const base =
+    kind === 'fellowship'
+      ? `${FELLOWSHIP_SCHEDULE_CHANNEL_ID}_${soundBase}`
+      : `${DAILY_SCRIPTURE_CHANNEL_ID}_${soundBase}`;
+  if (priorityMode === 'dnd_alarm') return `${base}_dnd_on_alarm`;
+  if (priorityMode === 'dnd') return `${base}_dnd_on`;
+  if (priorityMode === 'alarm') return `${base}_alarm`;
+  if (priorityMode === 'priority') return `${base}_priority`;
+  return base;
+}
+
+export interface PreparedChannelInfo {
+  channelId: string;
+  dndAccessGranted: boolean;
+  bypassDndActive: boolean;
+  ringInSilentMode: boolean;
 }
 
 export function playNotificationChime(
@@ -260,8 +283,9 @@ async function ensureSingleChannel(
         `createChannel:${ch.id}`
       );
       initializedChannelIds.add(ch.id);
-    } catch {
+    } catch (err) {
       // Do NOT poison initializedChannelIds on failure so future calls (like Test) can retry cleanly.
+      console.warn(`Notification channel "${ch.id}" setup skipped:`, err);
     } finally {
       pendingChannelPromises.delete(ch.id);
     }
@@ -347,6 +371,107 @@ async function ensureChannelForNotification(
   }
 }
 
+export async function prepareNotificationChannel(
+  LocalNotifications: Awaited<typeof import('@capacitor/local-notifications')>['LocalNotifications'],
+  kind: 'daily' | 'fellowship',
+  soundFile?: NotificationSoundFile
+): Promise<PreparedChannelInfo> {
+  const resolvedSound = soundFile ?? resolveSelectedSound(kind);
+  const userPrefs = loadUserPreferences();
+  const wantsBypassDnd = Boolean(userPrefs.bypassDndEnabled);
+  const wantsSilentRing = Boolean(userPrefs.ringInSilentMode);
+
+  if (!wantsBypassDnd && !wantsSilentRing) {
+    const channelId = await ensureChannelForNotification(LocalNotifications, kind, resolvedSound);
+    return {
+      channelId,
+      dndAccessGranted: false,
+      bypassDndActive: false,
+      ringInSilentMode: false,
+    };
+  }
+
+  if (isDndPluginAvailable()) {
+    const dndGranted = wantsBypassDnd ? await isDndAccessGranted() : false;
+    const mode: NotificationPriorityMode =
+      wantsBypassDnd && dndGranted && wantsSilentRing
+        ? 'dnd_alarm'
+        : wantsBypassDnd && dndGranted
+          ? 'dnd'
+          : wantsSilentRing
+            ? 'alarm'
+            : 'priority';
+    const channelId = resolveNotificationChannelId(kind, resolvedSound, mode);
+    const labelSuffix =
+      mode === 'dnd_alarm'
+        ? ' (DND & Silent Override)'
+        : mode === 'dnd'
+          ? ' (DND Override)'
+          : mode === 'alarm'
+            ? ' (Silent Override)'
+            : ' (Priority Pop-up)';
+    const res = await ensureNativePriorityChannel({
+      channelId,
+      name:
+        (kind === 'fellowship' ? 'Fellowship Schedule' : 'Daily Scripture') + labelSuffix,
+      description:
+        kind === 'fellowship'
+          ? 'High-priority fellowship gathering reminders'
+          : 'High-priority Daily Scripture reminders',
+      sound: resolvedSound,
+      bypassDnd: wantsBypassDnd && dndGranted,
+      ringInSilentMode: wantsSilentRing,
+    });
+    if (res?.ok) {
+      initializedChannelIds.add(channelId);
+      return {
+        channelId: res.channelId || channelId,
+        dndAccessGranted: res.bypassDndGranted,
+        bypassDndActive: res.channelBypassDnd,
+        ringInSilentMode: wantsSilentRing,
+      };
+    }
+  }
+
+  const fallbackChannelId = await ensureChannelForNotification(
+    LocalNotifications,
+    kind,
+    resolvedSound
+  );
+  return {
+    channelId: fallbackChannelId,
+    dndAccessGranted: false,
+    bypassDndActive: false,
+    ringInSilentMode: wantsSilentRing,
+  };
+}
+
+/**
+ * Returns the active channel ID that should be inspected or opened in Android Channel Settings
+ * for the given reminder category based on current user preferences and DND permission.
+ */
+export async function getActiveNotificationChannelId(
+  kind: 'daily' | 'fellowship'
+): Promise<string> {
+  const resolvedSound = resolveSelectedSound(kind);
+  const userPrefs = loadUserPreferences();
+  const wantsBypassDnd = Boolean(userPrefs.bypassDndEnabled);
+  const wantsSilentRing = Boolean(userPrefs.ringInSilentMode);
+  if (!wantsBypassDnd && !wantsSilentRing) {
+    return resolveNotificationChannelId(kind, resolvedSound, 'none');
+  }
+  const dndGranted = wantsBypassDnd && isDndPluginAvailable() ? await isDndAccessGranted() : false;
+  const mode: NotificationPriorityMode =
+    wantsBypassDnd && dndGranted && wantsSilentRing
+      ? 'dnd_alarm'
+      : wantsBypassDnd && dndGranted
+        ? 'dnd'
+        : wantsSilentRing
+          ? 'alarm'
+          : 'priority';
+  return resolveNotificationChannelId(kind, resolvedSound, mode);
+}
+
 async function ensureNativeChannels() {
   const { LocalNotifications } = await import('@capacitor/local-notifications');
   const dailySound = resolveSelectedSound('daily');
@@ -377,6 +502,11 @@ async function ensureNativeChannels() {
   ];
   for (const ch of channels) {
     await ensureSingleChannel(LocalNotifications, ch);
+  }
+  const userPrefs = loadUserPreferences();
+  if (userPrefs.bypassDndEnabled || userPrefs.ringInSilentMode) {
+    await prepareNotificationChannel(LocalNotifications, 'daily', dailySound);
+    await prepareNotificationChannel(LocalNotifications, 'fellowship', fellowshipSound);
   }
   return LocalNotifications;
 }
@@ -459,7 +589,7 @@ export async function applyNotificationPrefs(
         ) {
           perm = await withNativeTimeout(
             LocalNotifications.requestPermissions(),
-            NATIVE_SCHEDULE_TIMEOUT_MS,
+            NATIVE_PERMISSION_TIMEOUT_MS,
             'requestPermissions'
           );
         }
@@ -482,9 +612,21 @@ export async function applyNotificationPrefs(
         await cancelManagedNativeNotifications();
 
       const dailySound = resolveSelectedSound('daily');
-      const dailyChannelId = resolveNotificationChannelId('daily', dailySound);
+      const dailyChannelInfo = await prepareNotificationChannel(
+        LocalNotifications,
+        'daily',
+        dailySound
+      );
+      const dailyChannelId = dailyChannelInfo.channelId;
       const fellowshipSound = resolveSelectedSound('fellowship');
-      const fellowshipChannelId = resolveNotificationChannelId('fellowship', fellowshipSound);
+      const fellowshipChannelInfo = await prepareNotificationChannel(
+        LocalNotifications,
+        'fellowship',
+        fellowshipSound
+      );
+      const fellowshipChannelId = fellowshipChannelInfo.channelId;
+      const userPrefs = loadUserPreferences();
+      const priorityForeground = Boolean(userPrefs.bypassDndEnabled || userPrefs.ringInSilentMode);
 
       const now = new Date();
       const notifications: Array<{
@@ -493,6 +635,7 @@ export async function applyNotificationPrefs(
         body: string;
         sound: string;
         channelId: string;
+        foreground?: boolean;
         isExactNotification: boolean;
         schedule: { at: Date; allowWhileIdle: boolean };
         extra: { targetHash: string; channel: string };
@@ -518,6 +661,7 @@ export async function applyNotificationPrefs(
             body: truncateText(scripture.verse.text, 140),
             sound: dailySound,
             channelId: dailyChannelId,
+            foreground: priorityForeground,
             isExactNotification: false,
             schedule: { at: target, allowWhileIdle: true },
             extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
@@ -550,6 +694,7 @@ export async function applyNotificationPrefs(
               })} for prayer and the Word.`,
               sound: fellowshipSound,
               channelId: fellowshipChannelId,
+              foreground: priorityForeground,
               isExactNotification: false,
               schedule: { at: remindAt, allowWhileIdle: true },
               extra: { targetHash: '#schedule', channel: fellowshipChannelId },
@@ -568,6 +713,7 @@ export async function applyNotificationPrefs(
           body: copy.body,
           sound: dailySound,
           channelId: dailyChannelId,
+          foreground: priorityForeground,
           isExactNotification: false,
           schedule: { at: remindAt, allowWhileIdle: true },
           extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
@@ -581,6 +727,7 @@ export async function applyNotificationPrefs(
           'scheduleManaged'
         );
       }
+      lastFullSyncAtMs = Date.now();
 
       return {
         ok: true,
@@ -658,20 +805,98 @@ export async function applyNotificationPrefs(
 }
 
 /**
- * Called by the one-tap permission bar or first-launch native prompt to grant permission
+ * Immediately triggers the phone's own OS notification permission dialog right inside
+ * a user tap — bypassing nativeQueue and pre-grant channel creation so there is zero lag,
+ * and giving the user up to 90 seconds to answer without aborting mid-dialog.
+ */
+export async function requestOsNotificationPermissionNow(): Promise<
+  'granted' | 'denied' | 'unsupported'
+> {
+  if (typeof window === 'undefined') return 'unsupported';
+
+  if (isNativeNotificationPlatform()) {
+    try {
+      const { LocalNotifications } = await withNativeTimeout(
+        import('@capacitor/local-notifications'),
+        NATIVE_IPC_TIMEOUT_MS,
+        'import:local-notifications:perm'
+      );
+      const perm = await withNativeTimeout(
+        LocalNotifications.requestPermissions(),
+        NATIVE_PERMISSION_TIMEOUT_MS,
+        'requestPermissions:direct'
+      );
+      try {
+        window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
+      } catch {
+        // ignore storage errors
+      }
+      return perm.display === 'granted' ? 'granted' : 'denied';
+    } catch (err) {
+      console.warn('Direct OS notification permission request failed:', err);
+      return 'denied';
+    }
+  }
+
+  if (!isWebNotificationSupported()) return 'unsupported';
+  try {
+    const status =
+      Notification.permission === 'default'
+        ? await Notification.requestPermission()
+        : Notification.permission;
+    try {
+      window.localStorage.setItem(AUTO_PROMPTED_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+    return status === 'granted' ? 'granted' : 'denied';
+  } catch {
+    return 'denied';
+  }
+}
+
+/**
+ * Quietly saves default reminder preferences, creates Android channels, and schedules
+ * reminders AFTER the OS notification permission has already been granted.
+ * Never re-prompts the user and never blocks onboarding transitions.
+ */
+export async function enableDefaultRemindersAfterGrant(): Promise<SyncNotificationsResult> {
+  const current = loadNotificationPrefs();
+  const nextPrefs: NotificationPrefs = {
+    dailyVerseEnabled: true,
+    dailyVerseTime: current.dailyVerseTime || '07:00',
+    gatheringReminderEnabled: true,
+    streakReminderEnabled: true,
+  };
+  saveNotificationPrefs(nextPrefs);
+  return applyNotificationPrefs(nextPrefs, false);
+}
+
+/**
+ * Called by the one-tap permission bar or App Settings to grant permission
  * and automatically turn on Daily Scripture, 30-min Fellowship, and 20-hour Streak reminders.
  */
 export async function enableAllRemindersWithPermission(): Promise<SyncNotificationsResult> {
-  const current = loadNotificationPrefs();
-  return applyNotificationPrefs(
-    {
-      dailyVerseEnabled: true,
-      dailyVerseTime: current.dailyVerseTime || '07:00',
-      gatheringReminderEnabled: true,
-      streakReminderEnabled: true,
-    },
-    true
-  );
+  const perm = await requestOsNotificationPermissionNow();
+  if (perm === 'unsupported') {
+    return {
+      ok: false,
+      permission: 'unsupported',
+      scheduledCount: 0,
+      message:
+        'This browser cannot show system alerts. Page reminders will appear while this page is open.',
+    };
+  }
+  if (perm !== 'granted') {
+    return {
+      ok: false,
+      permission: 'denied',
+      scheduledCount: 0,
+      message:
+        'Notifications are blocked. Open phone Settings → Apps → GA Fellowship → Notifications to allow them.',
+    };
+  }
+  return enableDefaultRemindersAfterGrant();
 }
 
 /**
@@ -750,47 +975,56 @@ export async function rescheduleStreakReminder(): Promise<void> {
   if (!isNativeNotificationPlatform()) return;
   const prefs = loadNotificationPrefs();
   if (!prefs.streakReminderEnabled) return;
-  try {
-    const { LocalNotifications } = await import('@capacitor/local-notifications');
-    const perm = await withNativeTimeout(
-      LocalNotifications.checkPermissions(),
-      NATIVE_IPC_TIMEOUT_MS,
-      'checkPermissions:streak'
-    );
-    if (perm.display !== 'granted') return;
-    await ensureNativeChannels();
-    await withNativeTimeout(
-      LocalNotifications.cancel({ notifications: [{ id: STREAK_ID }] }),
-      NATIVE_IPC_TIMEOUT_MS,
-      'cancel:streak'
-    ).catch((err) => {
-      console.warn('Streak notification cancel skipped:', err);
-    });
-    const remindAt = new Date(Date.now() + TWENTY_HOURS_MS);
-    const copy = buildStreakReminderMessage();
-    const dailySound = resolveSelectedSound('daily');
-    const dailyChannelId = resolveNotificationChannelId('daily', dailySound);
-    await withNativeTimeout(
-      LocalNotifications.schedule({
-        notifications: [
-          {
-            id: STREAK_ID,
-            title: copy.title,
-            body: copy.body,
-            sound: dailySound,
-            channelId: dailyChannelId,
-            isExactNotification: false,
-            schedule: { at: remindAt, allowWhileIdle: true },
-            extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
-          },
-        ],
-      }),
-      NATIVE_SCHEDULE_TIMEOUT_MS,
-      'schedule:streak'
-    );
-  } catch {
-    // non-fatal
-  }
+  return runSerializedNative(async () => {
+    try {
+      const { LocalNotifications } = await import('@capacitor/local-notifications');
+      const perm = await withNativeTimeout(
+        LocalNotifications.checkPermissions(),
+        NATIVE_IPC_TIMEOUT_MS,
+        'checkPermissions:streak'
+      );
+      if (perm.display !== 'granted') return;
+      await ensureNativeChannels();
+      await withNativeTimeout(
+        LocalNotifications.cancel({ notifications: [{ id: STREAK_ID }] }),
+        NATIVE_IPC_TIMEOUT_MS,
+        'cancel:streak'
+      ).catch((err) => {
+        console.warn('Streak notification cancel skipped:', err);
+      });
+      const remindAt = new Date(Date.now() + TWENTY_HOURS_MS);
+      const copy = buildStreakReminderMessage();
+      const dailySound = resolveSelectedSound('daily');
+      const dailyChannelInfo = await prepareNotificationChannel(
+        LocalNotifications,
+        'daily',
+        dailySound
+      );
+      const dailyChannelId = dailyChannelInfo.channelId;
+      const userPrefs = loadUserPreferences();
+      await withNativeTimeout(
+        LocalNotifications.schedule({
+          notifications: [
+            {
+              id: STREAK_ID,
+              title: copy.title,
+              body: copy.body,
+              sound: dailySound,
+              channelId: dailyChannelId,
+              foreground: Boolean(userPrefs.bypassDndEnabled || userPrefs.ringInSilentMode),
+              isExactNotification: false,
+              schedule: { at: remindAt, allowWhileIdle: true },
+              extra: { targetHash: '#daily-scripture', channel: dailyChannelId },
+            },
+          ],
+        }),
+        NATIVE_SCHEDULE_TIMEOUT_MS,
+        'schedule:streak'
+      );
+    } catch (err) {
+      console.warn('Streak reminder reschedule skipped:', err);
+    }
+  });
 }
 
 /**
@@ -799,6 +1033,8 @@ export async function rescheduleStreakReminder(): Promise<void> {
  */
 export async function syncNotificationsIfEnabled(): Promise<void> {
   if (!isNativeNotificationPlatform()) return;
+  // Avoid duplicate back-to-back scheduling right after onboarding grant
+  if (Date.now() - lastFullSyncAtMs < 5000) return;
   const prefs = loadNotificationPrefs();
   if (prefs.dailyVerseEnabled || prefs.gatheringReminderEnabled || prefs.streakReminderEnabled) {
     await applyNotificationPrefs(prefs, false);
@@ -876,7 +1112,7 @@ export async function sendTestNotification(
       if (perm.display === 'prompt' || perm.display === 'prompt-with-rationale') {
         perm = await withNativeTimeout(
           LocalNotifications.requestPermissions(),
-          NATIVE_SCHEDULE_TIMEOUT_MS,
+          NATIVE_PERMISSION_TIMEOUT_MS,
           'requestPermissions:test'
         );
       }
@@ -890,8 +1126,9 @@ export async function sendTestNotification(
         };
       }
 
-      // 2. Guarantee the Android 8+ channel exists right before scheduling (idempotent)
-      const channelId = await ensureChannelForNotification(LocalNotifications, kind, soundFile);
+      // 2. Guarantee the Android 8+ channel exists right before scheduling (using priority/DND/alarm channel if opted in)
+      const channelInfo = await prepareNotificationChannel(LocalNotifications, kind, soundFile);
+      const channelId = channelInfo.channelId;
 
       // 3. Schedule 1.5s ahead with allowWhileIdle and isExactNotification: false so Android
       //    never drops a past/immediate timestamp or hangs on the exact-alarm settings prompt.
@@ -927,13 +1164,20 @@ export async function sendTestNotification(
       const warningText = schedResult?.warning?.message
         ? ` (${schedResult.warning.message})`
         : '';
+      const userPrefs = loadUserPreferences();
+      const dndTip =
+        userPrefs.bypassDndEnabled && !channelInfo.dndAccessGranted
+          ? ' Grant Do Not Disturb Access in Alerts to break through DND.'
+          : channelInfo.bypassDndActive
+            ? ' Priority DND bypass channel active.'
+            : '';
 
       return {
         ok: true,
         mode: 'native',
         previewTitle: title,
         previewBody: body,
-        message: `Test alert scheduled${warningText}. It will appear in a moment.`,
+        message: `Test alert scheduled${warningText}. It will appear in a moment.${dndTip}`,
       };
     } catch (err) {
       lastTestAlertAtMs = 0; // Allow immediate retry after a failure
@@ -1319,9 +1563,12 @@ function saveFiveDayScheduleStatus(status: FiveDayScheduleStatus): void {
   }
 }
 
-function buildFiveDayNotifications() {
+function buildFiveDayNotifications(channelIdOverride?: string) {
   const fellowshipSound = resolveSelectedSound('fellowship');
-  const fellowshipChannelId = resolveNotificationChannelId('fellowship', fellowshipSound);
+  const fellowshipChannelId =
+    channelIdOverride ?? resolveNotificationChannelId('fellowship', fellowshipSound);
+  const userPrefs = loadUserPreferences();
+  const priorityForeground = Boolean(userPrefs.bypassDndEnabled || userPrefs.ringInSilentMode);
   const now = new Date();
   return FELLOWSHIP_SCHEDULE.slice(0, FIVE_DAY_IDS.length).map((item, idx) => {
     const { start } = getNextFellowshipOccurrence(item.dayIndex, now);
@@ -1338,6 +1585,7 @@ function buildFiveDayNotifications() {
       })} for prayer and the Word.`,
       sound: fellowshipSound,
       channelId: fellowshipChannelId,
+      foreground: priorityForeground,
       isExactNotification: false,
       schedule: {
         at: remindAt,
@@ -1371,7 +1619,11 @@ async function rescheduleFiveDayRemindersSilently(): Promise<void> {
     ).catch((err) => {
       console.warn('Silent 5-day cancel skipped:', err);
     });
-    const notifications = buildFiveDayNotifications();
+    const fellowshipChannelInfo = await prepareNotificationChannel(
+      LocalNotifications,
+      'fellowship'
+    );
+    const notifications = buildFiveDayNotifications(fellowshipChannelInfo.channelId);
     await withNativeTimeout(
       LocalNotifications.schedule({ notifications }),
       NATIVE_SCHEDULE_TIMEOUT_MS,
@@ -1451,7 +1703,7 @@ export async function scheduleAllFiveDaysLocally(): Promise<SyncNotificationsRes
       if (perm.display === 'prompt' || perm.display === 'prompt-with-rationale') {
         perm = await withNativeTimeout(
           LocalNotifications.requestPermissions(),
-          NATIVE_SCHEDULE_TIMEOUT_MS,
+          NATIVE_PERMISSION_TIMEOUT_MS,
           'requestPermissions:5day'
         );
       }
@@ -1475,7 +1727,11 @@ export async function scheduleAllFiveDaysLocally(): Promise<SyncNotificationsRes
         console.warn('5-day cancel skipped:', err);
       });
 
-      const notifications = buildFiveDayNotifications();
+      const fellowshipChannelInfo = await prepareNotificationChannel(
+        LocalNotifications,
+        'fellowship'
+      );
+      const notifications = buildFiveDayNotifications(fellowshipChannelInfo.channelId);
       await withNativeTimeout(
         LocalNotifications.schedule({ notifications }),
         NATIVE_SCHEDULE_TIMEOUT_MS,
@@ -1640,7 +1896,7 @@ export async function scheduleSingleNightLocally(item: {
       if (perm.display === 'prompt' || perm.display === 'prompt-with-rationale') {
         perm = await withNativeTimeout(
           LocalNotifications.requestPermissions(),
-          NATIVE_SCHEDULE_TIMEOUT_MS,
+          NATIVE_PERMISSION_TIMEOUT_MS,
           'requestPermissions:single'
         );
       }
@@ -1661,7 +1917,13 @@ export async function scheduleSingleNightLocally(item: {
       }
       const notifId = getSingleNightNotificationId(item.id);
       const fellowshipSound = resolveSelectedSound('fellowship');
-      const fellowshipChannelId = resolveNotificationChannelId('fellowship', fellowshipSound);
+      const fellowshipChannelInfo = await prepareNotificationChannel(
+        LocalNotifications,
+        'fellowship',
+        fellowshipSound
+      );
+      const fellowshipChannelId = fellowshipChannelInfo.channelId;
+      const userPrefs = loadUserPreferences();
 
       await withNativeTimeout(
         LocalNotifications.schedule({
@@ -1672,6 +1934,7 @@ export async function scheduleSingleNightLocally(item: {
               body: `Join at ${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} for prayer and the Word.`,
               sound: fellowshipSound,
               channelId: fellowshipChannelId,
+              foreground: Boolean(userPrefs.bypassDndEnabled || userPrefs.ringInSilentMode),
               isExactNotification: false,
               schedule: {
                 at: remindAt,
@@ -1747,11 +2010,12 @@ export async function sendUpdateReadyLocalNotification(
         );
         if (perm.display !== 'granted') return;
         const dailySound = resolveSelectedSound('daily');
-        const dailyChannelId = await ensureChannelForNotification(
+        const dailyChannelInfo = await prepareNotificationChannel(
           LocalNotifications,
           'daily',
           dailySound
         );
+        const dailyChannelId = dailyChannelInfo.channelId;
         await withNativeTimeout(
           LocalNotifications.schedule({
             notifications: [

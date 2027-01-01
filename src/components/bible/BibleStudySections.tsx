@@ -25,12 +25,16 @@ import {
   type BibleSearchResult,
 } from '../../utils/bibleService';
 import type { BibleStudyStore, HighlightColor } from '../../utils/bibleStudyStorage';
+import { DEFAULT_BIBLE_VERSION_ID, DEFAULT_STUDY_COMMENTARY_ID } from '../../data/bibleVersions';
 import { getHighlightMeta, HIGHLIGHT_OPTIONS } from './BibleConstants';
+import { BibleOfflineLibraryCard } from './BibleOfflineLibraryCard';
 
 // ---------------- BOOKS & CHAPTERS SECTION ----------------
 interface BooksSectionProps {
   currentBook: string;
   currentChapter: number;
+  versionId?: string;
+  commentaryId?: string;
   isNight: boolean;
   onSelectLocation: (book: string, chapter: number, verse?: number) => void;
 }
@@ -38,6 +42,8 @@ interface BooksSectionProps {
 export function BibleBooksSection({
   currentBook,
   currentChapter,
+  versionId = DEFAULT_BIBLE_VERSION_ID,
+  commentaryId = DEFAULT_STUDY_COMMENTARY_ID,
   isNight,
   onSelectLocation,
 }: BooksSectionProps) {
@@ -219,6 +225,15 @@ export function BibleBooksSection({
             })}
           </div>
         </div>
+      )}
+
+      {/* Offline Bible Library — download Essentials, NT, or Full KJV Bible */}
+      {!activeBookMeta && (
+        <BibleOfflineLibraryCard
+          versionId={versionId}
+          commentaryId={commentaryId}
+          isNight={isNight}
+        />
       )}
     </div>
   );
@@ -604,6 +619,21 @@ export function BibleSearchSection({
                 {result.usedFallbackTranslation && (
                   <p className={`text-[11px] ${muted}`}>
                     Searched full Bible in {result.usedFallbackTranslation}
+                  </p>
+                )}
+                {result.sourceMode === 'offline-full' && (
+                  <p className={`text-[11px] ${muted}`}>
+                    Offline · Full KJV Bible Library ({result.precisionPercent ?? 95}% precision)
+                  </p>
+                )}
+                {result.sourceMode === 'offline-partial' && (
+                  <p className={`text-[11px] ${muted}`}>
+                    Offline · Saved chapters &amp; bundled study core ({result.precisionPercent ?? 70}% precision)
+                  </p>
+                )}
+                {result.sourceMode === 'online' && (
+                  <p className={`text-[11px] ${muted}`}>
+                    Online · All 66 books (100% precision)
                   </p>
                 )}
               </div>

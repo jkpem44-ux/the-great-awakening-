@@ -131,7 +131,8 @@ function resolveVoice(preferredVoiceURI?: string): SpeechSynthesisVoice | null {
     if (exact) return exact;
   }
 
-  if (cachedBestVoice) {
+  const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (cachedBestVoice && !(isOffline && !cachedBestVoice.localService)) {
     const stillPresent = voices.find((v) => v.voiceURI === cachedBestVoice?.voiceURI);
     if (stillPresent) return stillPresent;
   }
@@ -157,12 +158,15 @@ export function preloadBibleVoices(): void {
   resolveVoice('');
   if (!voicesListenerAttached) {
     voicesListenerAttached = true;
+    const resetVoice = () => {
+      cachedBestVoice = null;
+      resolveVoice('');
+      voiceListListeners.forEach((fn) => fn());
+    };
     try {
-      window.speechSynthesis.addEventListener('voiceschanged', () => {
-        cachedBestVoice = null;
-        resolveVoice('');
-        voiceListListeners.forEach((fn) => fn());
-      });
+      window.speechSynthesis.addEventListener('voiceschanged', resetVoice);
+      window.addEventListener('offline', resetVoice);
+      window.addEventListener('online', resetVoice);
     } catch {
       // older WebView fallback
     }

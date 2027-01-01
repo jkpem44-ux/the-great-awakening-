@@ -41,6 +41,8 @@ export interface UserPreferences {
   autoDucking: boolean;
   dailySound: NotificationSoundFile;
   fellowshipSound: NotificationSoundFile;
+  bypassDndEnabled: boolean; // opt-in Android DND override priority channel
+  ringInSilentMode: boolean; // opt-in alarm-stream chime so alerts sound in silent/vibrate mode
 
   // Reading & UI
   lineSpacing: BibleLineSpacing;
@@ -66,6 +68,8 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   autoDucking: true,
   dailySound: 'daily_scripture.wav',
   fellowshipSound: 'fellowship_schedule.wav',
+  bypassDndEnabled: false,
+  ringInSilentMode: false,
   lineSpacing: 'comfortable',
   reducedMotion: false,
   lessPopups: false,
@@ -112,6 +116,14 @@ export function sanitizePreferences(raw: Partial<UserPreferences>): UserPreferen
       typeof raw.autoDucking === 'boolean' ? raw.autoDucking : DEFAULT_USER_PREFERENCES.autoDucking,
     dailySound,
     fellowshipSound,
+    bypassDndEnabled:
+      typeof raw.bypassDndEnabled === 'boolean'
+        ? raw.bypassDndEnabled
+        : DEFAULT_USER_PREFERENCES.bypassDndEnabled,
+    ringInSilentMode:
+      typeof raw.ringInSilentMode === 'boolean'
+        ? raw.ringInSilentMode
+        : DEFAULT_USER_PREFERENCES.ringInSilentMode,
     lineSpacing,
     reducedMotion:
       typeof raw.reducedMotion === 'boolean'

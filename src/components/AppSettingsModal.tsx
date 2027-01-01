@@ -218,9 +218,12 @@ export function AppSettingsModal({
       const res = await enableAllRemindersWithPermission();
       const nextState = await getNotificationPermissionState();
       setPermState(nextState);
-      flashFeedback(res.message);
+      flashFeedback(res.message, res.ok ? 'ok' : 'error');
     } catch {
-      flashFeedback('Could not update notification permissions right now. Please try again.');
+      flashFeedback(
+        'Could not update notification permissions right now. Please try again.',
+        'error'
+      );
     } finally {
       setPermBusy(false);
     }

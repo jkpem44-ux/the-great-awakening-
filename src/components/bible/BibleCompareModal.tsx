@@ -5,7 +5,7 @@ import {
   getBibleVersion,
   type BibleVersionConfig,
 } from '../../data/bibleVersions';
-import { fetchVerseSnippet } from '../../utils/bibleService';
+import { fetchVerseSnippetWithMeta } from '../../utils/bibleService';
 import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
 
 interface BibleCompareModalProps {
@@ -35,6 +35,7 @@ export function BibleCompareModal({
   const [compareVersionId, setCompareVersionId] = useState(defaultCompareId);
   const [versionSearch, setVersionSearch] = useState('');
   const [compareText, setCompareText] = useState('');
+  const [compareSourceLabel, setCompareSourceLabel] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -64,10 +65,17 @@ export function BibleCompareModal({
     let active = true;
     setLoading(true);
     setCompareText('');
-    void fetchVerseSnippet(compareVersionId, book, chapter, startVerse, endVerse)
-      .then((text) => {
+    setCompareSourceLabel(null);
+    void fetchVerseSnippetWithMeta(compareVersionId, book, chapter, startVerse, endVerse)
+      .then((res) => {
         if (!active) return;
-        setCompareText(text || 'This passage is not available in the selected version.');
+        setCompareText(
+          res.text ||
+            (typeof navigator !== 'undefined' && !navigator.onLine
+              ? 'Not saved offline yet. Open Books → Offline Bible Library to save the Bible offline.'
+              : 'This passage is not available in the selected version.')
+        );
+        setCompareSourceLabel(res.isOfflineFallback ? res.sourceLabel : null);
       })
       .catch(() => {
         if (!active) return;
@@ -146,10 +154,13 @@ export function BibleCompareModal({
             </div>
 
             <div className={`p-4 border border-l-2 border-l-[#D4AF37] space-y-2 ${cardBg}`}>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#B08A24]">
                   {compareMeta.shortName} · Compare
                 </p>
+                {compareSourceLabel && (
+                  <span className={`text-[10px] ${muted}`}>Showing {compareSourceLabel}</span>
+                )}
               </div>
               {loading ? (
                 <div className={`py-4 flex items-center gap-2 text-xs ${muted}`}>
