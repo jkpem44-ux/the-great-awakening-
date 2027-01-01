@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
+  browserPopupRedirectResolver,
   getAuth,
   GoogleAuthProvider,
   indexedDBLocalPersistence,
@@ -67,7 +68,10 @@ function createAuthInstance() {
     return getAuth(firebaseApp);
   }
   try {
-    return initializeAuth(firebaseApp, { persistence: indexedDBLocalPersistence });
+    return initializeAuth(firebaseApp, {
+      persistence: indexedDBLocalPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
   } catch {
     return getAuth(firebaseApp);
   }
@@ -104,6 +108,7 @@ function getDriveAuthInstance(): Auth {
   try {
     cachedDriveAuthInstance = initializeAuth(driveApp, {
       persistence: inMemoryPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
     });
   } catch {
     cachedDriveAuthInstance = getAuth(driveApp);
@@ -172,7 +177,11 @@ export async function connectGoogleDriveSession(): Promise<{
   email: string | null;
 }> {
   const driveAuth = getDriveAuthInstance();
-  const result = await signInWithPopup(driveAuth, driveGoogleProvider);
+  const result = await signInWithPopup(
+    driveAuth,
+    driveGoogleProvider,
+    browserPopupRedirectResolver
+  );
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const token = credential?.accessToken ?? null;
   const signedEmail = result.user.email?.trim().toLowerCase() ?? null;

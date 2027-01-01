@@ -272,11 +272,21 @@ export function AdminDevotionArchivesTab({
         return;
       }
       logMemberAuthError(err, 'Google sign-in for Drive access');
-      const msg =
-        err instanceof Error && !('code' in err)
-          ? err.message
-          : formatMemberAuthError(err, 'google');
-      onError(msg);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (err instanceof Error && !code) {
+        onError(err.message);
+      } else {
+        const formatted = formatMemberAuthError(err, 'google');
+        onError(
+          formatted.replace(
+            'Please try Email & Password or Continue as Guest, or retry in a full browser tab.',
+            'Please retry in a full browser tab or check popup permissions.'
+          )
+        );
+      }
     } finally {
       setDriveConnecting(false);
       setBusyAction(false);
