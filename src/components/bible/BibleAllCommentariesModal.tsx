@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookText, Check, Loader2, Search, X } from 'lucide-react';
-import { getCommentaryScopeLabel } from '../../data/bibleVersions';
+import { BookText, Check, Loader2, ScrollText, Search, X } from 'lucide-react';
+import {
+  getCommentaryScopeLabel,
+  getCommentaryTraditionBadge,
+  isChurchFatherCommentary,
+} from '../../data/bibleVersions';
 import {
   fetchAllCommentariesForVerses,
   type VerseCommentaryResult,
@@ -20,7 +24,7 @@ interface BibleAllCommentariesModalProps {
   onSelectDefaultCommentary: (commentaryId: string) => void;
 }
 
-type CommentaryFilterMode = 'with-notes' | 'empty' | 'all';
+type CommentaryFilterMode = 'with-notes' | 'fathers' | 'empty' | 'all';
 
 function formatVerseSelectionLabel(book: string, chapter: number, verses: number[]): string {
   const sorted = Array.from(new Set(verses)).sort((a, b) => a - b);
@@ -116,19 +120,23 @@ export function BibleAllCommentariesModal({
   const stats = useMemo(() => {
     let checked = 0;
     let withNotes = 0;
+    let fathersWithNotes = 0;
     let empty = 0;
     let offlineMiss = 0;
     for (const r of results) {
       if (r.status === 'loading') continue;
       checked++;
-      if (r.status === 'has-notes') withNotes++;
-      else if (r.status === 'offline-miss') offlineMiss++;
+      if (r.status === 'has-notes') {
+        withNotes++;
+        if (isChurchFatherCommentary(r.commentary)) fathersWithNotes++;
+      } else if (r.status === 'offline-miss') offlineMiss++;
       else empty++;
     }
     return {
       total: results.length,
       checked,
       withNotes,
+      fathersWithNotes,
       empty,
       offlineMiss,
       done: results.length > 0 && checked === results.length,
@@ -142,6 +150,12 @@ export function BibleAllCommentariesModal({
       // immediately finds the requested commentary and sees whether it has a note.
       if (!q) {
         if (filterMode === 'with-notes' && r.status !== 'has-notes') return false;
+        if (
+          filterMode === 'fathers' &&
+          (r.status !== 'has-notes' || !isChurchFatherCommentary(r.commentary))
+        ) {
+          return false;
+        }
         if (filterMode === 'empty' && r.status !== 'empty' && r.status !== 'offline-miss') {
           return false;
         }
@@ -150,7 +164,9 @@ export function BibleAllCommentariesModal({
       if (
         r.commentary.name.toLowerCase().includes(q) ||
         r.commentary.shortName.toLowerCase().includes(q) ||
-        r.commentary.description.toLowerCase().includes(q)
+        r.commentary.description.toLowerCase().includes(q) ||
+        (r.commentary.traditionLabel?.toLowerCase().includes(q) ?? false) ||
+        (r.commentary.era?.toLowerCase().includes(q) ?? false)
       ) {
         return true;
       }
@@ -263,6 +279,20 @@ export function BibleAllCommentariesModal({
               </button>
               <button
                 type="button"
+                onClick={() => setFilterMode('fathers')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs border transition-colors cursor-pointer touch-manipulation ${
+                  filterMode === 'fathers'
+                    ? 'bg-[#8B5A20] border-[#8B5A20] text-[#FAF5E9] font-medium'
+                    : isNight
+                    ? 'bg-[#1E170D] border-[#C89648]/45 text-[#F3D299] hover:border-[#C89648]'
+                    : 'bg-[#FAF2E1] border-[#9B6B2E]/45 text-[#6D4415] hover:border-[#8B5A20]'
+                }`}
+              >
+                <ScrollText className="w-3 h-3 shrink-0" />
+                Church Fathers ({stats.fathersWithNotes})
+              </button>
+              <button
+                type="button"
                 onClick={() => setFilterMode('empty')}
                 className={`px-2.5 py-1 text-xs border transition-colors cursor-pointer touch-manipulation ${
                   filterMode === 'empty'
@@ -330,17 +360,40 @@ export function BibleAllCommentariesModal({
             filteredResults.map((item) => {
               const isDefault = item.commentary.id === preferredCommentaryId;
               const scopeLabel = getCommentaryScopeLabel(item.commentary.scope);
+              const isHeritage = isChurchFatherCommentary(item.commentary);
+              const traditionBadge = getCommentaryTraditionBadge(item.commentary);
 
               if (item.status === 'has-notes') {
+                const heritageCard = isNight
+                  ? 'bg-[#1D160C] border-[#C89648]/45 border-l-4 border-l-[#C89648]'
+                  : 'bg-[#FAF2E1] border-[#9B6B2E]/45 border-l-4 border-l-[#8B5A20]';
+                const standardCard = `border-l-2 border-l-[#D4AF37] ${cardBg}`;
+
                 return (
                   <article
                     key={item.commentary.id}
-                    className={`p-4 border border-l-2 border-l-[#D4AF37] space-y-2.5 ${cardBg}`}
+                    className={`p-4 border space-y-2.5 ${isHeritage ? heritageCard : standardCard}`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
+                        {traditionBadge && (
+                          <p
+                            className={`mb-1 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] ${
+                              isNight
+                                ? 'bg-[#C89648]/20 text-[#F3D299] border border-[#C89648]/45'
+                                : 'bg-[#8B5A20] text-[#FAF5E9]'
+                            }`}
+                          >
+                            <ScrollText className="w-3 h-3 shrink-0" />
+                            {traditionBadge}
+                          </p>
+                        )}
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-xs sm:text-sm font-semibold tracking-[0.02em]">
+                          <h3
+                            className={`text-xs sm:text-sm font-semibold tracking-[0.02em] ${
+                              isHeritage ? 'font-display' : ''
+                            }`}
+                          >
                             {item.commentary.name}
                           </h3>
                           <span

@@ -27,6 +27,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightOpen,
+  ScrollText,
   Search,
   Share2,
   Sparkles,
@@ -42,7 +43,9 @@ import {
   DEFAULT_BIBLE_VERSION_ID,
   DEFAULT_STUDY_COMMENTARY_ID,
   getBibleVersion,
+  getCommentaryTraditionBadge,
   getStudyCommentary,
+  isChurchFatherCommentary,
   STUDY_COMMENTARIES,
 } from '../data/bibleVersions';
 import {
@@ -2364,11 +2367,20 @@ export function BibleReaderPage({
                                                     : 'bg-white border-[#D9D1C2] text-[#1C1917]'
                                                 }`}
                                               >
-                                                {STUDY_COMMENTARIES.map((c) => (
-                                                  <option key={c.id} value={c.id}>
-                                                    {c.shortName}
-                                                  </option>
-                                                ))}
+                                                <optgroup label="Early Church Fathers">
+                                                  {STUDY_COMMENTARIES.filter(isChurchFatherCommentary).map((c) => (
+                                                    <option key={c.id} value={c.id}>
+                                                      {c.shortName}
+                                                    </option>
+                                                  ))}
+                                                </optgroup>
+                                                <optgroup label="Study Commentaries">
+                                                  {STUDY_COMMENTARIES.filter((c) => !isChurchFatherCommentary(c)).map((c) => (
+                                                    <option key={c.id} value={c.id}>
+                                                      {c.shortName}
+                                                    </option>
+                                                  ))}
+                                                </optgroup>
                                               </select>
                                             </>
                                           )}
@@ -2426,16 +2438,51 @@ export function BibleReaderPage({
                                             </div>
                                           ) : inlineStudyEntries.length > 0 ? (
                                             <div className="space-y-2.5">
-                                              {inlineStudyEntries.map((entry) => (
-                                                <div key={`${commentaryId}-${entry.verse}`} className="space-y-1">
-                                                  <p className={`text-[10px] uppercase tracking-[0.1em] ${muted}`}>
-                                                    {activeStudyMeta.name} · v.{entry.verse}
-                                                  </p>
-                                                  <p className="text-xs sm:text-[13px] leading-[1.7] whitespace-pre-line">
-                                                    {entry.text}
-                                                  </p>
-                                                </div>
-                                              ))}
+                                              {inlineStudyEntries.map((entry) => {
+                                                const isHeritage = isChurchFatherCommentary(activeStudyMeta);
+                                                const badge = getCommentaryTraditionBadge(activeStudyMeta);
+                                                return (
+                                                  <div
+                                                    key={`${commentaryId}-${entry.verse}`}
+                                                    className={`space-y-1.5 ${
+                                                      isHeritage
+                                                        ? isNight
+                                                          ? 'bg-[#1D160C] border border-[#C89648]/40 border-l-4 border-l-[#C89648] p-3'
+                                                          : 'bg-[#FAF2E1] border border-[#9B6B2E]/40 border-l-4 border-l-[#8B5A20] p-3'
+                                                        : ''
+                                                    }`}
+                                                  >
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                      {isHeritage && badge && (
+                                                        <span
+                                                          className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] uppercase tracking-[0.08em] font-medium ${
+                                                            isNight
+                                                              ? 'bg-[#C89648]/20 text-[#F3D299] border border-[#C89648]/45'
+                                                              : 'bg-[#8B5A20] text-[#FAF5E9]'
+                                                          }`}
+                                                        >
+                                                          <ScrollText className="w-3 h-3" />
+                                                          {badge}
+                                                        </span>
+                                                      )}
+                                                      <p
+                                                        className={
+                                                          isHeritage
+                                                            ? `font-display text-[11px] tracking-[0.05em] font-medium ${
+                                                                isNight ? 'text-[#F3D299]' : 'text-[#5C3A12]'
+                                                              }`
+                                                            : `text-[10px] uppercase tracking-[0.1em] ${muted}`
+                                                        }
+                                                      >
+                                                        {activeStudyMeta.name} · v.{entry.verse}
+                                                      </p>
+                                                    </div>
+                                                    <p className="text-xs sm:text-[13px] leading-[1.7] whitespace-pre-line">
+                                                      {entry.text}
+                                                    </p>
+                                                  </div>
+                                                );
+                                              })}
                                             </div>
                                           ) : (
                                             <div className="space-y-1.5">

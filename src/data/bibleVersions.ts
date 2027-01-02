@@ -294,6 +294,9 @@ export interface StudyCommentaryConfig {
   provider?: CommentaryProvider;
   /** For `catena-db` entries, exact/substring author match (empty = all authors combined). */
   authorMatch?: string;
+  /** Optional historical era & revered tradition badge for Early Church Fathers & historic doctors. */
+  era?: string;
+  traditionLabel?: 'Early Church Fathers' | 'Early Church Father' | 'Historic Doctor';
 }
 
 export const STUDY_COMMENTARIES: StudyCommentaryConfig[] = [
@@ -498,127 +501,166 @@ export const STUDY_COMMENTARIES: StudyCommentaryConfig[] = [
     description: 'Over 100 Church Fathers & historic theologians (AD 100–1700)',
     scope: 'ALL',
     provider: 'catena-db',
+    era: 'AD 100–1700',
+    traditionLabel: 'Early Church Fathers',
   },
   {
     id: 'augustine',
     shortName: 'Augustine',
-    name: 'Augustine of Hippo (AD 430)',
+    name: 'Augustine of Hippo',
     description: 'Classic theological & spiritual exposition across OT and NT',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'augustine',
+    era: 'AD 430',
+    traditionLabel: 'Early Church Father',
   },
   {
     id: 'chrysostom',
     shortName: 'Chrysostom',
-    name: 'John Chrysostom (AD 407)',
+    name: 'John Chrysostom',
     description: '"Golden-Mouthed" preacher & greatest early biblical expositor',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'chrysostom',
+    era: 'AD 407',
+    traditionLabel: 'Early Church Father',
   },
   {
     id: 'jerome',
     shortName: 'Jerome',
-    name: 'Jerome (AD 420)',
+    name: 'Jerome',
     description: 'Translator of the Latin Vulgate & renowned OT/NT scholar',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'jerome',
+    era: 'AD 420',
+    traditionLabel: 'Early Church Father',
   },
   {
     id: 'cyril-alexandria',
     shortName: 'Cyril',
-    name: 'Cyril of Alexandria (AD 444)',
+    name: 'Cyril of Alexandria',
     description: 'Monumental early Church theology on the Gospels & Epistles',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'cyril of alexandria',
+    era: 'AD 444',
+    traditionLabel: 'Early Church Father',
   },
   {
     id: 'aquinas',
     shortName: 'Aquinas',
-    name: 'Thomas Aquinas (AD 1274)',
+    name: 'Thomas Aquinas',
     description: 'Classic medieval theological & doctrinal Bible exposition',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'thomas aquinas',
+    era: 'AD 1274',
+    traditionLabel: 'Historic Doctor',
   },
   {
     id: 'basil',
     shortName: 'Basil',
-    name: 'Basil the Great (AD 379)',
+    name: 'Basil the Great',
     description: 'Cappadocian Father famed for creation, Psalms & moral teaching',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'basil the great',
+    era: 'AD 379',
+    traditionLabel: 'Early Church Father',
   },
   {
     id: 'gregory-nyssa',
     shortName: 'Gregory of Nyssa',
-    name: 'Gregory of Nyssa (AD 395)',
+    name: 'Gregory of Nyssa',
     description: 'Deep contemplative & theological insights from the Cappadocian Fathers',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'gregory of nyssa',
+    era: 'AD 395',
+    traditionLabel: 'Early Church Father',
   },
   {
     id: 'bede',
     shortName: 'Venerable Bede',
-    name: 'Venerable Bede (AD 735)',
+    name: 'Venerable Bede',
     description: 'Renowned early English Bible scholar & Church historian',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'bede',
+    era: 'AD 735',
+    traditionLabel: 'Early Church Father',
   },
   {
     id: 'ambrosiaster',
     shortName: 'Ambrosiaster',
-    name: 'Ambrosiaster (AD 384)',
+    name: 'Ambrosiaster',
     description: 'Classic early verse-by-verse commentary on Paul’s Epistles',
     scope: 'NT',
     provider: 'catena-db',
     authorMatch: 'ambrosiaster',
+    era: 'AD 384',
+    traditionLabel: 'Early Church Father',
   },
   {
     id: 'clement-alexandria',
     shortName: 'Clement',
-    name: 'Clement of Alexandria (AD 215)',
+    name: 'Clement of Alexandria',
     description: 'Early Christian wisdom & philosophical Scripture reflections',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'clement',
+    era: 'AD 215',
+    traditionLabel: 'Early Church Father',
   },
   {
     id: 'haydock',
     shortName: 'Haydock',
-    name: 'George Leo Haydock Commentary (1849)',
+    name: 'George Leo Haydock Commentary',
     description: 'Comprehensive traditional verse-by-verse Bible annotations',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'haydock',
+    era: '1849',
+    traditionLabel: 'Historic Doctor',
   },
   {
     id: 'lapide',
     shortName: 'Cornelius a Lapide',
-    name: 'Cornelius a Lapide (1637)',
+    name: 'Cornelius a Lapide',
     description: 'Classic encyclopedic commentary drawing on the Church Fathers',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'lapide',
+    era: '1637',
+    traditionLabel: 'Historic Doctor',
   },
   {
     id: 'challoner',
     shortName: 'Challoner',
-    name: 'Richard Challoner Notes (1752)',
+    name: 'Richard Challoner Notes',
     description: 'Concise whole-Bible historical & doctrinal study annotations',
     scope: 'ALL',
     provider: 'catena-db',
     authorMatch: 'challoner',
+    era: '1752',
+    traditionLabel: 'Historic Doctor',
   },
 ];
 
 export const DEFAULT_STUDY_COMMENTARY_ID = 'tyndale';
+
+export function isChurchFatherCommentary(commentary: StudyCommentaryConfig): boolean {
+  return commentary.provider === 'catena-db' || Boolean(commentary.traditionLabel);
+}
+
+export function getCommentaryTraditionBadge(commentary: StudyCommentaryConfig): string | null {
+  if (!commentary.traditionLabel) return null;
+  return commentary.era
+    ? `${commentary.traditionLabel} · ${commentary.era}`
+    : commentary.traditionLabel;
+}
 
 export function getStudyCommentary(id: string | undefined | null): StudyCommentaryConfig {
   const lower = (id ?? '').trim().toLowerCase();

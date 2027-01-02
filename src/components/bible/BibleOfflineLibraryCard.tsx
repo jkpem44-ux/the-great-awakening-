@@ -6,6 +6,7 @@ import {
   Download,
   HardDrive,
   Loader2,
+  ScrollText,
   Search,
   Square,
   Wifi,
@@ -163,6 +164,7 @@ export function BibleOfflineLibraryCard({
       const aAct = activeCSet.has(a.key) ? 1 : 0;
       const bAct = activeCSet.has(b.key) ? 1 : 0;
       if (aAct !== bAct) return bAct - aAct;
+      if (a.isSharedPatristic !== b.isSharedPatristic) return a.isSharedPatristic ? -1 : 1;
       if (a.key === getCanonicalOfflineKey(commentaryId)) return -1;
       if (b.key === getCanonicalOfflineKey(commentaryId)) return 1;
       const aSaved = isCommentaryFullySaved(cSnap, a.key) ? 1 : 0;
@@ -554,24 +556,64 @@ export function BibleOfflineLibraryCard({
               return (
                 <div
                   key={item.key}
-                  className={`px-3.5 py-2.5 flex items-center justify-between gap-3 ${
-                    item.key === getCanonicalOfflineKey(commentaryId)
+                  className={`px-3.5 flex items-center justify-between gap-3 ${
+                    item.isSharedPatristic
                       ? isNight
-                        ? 'bg-[#1D180F]'
-                        : 'bg-[#FAF6EA]'
-                      : isNight
-                        ? 'bg-[#14120D]'
-                        : 'bg-white'
+                        ? 'py-3.5 bg-[#1D160C] border-l-4 border-l-[#C89648]'
+                        : 'py-3.5 bg-[#FAF2E1] border-l-4 border-l-[#8B5A20]'
+                      : item.key === getCanonicalOfflineKey(commentaryId)
+                        ? isNight
+                          ? 'py-2.5 bg-[#1D180F]'
+                          : 'py-2.5 bg-[#FAF6EA]'
+                        : isNight
+                          ? 'py-2.5 bg-[#14120D]'
+                          : 'py-2.5 bg-white'
                   }`}
                 >
                   <div className="min-w-0">
-                    <p className="text-xs sm:text-[13px] font-medium truncate">
+                    {item.isSharedPatristic && (
+                      <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] uppercase tracking-[0.09em] font-medium ${
+                            isNight
+                              ? 'bg-[#C89648]/20 text-[#F3D299] border border-[#C89648]/45'
+                              : 'bg-[#8B5A20] text-[#FAF5E9]'
+                          }`}
+                        >
+                          <ScrollText className="w-3 h-3" />
+                          14 Historic Voices · AD 100–1700
+                        </span>
+                      </div>
+                    )}
+                    <p
+                      className={`truncate ${
+                        item.isSharedPatristic
+                          ? `font-display text-[13px] font-medium ${
+                              isNight ? 'text-[#F3D299]' : 'text-[#472C0D]'
+                            }`
+                          : 'text-xs sm:text-[13px] font-medium'
+                      }`}
+                    >
                       {item.name}
-                      <span className={`ml-1.5 text-[10px] font-normal ${muted}`}>
+                      <span
+                        className={`ml-1.5 text-[10px] font-normal font-sans ${
+                          item.isSharedPatristic
+                            ? isNight
+                              ? 'text-[#D6B882]'
+                              : 'text-[#704919]'
+                            : muted
+                        }`}
+                      >
                         · {item.scopeLabel}
                       </span>
                     </p>
-                    <p className={`text-[11px] truncate ${muted}`}>
+                    <p
+                      className={`text-[11px] ${
+                        item.isSharedPatristic
+                          ? `leading-relaxed mt-0.5 ${isNight ? 'text-[#D6B882]/90' : 'text-[#5C462A]'}`
+                          : `truncate ${muted}`
+                      }`}
+                    >
                       {savedCount > 0 && !isDone
                         ? item.isSharedPatristic
                           ? `${savedCount} verses saved so far · ${item.description}`

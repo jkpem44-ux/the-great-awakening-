@@ -15,13 +15,16 @@ import {
   NotebookPen,
   RotateCcw,
   Search,
+  ScrollText,
   Square,
   X,
 } from 'lucide-react';
 import {
   STUDY_COMMENTARIES,
   getCommentaryScopeLabel,
+  getCommentaryTraditionBadge,
   getStudyCommentary,
+  isChurchFatherCommentary,
   isCommentaryApplicableToBook,
   type BibleVersionConfig,
 } from '../../data/bibleVersions';
@@ -226,17 +229,21 @@ export function BibleStandaloneStudySection({
   }, [editionModalOpen]);
 
   const activeCommentary = getStudyCommentary(commentaryId);
+  const activeIsHeritage = isChurchFatherCommentary(activeCommentary);
+  const activeTraditionBadge = getCommentaryTraditionBadge(activeCommentary);
 
   const filteredEditions = useMemo(() => {
     const q = editionSearch.trim().toLowerCase();
     const matches = STUDY_COMMENTARIES.filter((c) => {
       if (!q) return true;
       const scopeLabel = getCommentaryScopeLabel(c.scope).toLowerCase();
+      const tradition = `${c.traditionLabel ?? ''} ${c.era ?? ''}`.toLowerCase();
       return (
         c.name.toLowerCase().includes(q) ||
         c.shortName.toLowerCase().includes(q) ||
         c.description.toLowerCase().includes(q) ||
-        scopeLabel.includes(q)
+        scopeLabel.includes(q) ||
+        tradition.includes(q)
       );
     });
     // Sort applicable editions for this book first so the user finds working commentaries right away
@@ -246,6 +253,16 @@ export function BibleStandaloneStudySection({
       return aApp - bApp;
     });
   }, [editionSearch, bookMeta.num]);
+
+  const { heritageEditions, standardEditions } = useMemo(() => {
+    const heritage: typeof filteredEditions = [];
+    const standard: typeof filteredEditions = [];
+    for (const c of filteredEditions) {
+      if (isChurchFatherCommentary(c)) heritage.push(c);
+      else standard.push(c);
+    }
+    return { heritageEditions: heritage, standardEditions: standard };
+  }, [filteredEditions]);
 
   const verseTextMap = useMemo(() => {
     const map = new Map<number, string>();
@@ -320,13 +337,23 @@ export function BibleStandaloneStudySection({
             type="button"
             onClick={openChapterEditionPicker}
             className={`inline-flex items-center gap-2 px-4 py-2 text-xs border transition-colors cursor-pointer touch-manipulation ${
-              isNight
-                ? 'bg-[#19150E] border-[#D4AF37]/55 text-[#EED486] hover:border-[#D4AF37]'
-                : 'bg-white border-[#D4AF37]/65 text-[#1C1917] hover:border-[#7F5E10]'
+              activeIsHeritage
+                ? isNight
+                  ? 'bg-[#1D160C] border-[#C89648]/60 text-[#F3D299] hover:border-[#C89648]'
+                  : 'bg-[#FAF2E1] border-[#8B5A20]/60 text-[#5C3A12] hover:border-[#8B5A20]'
+                : isNight
+                  ? 'bg-[#19150E] border-[#D4AF37]/55 text-[#EED486] hover:border-[#D4AF37]'
+                  : 'bg-white border-[#D4AF37]/65 text-[#1C1917] hover:border-[#7F5E10]'
             }`}
           >
-            <BookText className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span className="font-medium">{activeCommentary.name}</span>
+            {activeIsHeritage ? (
+              <ScrollText className={`w-3.5 h-3.5 ${isNight ? 'text-[#C89648]' : 'text-[#8B5A20]'}`} />
+            ) : (
+              <BookText className="w-3.5 h-3.5 text-[#D4AF37]" />
+            )}
+            <span className={activeIsHeritage ? 'font-display font-medium tracking-[0.02em]' : 'font-medium'}>
+              {activeCommentary.name}
+            </span>
             <ChevronDown className="w-3.5 h-3.5 opacity-70" />
           </button>
 
@@ -391,6 +418,21 @@ export function BibleStandaloneStudySection({
             </button>
           </div>
         </div>
+
+        {activeIsHeritage && activeTraditionBadge && (
+          <div className="flex justify-center pt-0.5">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.1em] font-medium ${
+                isNight
+                  ? 'bg-[#C89648]/20 text-[#F3D299] border border-[#C89648]/45'
+                  : 'bg-[#8B5A20] text-[#FAF5E9]'
+              }`}
+            >
+              <ScrollText className="w-3 h-3" />
+              {activeTraditionBadge}
+            </span>
+          </div>
+        )}
 
         <p className={`text-[11px] max-w-lg mx-auto ${muted}`}>
           {activeCommentary.description} · Scripture quotes in {version.shortName}
@@ -595,12 +637,42 @@ export function BibleStandaloneStudySection({
                     ? getStudyCommentary(override.commentaryId)
                     : activeCommentary;
                   const isOverridden = Boolean(override);
+                  const cardIsHeritage = isChurchFatherCommentary(cardMeta);
+                  const cardTraditionBadge = getCommentaryTraditionBadge(cardMeta);
 
                   return (
-                    <div className="space-y-2">
+                    <div
+                      className={`space-y-2 ${
+                        cardIsHeritage
+                          ? isNight
+                            ? 'bg-[#1D160C] border border-[#C89648]/40 border-l-4 border-l-[#C89648] p-3.5'
+                            : 'bg-[#FAF2E1] border border-[#9B6B2E]/40 border-l-4 border-l-[#8B5A20] p-3.5'
+                          : ''
+                      }`}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <p className={`text-[10px] uppercase tracking-[0.12em] ${muted}`}>
+                          {cardIsHeritage && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] uppercase tracking-[0.09em] font-medium ${
+                                isNight
+                                  ? 'bg-[#C89648]/20 text-[#F3D299] border border-[#C89648]/45'
+                                  : 'bg-[#8B5A20] text-[#FAF5E9]'
+                              }`}
+                            >
+                              <ScrollText className="w-3 h-3" />
+                              {cardTraditionBadge}
+                            </span>
+                          )}
+                          <p
+                            className={
+                              cardIsHeritage
+                                ? `font-display text-xs tracking-[0.06em] font-medium ${
+                                    isNight ? 'text-[#F3D299]' : 'text-[#5C3A12]'
+                                  }`
+                                : `text-[10px] uppercase tracking-[0.12em] ${muted}`
+                            }
+                          >
                             {cardMeta.name}
                           </p>
                           {isOverridden && (
@@ -879,7 +951,7 @@ export function BibleStandaloneStudySection({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-[#E4DDD0]">
+            <div className="flex-1 overflow-y-auto">
               {filteredEditions.length === 0 ? (
                 <div className="px-5 py-10 text-center space-y-2">
                   <p className="text-xs text-[#6B6257]">
@@ -894,93 +966,171 @@ export function BibleStandaloneStudySection({
                   </button>
                 </div>
               ) : (
-                filteredEditions.map((c) => {
-                  const targetActiveId =
-                    pickerTargetVerse !== null
-                      ? verseCommentaryOverrides[pickerTargetVerse]?.commentaryId ??
-                        activeCommentary.id
-                      : activeCommentary.id;
-                  const active = c.id === targetActiveId;
-                  const applicable = isCommentaryApplicableToBook(c, bookMeta.num);
-                  const offlineKey = getCanonicalOfflineKey(c.id);
-                  const isSaved = isCommentaryFullySaved(cSnap, c.id);
-                  const isDownloading = cSnap.activeCommentaryIds.includes(offlineKey);
-                  const savedCount = getCommentarySavedCount(cSnap, c.id);
-                  const prog = cSnap.progressByCommentary[offlineKey];
-                  const activePct =
-                    isDownloading && prog && prog.total > 0
-                      ? Math.min(100, Math.round((prog.completed / prog.total) * 100))
-                      : 0;
-                  return (
-                    <div
-                      key={c.id}
-                      className={`px-4 py-3 flex items-center justify-between gap-2.5 transition-colors ${
-                        active ? 'bg-[#F3EFE6]' : 'bg-white hover:bg-[#FAF8F3]'
-                      } ${!applicable ? 'opacity-65' : ''}`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (pickerTargetVerse !== null) {
-                            handleSelectVerseCommentary(pickerTargetVerse, c.id);
-                          } else {
-                            onCommentaryChange(c.id);
-                          }
-                          setEditionModalOpen(false);
-                          setPickerTargetVerse(null);
-                        }}
-                        className="flex-1 min-w-0 text-left cursor-pointer touch-manipulation"
-                      >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="text-sm font-medium text-[#1C1917]">{c.name}</p>
-                          <span className="text-[10px] uppercase tracking-[0.08em] px-1.5 py-0.5 border border-[#DFD7C8] text-[#6B6257]">
-                            {getCommentaryScopeLabel(c.scope)}
-                          </span>
-                          {!applicable && (
-                            <span className="text-[10px] text-[#9A4A2E]">
-                              Not in {bookMeta.name}
-                            </span>
-                          )}
-                          {active && <Check className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />}
-                        </div>
-                        <p className="mt-0.5 text-xs text-[#6B6257]">{c.description}</p>
-                      </button>
+                <>
+                  {(() => {
+                    const renderEditionRow = (c: (typeof STUDY_COMMENTARIES)[number]) => {
+                      const targetActiveId =
+                        pickerTargetVerse !== null
+                          ? verseCommentaryOverrides[pickerTargetVerse]?.commentaryId ??
+                            activeCommentary.id
+                          : activeCommentary.id;
+                      const active = c.id === targetActiveId;
+                      const applicable = isCommentaryApplicableToBook(c, bookMeta.num);
+                      const isHeritage = isChurchFatherCommentary(c);
+                      const badge = getCommentaryTraditionBadge(c);
+                      const offlineKey = getCanonicalOfflineKey(c.id);
+                      const isSaved = isCommentaryFullySaved(cSnap, c.id);
+                      const isDownloading = cSnap.activeCommentaryIds.includes(offlineKey);
+                      const savedCount = getCommentarySavedCount(cSnap, c.id);
+                      const prog = cSnap.progressByCommentary[offlineKey];
+                      const activePct =
+                        isDownloading && prog && prog.total > 0
+                          ? Math.min(100, Math.round((prog.completed / prog.total) * 100))
+                          : 0;
+                      return (
+                        <div
+                          key={c.id}
+                          className={`px-4 py-3 flex items-center justify-between gap-2.5 transition-colors ${
+                            isHeritage
+                              ? active
+                                ? 'bg-[#F4E6C8] border-l-4 border-l-[#8B5A20]'
+                                : 'bg-[#FAF2E1] hover:bg-[#F5E9CE] border-l-4 border-l-[#8B5A20]'
+                              : active
+                                ? 'bg-[#F3EFE6]'
+                                : 'bg-white hover:bg-[#FAF8F3]'
+                          } ${!applicable ? 'opacity-65' : ''}`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (pickerTargetVerse !== null) {
+                                handleSelectVerseCommentary(pickerTargetVerse, c.id);
+                              } else {
+                                onCommentaryChange(c.id);
+                              }
+                              setEditionModalOpen(false);
+                              setPickerTargetVerse(null);
+                            }}
+                            className="flex-1 min-w-0 text-left cursor-pointer touch-manipulation"
+                          >
+                            {isHeritage && badge && (
+                              <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] uppercase tracking-[0.08em] font-medium bg-[#8B5A20] text-[#FAF5E9]">
+                                  <ScrollText className="w-2.5 h-2.5" />
+                                  {badge}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p
+                                className={
+                                  isHeritage
+                                    ? 'font-display text-sm font-medium text-[#472C0D]'
+                                    : 'text-sm font-medium text-[#1C1917]'
+                                }
+                              >
+                                {c.name}
+                              </p>
+                              <span
+                                className={`text-[10px] uppercase tracking-[0.08em] px-1.5 py-0.5 border ${
+                                  isHeritage
+                                    ? 'border-[#9B6B2E]/40 text-[#704919]'
+                                    : 'border-[#DFD7C8] text-[#6B6257]'
+                                }`}
+                              >
+                                {getCommentaryScopeLabel(c.scope)}
+                              </span>
+                              {!applicable && (
+                                <span className="text-[10px] text-[#9A4A2E]">
+                                  Not in {bookMeta.name}
+                                </span>
+                              )}
+                              {active && <Check className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />}
+                            </div>
+                            <p
+                              className={`mt-0.5 text-xs ${
+                                isHeritage ? 'text-[#5C462A]' : 'text-[#6B6257]'
+                              }`}
+                            >
+                              {c.description}
+                            </p>
+                          </button>
 
-                      {isSaved ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 text-[10px] uppercase tracking-[0.06em] font-medium bg-[#2E6B47]/15 text-[#2E6B47] shrink-0">
-                          <Check className="w-3 h-3" />
-                          Saved
-                        </span>
-                      ) : isDownloading ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            stopCommentaryDownload(offlineKey);
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium border border-[#D4AF37] bg-[#D4AF37]/15 text-[#7F5E10] tabular-nums shrink-0 cursor-pointer"
-                        >
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>{activePct}%</span>
-                          <Square className="w-2.5 h-2.5 fill-current" />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void startCommentaryDownload(offlineKey);
-                          }}
-                          aria-label={`Download ${c.name} offline`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-medium bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors shrink-0 cursor-pointer touch-manipulation"
-                        >
-                          <Download className="w-3 h-3" />
-                          <span>{savedCount > 0 ? 'Resume' : 'Save'}</span>
-                        </button>
-                      )}
-                    </div>
-                  );
-                })
+                          {isSaved ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 text-[10px] uppercase tracking-[0.06em] font-medium bg-[#2E6B47]/15 text-[#2E6B47] shrink-0">
+                              <Check className="w-3 h-3" />
+                              Saved
+                            </span>
+                          ) : isDownloading ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                stopCommentaryDownload(offlineKey);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium border border-[#D4AF37] bg-[#D4AF37]/15 text-[#7F5E10] tabular-nums shrink-0 cursor-pointer"
+                            >
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              <span>{activePct}%</span>
+                              <Square className="w-2.5 h-2.5 fill-current" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void startCommentaryDownload(offlineKey);
+                              }}
+                              aria-label={`Download ${c.name} offline`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-medium bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors shrink-0 cursor-pointer touch-manipulation"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>{savedCount > 0 ? 'Resume' : 'Save'}</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    };
+
+                    return (
+                      <>
+                        {heritageEditions.length > 0 && (
+                          <section aria-label="Early Church Fathers and Historic Doctors">
+                            <div className="px-4 py-2.5 bg-[#EFE0C2] border-y border-[#9B6B2E]/40 flex items-center gap-2">
+                              <ScrollText className="w-4 h-4 text-[#8B5A20] shrink-0" />
+                              <div className="min-w-0">
+                                <h3 className="font-display text-xs uppercase tracking-[0.12em] font-semibold text-[#5C3A12]">
+                                  Early Church Fathers &amp; Historic Doctors ({heritageEditions.length})
+                                </h3>
+                                <p className="text-[11px] text-[#704919]">
+                                  Timeless voices from the first centuries of the Church
+                                </p>
+                              </div>
+                            </div>
+                            <div className="divide-y divide-[#9B6B2E]/25">
+                              {heritageEditions.map(renderEditionRow)}
+                            </div>
+                          </section>
+                        )}
+
+                        {standardEditions.length > 0 && (
+                          <section aria-label="Study Bible and Classic Commentaries">
+                            {heritageEditions.length > 0 && (
+                              <div className="px-4 py-2 bg-[#F3EFE6] border-y border-[#DFD7C8]">
+                                <h3 className="text-[10px] uppercase tracking-[0.12em] font-semibold text-[#6B6257]">
+                                  Study Bible &amp; Classic Commentaries ({standardEditions.length})
+                                </h3>
+                              </div>
+                            )}
+                            <div className="divide-y divide-[#E4DDD0]">
+                              {standardEditions.map(renderEditionRow)}
+                            </div>
+                          </section>
+                        )}
+                      </>
+                    );
+                  })()}
+                </>
               )}
             </div>
           </div>

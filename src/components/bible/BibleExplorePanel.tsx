@@ -7,13 +7,16 @@ import {
   Info,
   Loader2,
   NotebookPen,
+  ScrollText,
   Search,
   X,
 } from 'lucide-react';
 import {
   STUDY_COMMENTARIES,
   getCommentaryScopeLabel,
+  getCommentaryTraditionBadge,
   getStudyCommentary,
+  isChurchFatherCommentary,
   type BibleVersionConfig,
 } from '../../data/bibleVersions';
 import type { KjvBookMeta } from '../../data/kjvBooks';
@@ -197,14 +200,22 @@ export function BibleExplorePanel({
         ]
       : studyNotes;
 
+  const activeIsHeritage = isChurchFatherCommentary(activeCommentary);
+  const activeTraditionBadge = getCommentaryTraditionBadge(activeCommentary);
+
+  const heritageCommentaries = STUDY_COMMENTARIES.filter(isChurchFatherCommentary);
+  const standardCommentaries = STUDY_COMMENTARIES.filter((c) => !isChurchFatherCommentary(c));
+
   const filteredCommentaries = STUDY_COMMENTARIES.filter((c) => {
     const q = commentarySearch.trim().toLowerCase();
     if (!q) return true;
+    const tradition = `${c.traditionLabel ?? ''} ${c.era ?? ''}`.toLowerCase();
     return (
       c.name.toLowerCase().includes(q) ||
       c.shortName.toLowerCase().includes(q) ||
       c.description.toLowerCase().includes(q) ||
-      getCommentaryScopeLabel(c.scope).toLowerCase().includes(q)
+      getCommentaryScopeLabel(c.scope).toLowerCase().includes(q) ||
+      tradition.includes(q)
     );
   });
 
@@ -475,26 +486,48 @@ export function BibleExplorePanel({
                   {filteredCommentaries.length === 0 ? (
                     <p className={`px-3 py-2 text-[11px] ${muted}`}>No matching commentary.</p>
                   ) : (
-                    filteredCommentaries.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => {
-                          onCommentaryChange(c.id);
-                          setCommentarySearch('');
-                        }}
-                        className={`w-full text-left px-3 py-2 text-xs hover:bg-[#D4AF37]/15 cursor-pointer ${
-                          c.id === activeCommentary.id ? 'text-[#B08A24] font-medium' : ''
-                        }`}
-                      >
-                        {c.name}
-                        {c.scope && c.scope !== 'ALL' && (
-                          <span className={`ml-1.5 text-[10px] ${muted}`}>
-                            ({getCommentaryScopeLabel(c.scope)})
+                    filteredCommentaries.map((c) => {
+                      const isHeritage = isChurchFatherCommentary(c);
+                      const badge = getCommentaryTraditionBadge(c);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            onCommentaryChange(c.id);
+                            setCommentarySearch('');
+                          }}
+                          className={`w-full text-left px-3 py-2 text-xs hover:bg-[#D4AF37]/15 cursor-pointer ${
+                            isHeritage
+                              ? isNight
+                                ? 'bg-[#1D160C] border-l-2 border-l-[#C89648]'
+                                : 'bg-[#FAF2E1] border-l-2 border-l-[#8B5A20]'
+                              : ''
+                          } ${c.id === activeCommentary.id ? 'text-[#B08A24] font-medium' : ''}`}
+                        >
+                          {isHeritage && badge && (
+                            <span
+                              className={`mb-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] uppercase tracking-[0.08em] font-medium ${
+                                isNight
+                                  ? 'bg-[#C89648]/20 text-[#F3D299]'
+                                  : 'bg-[#8B5A20] text-[#FAF5E9]'
+                              }`}
+                            >
+                              <ScrollText className="w-2.5 h-2.5" />
+                              {badge}
+                            </span>
+                          )}
+                          <span className={isHeritage && badge ? 'block' : undefined}>
+                            {c.name}
+                            {c.scope && c.scope !== 'ALL' && (
+                              <span className={`ml-1.5 text-[10px] ${muted}`}>
+                                ({getCommentaryScopeLabel(c.scope)})
+                              </span>
+                            )}
                           </span>
-                        )}
-                      </button>
-                    ))
+                        </button>
+                      );
+                    })
                   )}
                 </div>
               ) : (
@@ -502,16 +535,47 @@ export function BibleExplorePanel({
                   id="study-commentary-select"
                   value={activeCommentary.id}
                   onChange={(e) => onCommentaryChange(e.target.value)}
-                  className={`w-full px-3 py-2 text-xs border rounded-sm focus:outline-none focus:border-[#D4AF37] cursor-pointer ${cardBg}`}
+                  className={`w-full px-3 py-2 text-xs border rounded-sm focus:outline-none focus:border-[#D4AF37] cursor-pointer ${
+                    activeIsHeritage
+                      ? isNight
+                        ? 'bg-[#1D160C] border-[#C89648]/55 text-[#F3D299]'
+                        : 'bg-[#FAF2E1] border-[#8B5A20]/55 text-[#472C0D]'
+                      : cardBg
+                  }`}
                 >
-                  {STUDY_COMMENTARIES.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.scope && c.scope !== 'ALL'
-                        ? `${c.name} (${getCommentaryScopeLabel(c.scope)})`
-                        : c.name}
-                    </option>
-                  ))}
+                  <optgroup label="Early Church Fathers & Historic Doctors">
+                    {heritageCommentaries.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.scope && c.scope !== 'ALL'
+                          ? `${c.name} (${getCommentaryScopeLabel(c.scope)})`
+                          : c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Study Commentaries">
+                    {standardCommentaries.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.scope && c.scope !== 'ALL'
+                          ? `${c.name} (${getCommentaryScopeLabel(c.scope)})`
+                          : c.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
+              )}
+              {activeIsHeritage && activeTraditionBadge && (
+                <div className="pt-0.5">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] uppercase tracking-[0.09em] font-medium ${
+                      isNight
+                        ? 'bg-[#C89648]/20 text-[#F3D299] border border-[#C89648]/45'
+                        : 'bg-[#8B5A20] text-[#FAF5E9]'
+                    }`}
+                  >
+                    <ScrollText className="w-3 h-3" />
+                    {activeTraditionBadge}
+                  </span>
+                </div>
               )}
               <p className={`text-[11px] leading-relaxed ${muted}`}>
                 {activeCommentary.description}
@@ -552,19 +616,33 @@ export function BibleExplorePanel({
                       <div
                         key={`${activeCommentary.id}-${entry.verse}`}
                         className={`p-3.5 border space-y-1.5 transition-colors ${
-                          isFocused
+                          activeIsHeritage
                             ? isNight
-                              ? 'bg-[#211C13] border-[#D4AF37]'
-                              : 'bg-[#FFF9E8] border-[#D4AF37]'
-                            : cardBg
+                              ? 'bg-[#1D160C] border-[#C89648]/45 border-l-4 border-l-[#C89648]'
+                              : 'bg-[#FAF2E1] border-[#9B6B2E]/45 border-l-4 border-l-[#8B5A20]'
+                            : isFocused
+                              ? isNight
+                                ? 'bg-[#211C13] border-[#D4AF37]'
+                                : 'bg-[#FFF9E8] border-[#D4AF37]'
+                              : cardBg
                         }`}
                       >
                         <button
                           type="button"
                           onClick={() => onNavigate(bookMeta.name, chapter, entry.verse)}
-                          className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#D4AF37] hover:underline cursor-pointer"
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-medium hover:underline cursor-pointer ${
+                            activeIsHeritage
+                              ? isNight
+                                ? 'text-[#F3D299]'
+                                : 'text-[#8B5A20]'
+                              : 'text-[#D4AF37]'
+                          }`}
                         >
-                          <BookText className="w-3 h-3 shrink-0" />
+                          {activeIsHeritage ? (
+                            <ScrollText className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <BookText className="w-3 h-3 shrink-0" />
+                          )}
                           {bookMeta.name} {chapter}:{entry.verse}
                           {isFocused && (
                             <span className={`ml-1 text-[10px] uppercase tracking-[0.08em] ${muted}`}>
