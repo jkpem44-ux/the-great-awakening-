@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { ANDROID_APK_DOWNLOAD_URL } from '../data/appAccess';
 import { mirrorSetStorageItem } from './persistentStorage';
 
@@ -42,11 +42,15 @@ export interface AppUpdateInfo {
 
 interface VersionManifest {
   version?: string;
+  versionCode?: number;
   builtAt?: string;
+  apkUpdatedAt?: string;
+  apkSizeBytes?: number;
   bundleHash?: string;
   nativeRequired?: boolean;
   minNativeVersion?: string;
   notes?: string;
+  apkDownloadUrl?: string;
 }
 
 interface GitHubLatestRelease {
@@ -56,7 +60,54 @@ interface GitHubLatestRelease {
   assets?: Array<{
     name?: string;
     browser_download_url?: string;
+    updated_at?: string;
+    size?: number;
   }>;
+}
+
+export interface ApkInstallProgress {
+  phase: 'connecting' | 'downloading' | 'installing' | 'error';
+  percent: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  version?: string;
+  message?: string;
+}
+
+interface AppUpdaterPluginInterface {
+  getInstalledAppInfo(): Promise<{
+    packageName: string;
+    versionName: string;
+    versionCode: number;
+    canInstallPackages: boolean;
+  }>;
+  openInstallUnknownAppsSettings(): Promise<{ opened: boolean }>;
+  fetchJson(opts: { url: string }): Promise<{ status: number; body: string }>;
+  downloadAndInstallApk(opts: {
+    url: string;
+    version?: string;
+  }): Promise<{
+    started: boolean;
+    needsPermission?: boolean;
+    alreadyDownloading?: boolean;
+    installedPromptShown?: boolean;
+    bytes?: number;
+    message?: string;
+  }>;
+  addListener(
+    eventName: 'downloadProgress',
+    listenerFunc: (event: ApkInstallProgress) => void
+  ): Promise<PluginListenerHandle>;
+}
+
+const AppUpdater = registerPlugin<AppUpdaterPluginInterface>('AppUpdater');
+
+function hasNativeAppUpdater(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('AppUpdater');
+  } catch {
+    return false;
+  }
 }
 
 function validateManifestIntegrity(data: unknown): VersionManifest | null {
@@ -67,12 +118,25 @@ function validateManifestIntegrity(data: unknown): VersionManifest | null {
   }
   return {
     version: obj.version.trim().replace(/^v/i, ''),
+    versionCode:
+      typeof obj.versionCode === 'number' && Number.isFinite(obj.versionCode)
+        ? Math.floor(obj.versionCode)
+        : undefined,
     builtAt: typeof obj.builtAt === 'string' ? obj.builtAt : undefined,
+    apkUpdatedAt: typeof obj.apkUpdatedAt === 'string' ? obj.apkUpdatedAt : undefined,
+    apkSizeBytes:
+      typeof obj.apkSizeBytes === 'number' && Number.isFinite(obj.apkSizeBytes)
+        ? obj.apkSizeBytes
+        : undefined,
     bundleHash: typeof obj.bundleHash === 'string' ? obj.bundleHash.slice(0, 64) : undefined,
     nativeRequired: Boolean(obj.nativeRequired),
     minNativeVersion:
       typeof obj.minNativeVersion === 'string' ? obj.minNativeVersion.trim() : undefined,
     notes: typeof obj.notes === 'string' ? obj.notes.slice(0, 280) : undefined,
+    apkDownloadUrl:
+      typeof obj.apkDownloadUrl === 'string' && obj.apkDownloadUrl.startsWith('https://')
+        ? obj.apkDownloadUrl
+        : undefined,
   };
 }
 
@@ -370,6 +434,22 @@ export async function autoCheckAndApplyWebUpdate(): Promise<boolean> {
 }
 
 async function fetchJsonAbortable<T>(url: string, timeoutMs = 6000): Promise<T | null> {
+  // On native Android APK, prefer native HttpURLConnection to bypass WebView CORS
+  // restrictions on GitHub release-assets redirects and cross-origin manifests.
+  if (hasNativeAppUpdater()) {
+    try {
+      const nativeRes = await Promise.race([
+        AppUpdater.fetchJson({ url }),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), timeoutMs + 1500)),
+      ]);
+      if (nativeRes && typeof nativeRes.body === 'string' && nativeRes.body.trim()) {
+        return JSON.parse(nativeRes.body) as T;
+      }
+    } catch {
+      // Fall through to standard WebView fetch below
+    }
+  }
+
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -383,6 +463,84 @@ async function fetchJsonAbortable<T>(url: string, timeoutMs = 6000): Promise<T |
     return null;
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+export async function installNativeApkUpdate(
+  downloadUrl: string,
+  version: string | null | undefined,
+  onProgress?: (progress: ApkInstallProgress) => void
+): Promise<{
+  ok: boolean;
+  needsPermission?: boolean;
+  fallbackToBrowser?: boolean;
+  message: string;
+}> {
+  const safeUrl = (downloadUrl || ANDROID_APK_DOWNLOAD_URL).trim();
+  if (!safeUrl.startsWith('https://')) {
+    return {
+      ok: false,
+      message: 'Update link is invalid. Please try checking for updates again.',
+    };
+  }
+
+  if (!hasNativeAppUpdater()) {
+    return {
+      ok: false,
+      fallbackToBrowser: true,
+      message:
+        'Opening the update download. Tap the downloaded file and choose Install directly over your existing app—do not uninstall first.',
+    };
+  }
+
+  let listener: PluginListenerHandle | null = null;
+  try {
+    if (onProgress) {
+      listener = await AppUpdater.addListener('downloadProgress', (ev) => {
+        onProgress(ev);
+      });
+    }
+    const res = await AppUpdater.downloadAndInstallApk({
+      url: safeUrl,
+      version: version ?? '',
+    });
+    if (res.needsPermission) {
+      return {
+        ok: false,
+        needsPermission: true,
+        message:
+          res.message ||
+          'Allow "Install unknown apps" for GA Fellowship, then return and tap Install Update again.',
+      };
+    }
+    if (res.alreadyDownloading) {
+      return {
+        ok: true,
+        message: res.message || 'Update is already downloading in the background.',
+      };
+    }
+    if (res.started) {
+      return {
+        ok: true,
+        message:
+          'Update ready. Tap Update / Install on the Android screen—your Bibles, notes, and login stay intact.',
+      };
+    }
+    return {
+      ok: false,
+      message: res.message || 'Could not start the in-app update right now.',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Could not download update.';
+    return {
+      ok: false,
+      fallbackToBrowser: true,
+      message: msg,
+    };
+  } finally {
+    if (listener) {
+      await listener.remove().catch(() => undefined);
+    }
   }
 }
 
@@ -476,9 +634,25 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
   }
 
   // -------- Native Capacitor Android APK --------
-  const [liveRaw, ghApkRaw, ghRelease] = await Promise.all([
+  let installedVersion = CURRENT_APP_VERSION;
+  let installedVersionCode = 0;
+  if (hasNativeAppUpdater()) {
+    try {
+      const info = await AppUpdater.getInstalledAppInfo();
+      if (info?.versionName) {
+        installedVersion = info.versionName.trim().replace(/^v/i, '');
+      }
+      if (typeof info?.versionCode === 'number' && Number.isFinite(info.versionCode)) {
+        installedVersionCode = info.versionCode;
+      }
+    } catch {
+      // keep Vite-stamped CURRENT_APP_VERSION
+    }
+  }
+
+  const [ghApkRaw, liveRaw, ghRelease] = await Promise.all([
+    fetchJsonAbortable<unknown>(`${GITHUB_APK_VERSION_URL}?t=${now}`, 7000),
     fetchJsonAbortable<unknown>(`${LIVE_VERSION_URL}?t=${now}`, 6000),
-    fetchJsonAbortable<unknown>(`${GITHUB_APK_VERSION_URL}?t=${now}`, 6000),
     fetchJsonAbortable<GitHubLatestRelease>(GITHUB_LATEST_RELEASE_URL, 6500),
   ]);
 
@@ -496,10 +670,23 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
       .toLowerCase()
       .endsWith('.apk')
   );
-  const resolvedApkUrl = apkAsset?.browser_download_url || ANDROID_APK_DOWNLOAD_URL;
-  const ghPublishedAt = ghApkManifest?.builtAt || ghRelease?.published_at || null;
+  const resolvedApkUrl =
+    ghApkManifest?.apkDownloadUrl || apkAsset?.browser_download_url || ANDROID_APK_DOWNLOAD_URL;
+  // IMPORTANT: softprops/action-gh-release reuses tag "latest", so ghRelease.published_at stays frozen
+  // at the first release date. Prefer apkUpdatedAt or apkAsset.updated_at for accurate build freshness!
+  const ghPublishedAt =
+    ghApkManifest?.apkUpdatedAt ||
+    apkAsset?.updated_at ||
+    ghApkManifest?.builtAt ||
+    ghRelease?.published_at ||
+    null;
 
-  const ghNewerByVersion = Boolean(ghVersion && isVersionNewer(ghVersion, CURRENT_APP_VERSION));
+  const ghNewerByVersionCode = Boolean(
+    installedVersionCode > 0 &&
+      typeof ghApkManifest?.versionCode === 'number' &&
+      ghApkManifest.versionCode > installedVersionCode
+  );
+  const ghNewerByVersion = Boolean(ghVersion && isVersionNewer(ghVersion, installedVersion));
   const currentBuiltMs = CURRENT_BUILT_AT ? Date.parse(CURRENT_BUILT_AT) : 0;
   const ghPublishedMs = ghPublishedAt ? Date.parse(ghPublishedAt) : 0;
   const liveBuiltMs = liveManifest?.builtAt ? Date.parse(liveManifest.builtAt) : 0;
@@ -509,35 +696,39 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
     Number.isFinite(currentBuiltMs) &&
     currentBuiltMs > 0 &&
     ghPublishedMs - currentBuiltMs > 180_000 &&
-    (!ghVersion || ghVersion === CURRENT_APP_VERSION || CURRENT_APP_VERSION === '1.0');
+    (!ghVersion || ghVersion === installedVersion || installedVersion === '1.0');
 
   const manifestNativeNewer = Boolean(
     liveManifest &&
       ((liveManifest.nativeRequired &&
         liveManifest.version &&
-        isVersionNewer(liveManifest.version, CURRENT_APP_VERSION)) ||
+        isVersionNewer(liveManifest.version, installedVersion)) ||
         (liveManifest.minNativeVersion &&
-          isVersionNewer(liveManifest.minNativeVersion, CURRENT_APP_VERSION)))
+          isVersionNewer(liveManifest.minNativeVersion, installedVersion)))
   );
 
-  // Also check if web deploy is newer than APK assets even if release tag matched
+  // Also detect when the deployed web build is noticeably newer than the installed APK
   const webBuildAhead =
     Number.isFinite(liveBuiltMs) &&
     Number.isFinite(currentBuiltMs) &&
     currentBuiltMs > 0 &&
     liveBuiltMs - currentBuiltMs > 300_000 &&
-    ghPublishedMs >= liveBuiltMs - 600_000;
+    (!Number.isFinite(ghPublishedMs) || ghPublishedMs === 0 || ghPublishedMs >= liveBuiltMs - 600_000);
 
   const hasApkUpdate =
-    ghNewerByVersion || ghNewerByTime || manifestNativeNewer || (webBuildAhead && Boolean(ghVersion));
+    ghNewerByVersionCode ||
+    ghNewerByVersion ||
+    ghNewerByTime ||
+    manifestNativeNewer ||
+    webBuildAhead;
 
   const latestVersion =
-    (ghVersion && isVersionNewer(ghVersion, CURRENT_APP_VERSION) ? ghVersion : null) ||
-    (liveManifest?.version && isVersionNewer(liveManifest.version, CURRENT_APP_VERSION)
+    (ghVersion && isVersionNewer(ghVersion, installedVersion) ? ghVersion : null) ||
+    (liveManifest?.version && isVersionNewer(liveManifest.version, installedVersion)
       ? liveManifest.version
       : null) ||
     ghVersion ||
-    CURRENT_APP_VERSION;
+    installedVersion;
 
   if (hasApkUpdate) {
     void import('./fellowshipNotifications')
@@ -549,7 +740,7 @@ export async function checkForApkUpdate(): Promise<AppUpdateInfo> {
 
   return {
     hasUpdate: hasApkUpdate,
-    currentVersion: CURRENT_APP_VERSION,
+    currentVersion: installedVersion,
     latestVersion,
     downloadUrl: hasApkUpdate ? resolvedApkUrl : '',
     publishedAt: ghPublishedAt ?? liveManifest?.builtAt ?? null,

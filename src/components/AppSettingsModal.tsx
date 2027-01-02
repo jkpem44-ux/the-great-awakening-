@@ -27,9 +27,11 @@ import {
   forceApplyWebUpdate,
   getLastGoodVersion,
   getLastLiveSyncTimestamp,
+  installNativeApkUpdate,
   isApkUpdateSupported,
   performSafeBundleRollback,
   subscribeLiveContentRefresh,
+  type ApkInstallProgress,
 } from '../utils/appUpdates';
 import {
   enableAllRemindersWithPermission,
@@ -141,6 +143,8 @@ export function AppSettingsModal({
   const [queueCount, setQueueCount] = useState<number>(() => getSyncQueueCount());
   const [feedback, setFeedback] = useState<string | null>(null);
   const [feedbackTone, setFeedbackTone] = useState<'ok' | 'error'>('ok');
+  const [apkInstalling, setApkInstalling] = useState(false);
+  const [apkProgress, setApkProgress] = useState<ApkInstallProgress | null>(null);
   const deviceInfo = detectDeviceContext();
 
   const refreshBackgroundStatus = async () => {
@@ -1038,18 +1042,62 @@ export function AppSettingsModal({
 
             {updateStatus === 'available' && (
               nativeApk && updateDownloadUrl ? (
-                <a
-                  href={updateDownloadUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  download="GA-Fellowship.apk"
-                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
-                >
-                  <HardDriveDownload className="w-4 h-4" />
-                  <span>
-                    Install Update{latestVersion ? ` (v${latestVersion})` : ''} · No Uninstall Needed
-                  </span>
-                </a>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={apkInstalling}
+                    onClick={async () => {
+                      if (apkInstalling) return;
+                      setApkInstalling(true);
+                      setApkProgress({
+                        phase: 'connecting',
+                        percent: 0,
+                        version: latestVersion ?? '',
+                      });
+                      const res = await installNativeApkUpdate(
+                        updateDownloadUrl,
+                        latestVersion,
+                        (ev) => setApkProgress(ev)
+                      );
+                      setApkInstalling(false);
+                      flashFeedback(res.message, res.ok ? 'ok' : 'error');
+                      if (res.fallbackToBrowser) {
+                        const a = document.createElement('a');
+                        a.href = updateDownloadUrl;
+                        a.target = '_blank';
+                        a.rel = 'noopener noreferrer';
+                        a.download = 'GA-Fellowship.apk';
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                      }
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#1C1917] text-[#EED486] hover:bg-[#322D28] text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-75 tabular-nums"
+                  >
+                    {apkInstalling ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <HardDriveDownload className="w-4 h-4" />
+                    )}
+                    <span>
+                      {apkInstalling
+                        ? apkProgress?.phase === 'installing'
+                          ? 'Opening Android Installer...'
+                          : apkProgress && apkProgress.percent > 0
+                            ? `Downloading Update (${apkProgress.percent}%)`
+                            : 'Preparing Update...'
+                        : `Install Update${latestVersion ? ` (v${latestVersion})` : ''} · No Uninstall Needed`}
+                    </span>
+                  </button>
+                  {apkInstalling && apkProgress && (
+                    <div className="h-1.5 w-full rounded-full bg-[#E4DAC6] overflow-hidden">
+                      <div
+                        className="h-full bg-[#B08A24] transition-all duration-200"
+                        style={{ width: `${Math.max(4, Math.min(100, apkProgress.percent || 0))}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
               ) : (
                 <button
                   type="button"

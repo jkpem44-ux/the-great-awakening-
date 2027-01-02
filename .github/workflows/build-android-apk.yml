@@ -309,13 +309,14 @@ jobs:
                   )
               open(gradle_path, "w", encoding="utf-8").write(txt)
 
-          # Ensure Android 13+ POST_NOTIFICATIONS & DND policy access permissions are present and RECORD_AUDIO is never included
+          # Ensure Android 13+ POST_NOTIFICATIONS, DND policy access & in-place APK update installer permissions are present and RECORD_AUDIO is never included
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           if os.path.exists(manifest_path):
               mtxt = open(manifest_path, "r", encoding="utf-8").read()
               for perm_name in (
                   "android.permission.POST_NOTIFICATIONS",
                   "android.permission.ACCESS_NOTIFICATION_POLICY",
+                  "android.permission.REQUEST_INSTALL_PACKAGES",
               ):
                   if perm_name not in mtxt:
                       mtxt = mtxt.replace(
@@ -323,24 +324,48 @@ jobs:
                           f'    <uses-permission android:name="{perm_name}" />\n\n    <application',
                           1,
                       )
+              if ".updater.fileprovider" not in mtxt:
+                  provider_xml = """        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updater.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/ga_update_file_paths" />
+        </provider>
+    </application>"""
+                  mtxt = re.sub(r"[ \t]*</application>", provider_xml, mtxt, count=1)
               mtxt = re.sub(r'\s*<uses-permission[^>]*RECORD_AUDIO[^>]*/>', "", mtxt)
               open(manifest_path, "w", encoding="utf-8").write(mtxt)
 
-          # Copy & register native DndBypassPlugin so users can opt in to DND/silent-mode priority alerts
-          plugin_src = "android-native/DndBypassPlugin.java"
+          # Write dedicated FileProvider path config for in-place APK update downloads (zero conflict with Capacitor's default file_paths.xml)
+          xml_dir = os.path.join(res_dir, "xml")
+          os.makedirs(xml_dir, exist_ok=True)
+          with open(os.path.join(xml_dir, "ga_update_file_paths.xml"), "w", encoding="utf-8") as xf:
+              xf.write('<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n    <external-files-path name="ga_updates_ext" path="Download/" />\n    <files-path name="ga_updates_int" path="." />\n</paths>\n')
+
+          # Copy & register native plugins (DndBypassPlugin + AppUpdaterPlugin)
           app_java_dir = "android/app/src/main/java/org/greatawakeningfellowship/app"
-          if os.path.exists(plugin_src) and os.path.isdir(app_java_dir):
-              shutil.copy2(plugin_src, os.path.join(app_java_dir, "DndBypassPlugin.java"))
+          if os.path.isdir(app_java_dir):
               main_activity = os.path.join(app_java_dir, "MainActivity.java")
-              if os.path.exists(main_activity):
-                  matxt = open(main_activity, "r", encoding="utf-8").read()
-                  if "registerPlugin(DndBypassPlugin.class)" not in matxt:
-                      matxt = matxt.replace(
-                          "super.onCreate(savedInstanceState);",
-                          "registerPlugin(DndBypassPlugin.class);\n        super.onCreate(savedInstanceState);",
-                          1,
-                      )
-                      open(main_activity, "w", encoding="utf-8").write(matxt)
+              for plugin_file, plugin_cls in (
+                  ("DndBypassPlugin.java", "DndBypassPlugin.class"),
+                  ("AppUpdaterPlugin.java", "AppUpdaterPlugin.class"),
+              ):
+                  plugin_src = os.path.join("android-native", plugin_file)
+                  if os.path.exists(plugin_src):
+                      shutil.copy2(plugin_src, os.path.join(app_java_dir, plugin_file))
+                      if os.path.exists(main_activity):
+                          matxt = open(main_activity, "r", encoding="utf-8").read()
+                          reg_stmt = f"registerPlugin({plugin_cls})"
+                          if reg_stmt not in matxt:
+                              matxt = matxt.replace(
+                                  "super.onCreate(savedInstanceState);",
+                                  f"{reg_stmt};\n        super.onCreate(savedInstanceState);",
+                                  1,
+                              )
+                              open(main_activity, "w", encoding="utf-8").write(matxt)
           PY
 
       - name: Build & sign Release Android APK with permanent keystore
@@ -515,9 +540,31 @@ jobs:
 
       - name: Prepare APK release manifest
         run: |
-          if [ -f "dist/version.json" ]; then
-            cp dist/version.json apk-version.json
-          fi
+          python3 - <<'PY'
+          import datetime, json, os
+
+          data = {}
+          if os.path.exists("dist/version.json"):
+              with open("dist/version.json", "r", encoding="utf-8") as f:
+                  data = json.load(f)
+
+          run_num = int(os.environ.get("GITHUB_RUN_NUMBER", "1"))
+          apk_size = os.path.getsize("GA-Fellowship.apk") if os.path.exists("GA-Fellowship.apk") else 0
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          data["version"] = f"1.{run_num}"
+          data["versionCode"] = run_num
+          data["apkUpdatedAt"] = now_iso
+          data["apkSizeBytes"] = apk_size
+          data["packageName"] = "org.greatawakeningfellowship.app"
+          data["signingMode"] = "release"
+          data["inPlaceUpgradeSafe"] = True
+          data["apkDownloadUrl"] = "https://github.com/jkpem44-ux/the-great-awakening-/releases/latest/download/GA-Fellowship.apk"
+
+          with open("apk-version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          print("Wrote apk-version.json:", json.dumps(data))
+          PY
 
       - name: Publish permanent latest release (for direct website download link)
         uses: softprops/action-gh-release@v2

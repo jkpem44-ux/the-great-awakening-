@@ -20,6 +20,8 @@
   Cache-Control: public, max-age=0, must-revalidate
 
 /version.json
+  Access-Control-Allow-Origin: *
+  Access-Control-Allow-Methods: GET, HEAD, OPTIONS
   Cache-Control: public, max-age=0, must-revalidate
 
 /assets/video/*.mp4
