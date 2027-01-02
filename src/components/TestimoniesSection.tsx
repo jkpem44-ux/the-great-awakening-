@@ -15,6 +15,7 @@ import {
   type TestimonyRecord,
 } from '../lib/testimoniesService';
 import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
+import { useOverlayHistoryStep } from '../utils/backNavigation';
 
 interface TestimoniesSectionProps {
   approvedTestimonies: TestimonyRecord[];
@@ -73,6 +74,8 @@ export function TestimoniesSection({
 
   const activeIndex = openId ? visibleItems.findIndex((t) => t.id === openId) : -1;
   const activeItem = activeIndex >= 0 ? visibleItems[activeIndex] : null;
+
+  useOverlayHistoryStep(Boolean(activeItem));
 
   useEffect(() => {
     if (!activeItem) return;

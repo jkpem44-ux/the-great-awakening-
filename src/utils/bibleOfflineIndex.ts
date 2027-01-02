@@ -262,21 +262,37 @@ export function searchBundledBibleIndex(
   const records = getBundledRecords();
   const scored: Array<{ hit: BibleSearchHit; score: number }> = [];
 
+  const cleanQuery = qLower.replace(/[“”"'?!.,;:()]/g, ' ').replace(/\s+/g, ' ').trim();
+  const phraseRe =
+    cleanQuery.length >= 3 ? new RegExp(`\\b${escapeRe(cleanQuery)}\\b`, 'i') : null;
+
   for (const r of records) {
     let score = 0;
-    if (qLower.length >= 3 && r.lowerText.includes(qLower)) score += 120;
+    let matchedBase = 0;
+    if (phraseRe && phraseRe.test(r.lowerText)) {
+      score += 180;
+    }
     for (const t of baseTerms) {
       if (t.length < 2) continue;
-      if (new RegExp(`\\b${escapeRe(t)}\\b`, 'i').test(r.lowerText)) score += 50;
-      else if (r.lowerText.includes(t)) score += 20;
+      if (new RegExp(`\\b${escapeRe(t)}\\b`, 'i').test(r.lowerText)) {
+        score += 60;
+        matchedBase += 1;
+      } else if (t.length >= 4 && new RegExp(`\\b${escapeRe(t)}[a-z]{0,4}\\b`, 'i').test(r.lowerText)) {
+        score += 34;
+        matchedBase += 1;
+      }
+    }
+    if (baseTerms.length >= 2 && matchedBase === baseTerms.length) {
+      score += 90;
     }
     for (const e of expanded) {
-      if (e.length >= 3 && r.lowerText.includes(e)) score += 14;
+      if (baseTerms.includes(e) || e.length < 3) continue;
+      if (new RegExp(`\\b${escapeRe(e)}\\b`, 'i').test(r.lowerText)) score += 18;
     }
-    if (topicRefs.has(`${r.book} ${r.chapter}:${r.verse}`)) score += 40;
-    if (r.sourceKind === 'daily' || r.sourceKind === 'card') score += 10;
+    if (topicRefs.has(`${r.book} ${r.chapter}:${r.verse}`)) score += 45;
+    if (r.sourceKind === 'daily' || r.sourceKind === 'card') score += 8;
 
-    if (score >= 14) {
+    if (score >= 18) {
       scored.push({
         score,
         hit: {

@@ -26,6 +26,7 @@ import { parseScriptureReference } from '../data/kjvBooks';
 import { fetchBibleChapter, type BibleChapterData } from '../utils/bibleService';
 import { loadBibleLocalUiPrefs } from '../utils/bibleStudyStorage';
 import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
+import { useOverlayHistoryStep } from '../utils/backNavigation';
 import { formatFriendlyFirestoreError } from '../lib/firestoreErrors';
 import { fetchDevotionsAdmin, type DevotionRecord } from '../lib/devotionsService';
 import { cleanBulletLine } from '../utils/parseDevotionText';
@@ -141,6 +142,8 @@ export function DevotionsPage({
     },
     [loadScriptureModal, passageVersionId]
   );
+
+  useOverlayHistoryStep(Boolean(passageRef));
 
   useEffect(() => {
     if (!passageRef) return;

@@ -35,6 +35,7 @@ import {
   makeQuoteId,
   normalizeQuotePhotoOnCanvas,
   permanentlyDeleteQuote,
+  REFERENCE_POSTER_SAMPLES,
   renderTextQuoteCardOnCanvas,
   resetSampleGate,
   restoreQuoteFromTrash,
@@ -52,6 +53,7 @@ import {
 } from '../lib/leaderQuotesService';
 import { getSyncQueueCount, subscribeSyncQueueCount } from '../utils/syncQueue';
 import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
+import { useOverlayHistoryStep } from '../utils/backNavigation';
 
 type StudioTab = 'sample' | 'photo' | 'text' | 'vault';
 type VaultFilter = 'all' | 'admin_only' | 'draft' | 'published' | 'trash';
@@ -104,15 +106,18 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
 
   // Text-to-Card state
   const [cardQuoteText, setCardQuoteText] = useState(
-    'There is something in the Spirit that you will only find when you are alone in quiet places with God.'
+    REFERENCE_POSTER_SAMPLES[0].quoteText
   );
-  const [cardHighlights, setCardHighlights] = useState('Spirit, God');
-  const [cardAuthor, setCardAuthor] = useState('Joel Mugalya');
+  const [cardHighlights, setCardHighlights] = useState(
+    REFERENCE_POSTER_SAMPLES[0].highlightWords
+  );
+  const [cardAuthor, setCardAuthor] = useState(REFERENCE_POSTER_SAMPLES[0].author);
   const [cardRef, setCardRef] = useState('');
-  const [cardTags, setCardTags] = useState('quiet-place, devotion');
+  const [cardTags, setCardTags] = useState('intimacy, devotion');
   const [cardAspect, setCardAspect] = useState<QuoteAspectRatio>('2:3');
   const [cardPreviewUrl, setCardPreviewUrl] = useState<string>('');
   const [cardBlob, setCardBlob] = useState<Blob | null>(null);
+  const [cardFitMeta, setCardFitMeta] = useState<{ fontSize?: number; lines?: number } | null>(null);
 
   // Vault & Trash state
   const [vaultFilter, setVaultFilter] = useState<VaultFilter>('all');
@@ -144,6 +149,8 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
       unsubQueue();
     };
   }, []);
+
+  useOverlayHistoryStep(open);
 
   useEffect(() => {
     if (!open) return;
@@ -237,6 +244,7 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
           setCardPreviewUrl(res.dataUrl);
           setCardBlob(res.blob);
           setDetectedKeywords(res.detectedHighlights);
+          setCardFitMeta({ fontSize: res.appliedFontSize, lines: res.lineCount });
         })
         .catch(() => {
           // non-fatal
@@ -721,6 +729,43 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
                     </figcaption>
                   </figure>
                 </div>
+
+                {/* All 5 Reference Posters Strip (Direct Replica Benchmark) */}
+                <div className="pt-3 border-t border-[#EAE2D3] space-y-2.5">
+                  <p className="text-[11px] font-medium text-[#575049]">
+                    Reference Posters Used for Direct Replica Matching ({REFERENCE_POSTER_SAMPLES.length})
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    {REFERENCE_POSTER_SAMPLES.map((sample) => (
+                      <div
+                        key={sample.id}
+                        className="rounded-xl border border-[#DFD6C5] bg-[#FAF8F3] p-1.5 flex flex-col gap-1.5"
+                      >
+                        <div className="rounded-lg overflow-hidden bg-[#070705] aspect-[2/3]">
+                          <img
+                            src={sample.imagePath}
+                            alt={`${sample.label} reference quote poster`}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCardQuoteText(sample.quoteText);
+                            setCardHighlights(sample.highlightWords);
+                            setCardAuthor(sample.author);
+                            setCardAspect('2:3');
+                            setTab('text');
+                            flash(`Loaded ${sample.label} into Auto-Designer to compare replica.`);
+                          }}
+                          className="w-full min-h-[28px] px-1.5 rounded-lg bg-[#1C1917] text-[#EED486] hover:bg-[#322C25] text-[10px] font-medium cursor-pointer"
+                        >
+                          {sample.label} · Test
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
 
               {/* 2. Logo / Watermark Preservation Check */}
@@ -1089,6 +1134,9 @@ export function QuotesStudioModal({ open, onClose, adminEmail }: QuotesStudioMod
               <div className="lg:col-span-7 rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] p-4 flex flex-col items-center justify-center gap-2">
                 <p className="text-[11px] font-medium text-[#7F5E10] text-center">
                   Live {ASPECT_RATIO_DIMENSIONS[cardAspect].label} Preview ({ASPECT_RATIO_DIMENSIONS[cardAspect].useCase})
+                  {cardFitMeta?.fontSize && cardFitMeta?.lines
+                    ? ` · Auto-fit ${cardFitMeta.fontSize}px / ${cardFitMeta.lines} lines`
+                    : ''}
                 </p>
                 <div className="rounded-xl overflow-hidden border border-[#D4AF37]/60 bg-[#070705] w-full max-w-[380px] max-h-[62dvh] sm:max-h-[520px] flex items-center justify-center shadow-lg">
                   {cardPreviewUrl ? (

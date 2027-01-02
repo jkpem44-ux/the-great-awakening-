@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
+import { useOverlayHistoryStep } from '../../utils/backNavigation';
 import {
+  ArrowLeftRight,
   BookOpen,
   BookText,
   Check,
@@ -8,22 +10,41 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  Download,
   Loader2,
   NotebookPen,
+  RotateCcw,
+  Search,
+  Square,
   X,
 } from 'lucide-react';
 import {
   STUDY_COMMENTARIES,
+  getCommentaryScopeLabel,
   getStudyCommentary,
+  isCommentaryApplicableToBook,
   type BibleVersionConfig,
 } from '../../data/bibleVersions';
 import type { KjvBookMeta } from '../../data/kjvBooks';
 import {
+  fetchVerseCommentaryExact,
   selectDiverseRelatedRefs,
+  studyEntryCoversVerse,
   type BibleChapterData,
   type CrossReferenceItem,
   type StudyNoteEntry,
 } from '../../utils/bibleService';
+import {
+  getCanonicalOfflineKey,
+  getCommentarySavedCount,
+  isCommentaryFullySaved,
+  startCommentaryDownload,
+  startDownloadAllCommentaries,
+  stopAllCommentaryDownloads,
+  stopCommentaryDownload,
+  subscribeCommentaryDownloads,
+  type CommentaryDownloadSnapshot,
+} from '../../utils/commentaryDownloadManager';
 import {
   makeVerseKey,
   type BibleFontSize,
@@ -55,6 +76,8 @@ interface BibleStandaloneStudySectionProps {
   onOpenBooks: () => void;
   onOpenInBible: (verse?: number) => void;
   onNavigateVerse?: (book: string, chapter: number, verse?: number) => void;
+  onOpenAllCommentaries?: (verses?: number[]) => void;
+  onCompareVerse?: (verse: number) => void;
 }
 
 export function BibleStandaloneStudySection({
@@ -80,20 +103,118 @@ export function BibleStandaloneStudySection({
   onOpenBooks,
   onOpenInBible,
   onNavigateVerse,
+  onOpenAllCommentaries,
+  onCompareVerse,
 }: BibleStandaloneStudySectionProps) {
   const [editionModalOpen, setEditionModalOpen] = useState(false);
+  const [pickerTargetVerse, setPickerTargetVerse] = useState<number | null>(null);
+  const [editionSearch, setEditionSearch] = useState('');
   const [selectedVerseFilter, setSelectedVerseFilter] = useState<number | null>(null);
   const [expandedRelatedVerses, setExpandedRelatedVerses] = useState<Record<number, boolean>>({});
+  const [cSnap, setCSnap] = useState<CommentaryDownloadSnapshot>({
+    activeCommentaryIds: [],
+    progressByCommentary: {},
+    savedChaptersByCommentary: {},
+    completedCommentaryIds: [],
+    catenaSavedVerses: 0,
+    queueingAll: false,
+  });
+
+  useEffect(() => subscribeCommentaryDownloads(setCSnap), []);
+  const [verseCommentaryOverrides, setVerseCommentaryOverrides] = useState<
+    Record<
+      number,
+      {
+        commentaryId: string;
+        loading: boolean;
+        status: 'has-notes' | 'empty' | 'offline-miss';
+        entries: StudyNoteEntry[];
+      }
+    >
+  >({});
+
+  // Clear per-verse overrides whenever the reader moves to another book/chapter
+  useEffect(() => {
+    setVerseCommentaryOverrides({});
+    setPickerTargetVerse(null);
+    setSelectedVerseFilter(null);
+  }, [bookMeta.name, chapter]);
+
+  const openChapterEditionPicker = () => {
+    setPickerTargetVerse(null);
+    setEditionSearch('');
+    setEditionModalOpen(true);
+  };
+
+  const openVerseEditionPicker = (verseNum: number) => {
+    setPickerTargetVerse(verseNum);
+    setEditionSearch('');
+    setEditionModalOpen(true);
+  };
+
+  const handleSelectVerseCommentary = (verseNum: number, commentaryIdToLoad: string) => {
+    if (commentaryIdToLoad === commentaryId) {
+      setVerseCommentaryOverrides((prev) => {
+        if (!prev[verseNum]) return prev;
+        const next = { ...prev };
+        delete next[verseNum];
+        return next;
+      });
+      return;
+    }
+
+    setVerseCommentaryOverrides((prev) => ({
+      ...prev,
+      [verseNum]: {
+        commentaryId: commentaryIdToLoad,
+        loading: true,
+        status: 'empty',
+        entries: [],
+      },
+    }));
+
+    const reqBook = bookMeta.name;
+    const reqChapter = chapter;
+    void fetchVerseCommentaryExact(commentaryIdToLoad, reqBook, reqChapter, [verseNum]).then(
+      (res) => {
+        const matching = res.entries.filter((entry) => studyEntryCoversVerse(entry, verseNum));
+        setVerseCommentaryOverrides((prev) => {
+          const current = prev[verseNum];
+          if (!current || current.commentaryId !== commentaryIdToLoad) return prev;
+          return {
+            ...prev,
+            [verseNum]: {
+              commentaryId: commentaryIdToLoad,
+              loading: false,
+              status:
+                matching.length > 0
+                  ? 'has-notes'
+                  : res.status === 'offline-miss'
+                  ? 'offline-miss'
+                  : 'empty',
+              entries: matching,
+            },
+          };
+        });
+      }
+    );
+  };
+
+  useOverlayHistoryStep(editionModalOpen);
 
   useEffect(() => {
     if (!editionModalOpen) return;
     const releaseLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setEditionModalOpen(false);
+      if (e.key === 'Escape') {
+        setEditionModalOpen(false);
+        setPickerTargetVerse(null);
+      }
     };
     const onBackOverlay = (e: Event) => {
       e.preventDefault();
       setEditionModalOpen(false);
+      setPickerTargetVerse(null);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('ga-close-top-overlay', onBackOverlay);
@@ -105,6 +226,26 @@ export function BibleStandaloneStudySection({
   }, [editionModalOpen]);
 
   const activeCommentary = getStudyCommentary(commentaryId);
+
+  const filteredEditions = useMemo(() => {
+    const q = editionSearch.trim().toLowerCase();
+    const matches = STUDY_COMMENTARIES.filter((c) => {
+      if (!q) return true;
+      const scopeLabel = getCommentaryScopeLabel(c.scope).toLowerCase();
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.shortName.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        scopeLabel.includes(q)
+      );
+    });
+    // Sort applicable editions for this book first so the user finds working commentaries right away
+    return [...matches].sort((a, b) => {
+      const aApp = isCommentaryApplicableToBook(a, bookMeta.num) ? 0 : 1;
+      const bApp = isCommentaryApplicableToBook(b, bookMeta.num) ? 0 : 1;
+      return aApp - bApp;
+    });
+  }, [editionSearch, bookMeta.num]);
 
   const verseTextMap = useMemo(() => {
     const map = new Map<number, string>();
@@ -177,7 +318,7 @@ export function BibleStandaloneStudySection({
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
           <button
             type="button"
-            onClick={() => setEditionModalOpen(true)}
+            onClick={openChapterEditionPicker}
             className={`inline-flex items-center gap-2 px-4 py-2 text-xs border transition-colors cursor-pointer touch-manipulation ${
               isNight
                 ? 'bg-[#19150E] border-[#D4AF37]/55 text-[#EED486] hover:border-[#D4AF37]'
@@ -188,6 +329,31 @@ export function BibleStandaloneStudySection({
             <span className="font-medium">{activeCommentary.name}</span>
             <ChevronDown className="w-3.5 h-3.5 opacity-70" />
           </button>
+
+          {onOpenAllCommentaries && (
+            <button
+              type="button"
+              onClick={() => {
+                const target =
+                  selectedVerseFilter !== null
+                    ? [selectedVerseFilter]
+                    : verseNumbers.length > 0
+                    ? [verseNumbers[0]]
+                    : chapterData?.verses?.[0]
+                    ? [chapterData.verses[0].verse]
+                    : [1];
+                onOpenAllCommentaries(target);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs border transition-colors cursor-pointer touch-manipulation ${
+                isNight
+                  ? 'bg-[#19150E] border-[#D4AF37]/45 text-[#EED486] hover:border-[#D4AF37]'
+                  : 'bg-[#FAF8F3] border-[#D4AF37]/55 text-[#7F5E10] hover:border-[#7F5E10]'
+              }`}
+            >
+              <BookText className="w-3.5 h-3.5" />
+              All Commentaries
+            </button>
+          )}
 
           <button
             type="button"
@@ -284,11 +450,24 @@ export function BibleStandaloneStudySection({
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={() => setEditionModalOpen(true)}
+              onClick={openChapterEditionPicker}
               className="px-5 py-2 text-xs uppercase tracking-[0.08em] bg-[#D4AF37] text-[#0A0907] font-medium cursor-pointer"
             >
               Choose Another Study Bible
             </button>
+            {onOpenAllCommentaries && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenAllCommentaries(
+                    chapterData?.verses?.[0] ? [chapterData.verses[0].verse] : [1]
+                  )
+                }
+                className={`px-4 py-2 text-xs border cursor-pointer ${surface} hover:border-[#D4AF37]`}
+              >
+                Check All Commentaries
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onOpenInBible()}
@@ -327,7 +506,27 @@ export function BibleStandaloneStudySection({
                       </span>
                     )}
                   </div>
-                  <div className="inline-flex items-center gap-3">
+                  <div className="inline-flex flex-wrap items-center gap-3">
+                    {onCompareVerse && (
+                      <button
+                        type="button"
+                        onClick={() => onCompareVerse(block.verse)}
+                        className={`inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.06em] cursor-pointer ${muted} hover:text-[#B08A24]`}
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5" />
+                        Compare
+                      </button>
+                    )}
+                    {onOpenAllCommentaries && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAllCommentaries([block.verse])}
+                        className={`inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.06em] cursor-pointer ${muted} hover:text-[#B08A24]`}
+                      >
+                        <BookText className="w-3.5 h-3.5" />
+                        All
+                      </button>
+                    )}
                     {verseRelatedRaw.length > 0 && (
                       <button
                         type="button"
@@ -389,19 +588,119 @@ export function BibleStandaloneStudySection({
                   </div>
                 )}
 
-                {/* Study Bible commentary text */}
-                {block.studyTexts.map((txt, idx) => (
-                  <div key={idx} className="space-y-1">
-                    {idx === 0 && (
-                      <p className={`text-[10px] uppercase tracking-[0.12em] ${muted}`}>
-                        {activeCommentary.name}
-                      </p>
-                    )}
-                    <p className="text-sm sm:text-[15px] leading-[1.78] whitespace-pre-line">
-                      {txt}
-                    </p>
-                  </div>
-                ))}
+                {/* Study Bible commentary text (with per-verse commentary switcher) */}
+                {(() => {
+                  const override = verseCommentaryOverrides[block.verse];
+                  const cardMeta = override
+                    ? getStudyCommentary(override.commentaryId)
+                    : activeCommentary;
+                  const isOverridden = Boolean(override);
+
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className={`text-[10px] uppercase tracking-[0.12em] ${muted}`}>
+                            {cardMeta.name}
+                          </p>
+                          {isOverridden && (
+                            <span className="text-[10px] uppercase tracking-[0.08em] px-1.5 py-0.5 border border-[#D4AF37]/50 text-[#B08A24]">
+                              This verse
+                            </span>
+                          )}
+                        </div>
+                        <div className="inline-flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openVerseEditionPicker(block.verse)}
+                            className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.08em] font-medium text-[#B08A24] hover:underline cursor-pointer touch-manipulation"
+                          >
+                            Switch Commentary
+                            <ChevronDown className="w-3 h-3" />
+                          </button>
+                          {isOverridden && (
+                            <button
+                              type="button"
+                              onClick={() => handleSelectVerseCommentary(block.verse, commentaryId)}
+                              className={`inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.08em] hover:text-[#D4AF37] cursor-pointer touch-manipulation ${muted}`}
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {override ? (
+                        override.loading ? (
+                          <div className={`py-3 flex items-center gap-2 text-xs ${muted}`}>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                            <span>
+                              Loading {cardMeta.shortName} note for {bookMeta.name} {chapter}:
+                              {block.verse}...
+                            </span>
+                          </div>
+                        ) : override.entries.length > 0 ? (
+                          <div className="space-y-2.5">
+                            {override.entries.map((entry, idx) => {
+                              const rangeLabel =
+                                entry.coveredVerses && entry.coveredVerses.length > 1
+                                  ? `Verses ${entry.coveredVerses[0]}–${entry.coveredVerses[entry.coveredVerses.length - 1]}`
+                                  : null;
+                              return (
+                                <div key={`${cardMeta.id}-${entry.verse}-${idx}`} className="space-y-1">
+                                  {rangeLabel && (
+                                    <p className="text-[10px] uppercase tracking-[0.1em] text-[#B08A24]">
+                                      {rangeLabel}
+                                    </p>
+                                  )}
+                                  <p className="text-sm sm:text-[15px] leading-[1.78] whitespace-pre-line">
+                                    {entry.text}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className={`py-2.5 px-3 border text-xs space-y-1.5 ${quoteSurface}`}>
+                            <p className={muted}>
+                              {override.status === 'offline-miss'
+                                ? `${cardMeta.shortName} isn't available offline for ${bookMeta.name} ${chapter}:${block.verse}.`
+                                : `No ${cardMeta.shortName} note specifically for ${bookMeta.name} ${chapter}:${block.verse}.`}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => openVerseEditionPicker(block.verse)}
+                                className="font-medium text-[#B08A24] hover:underline cursor-pointer"
+                              >
+                                Try another commentary
+                              </button>
+                              {onOpenAllCommentaries && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenAllCommentaries([block.verse])}
+                                  className="font-medium text-[#B08A24] hover:underline cursor-pointer"
+                                >
+                                  Check all commentaries →
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      ) : (
+                        block.studyTexts.map((txt, idx) => (
+                          <p
+                            key={idx}
+                            className="text-sm sm:text-[15px] leading-[1.78] whitespace-pre-line"
+                          >
+                            {txt}
+                          </p>
+                        ))
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Expandable Related Scriptures for deeper cross-study */}
                 {isRelExpanded && verseRelatedRaw.length > 0 && (
@@ -487,59 +786,202 @@ export function BibleStandaloneStudySection({
         </button>
       </nav>
 
-      {/* Study Bible Edition Picker Modal (mirrors Bible Translations modal!) */}
+      {/* Searchable Study Bible Edition Picker Modal (Chapter Default or Single-Verse Switch) */}
       {editionModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Choose Study Bible edition"
+          aria-label={
+            pickerTargetVerse !== null
+              ? `Switch commentary for ${bookMeta.name} ${chapter}:${pickerTargetVerse}`
+              : 'Choose Study Bible edition'
+          }
           className="fixed inset-0 z-50 bg-[#050504]/85 backdrop-blur-xs flex items-center justify-center p-4"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setEditionModalOpen(false);
+            if (e.target === e.currentTarget) {
+              setEditionModalOpen(false);
+              setPickerTargetVerse(null);
+            }
           }}
         >
           <div className="w-full max-w-lg max-h-[85dvh] flex flex-col bg-[#FAF8F3] text-[#1C1917] border border-[#D4AF37]/50">
             <div className="bg-[#070705] text-[#FAF5E9] px-5 py-4 flex items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-sm tracking-[0.12em] uppercase text-[#EED486]">
-                  Study Bible Editions ({STUDY_COMMENTARIES.length})
+              <div className="min-w-0">
+                <h2 className="font-display text-sm tracking-[0.12em] uppercase text-[#EED486] truncate">
+                  {pickerTargetVerse !== null
+                    ? `Commentary for ${bookMeta.name} ${chapter}:${pickerTargetVerse}`
+                    : `Study Bible Editions (${STUDY_COMMENTARIES.length})`}
                 </h2>
                 <p className="text-[11px] text-[#A99F8D]">
-                  Applies to Study page, inline verse notes &amp; side panel
+                  {pickerTargetVerse !== null
+                    ? 'Switches only this verse without changing the rest of the chapter'
+                    : 'Applies to Study page, inline verse notes & side panel'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setEditionModalOpen(false)}
+                onClick={() => {
+                  setEditionModalOpen(false);
+                  setPickerTargetVerse(null);
+                }}
                 aria-label="Close Study Bible editions"
-                className="text-[#CFC7B6] hover:text-white cursor-pointer"
+                className="text-[#CFC7B6] hover:text-white cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-[#E4DDD0]">
-              {STUDY_COMMENTARIES.map((c) => {
-                const active = c.id === activeCommentary.id;
-                return (
+
+            {/* Live commentary search bar */}
+            <div className="px-4 py-3 border-b border-[#E4DDD0] bg-[#FAF8F3]">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#6B6257] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={editionSearch}
+                  onChange={(e) => setEditionSearch(e.target.value)}
+                  placeholder="Search commentary by name, author, or topic..."
+                  autoFocus
+                  className="w-full pl-9 pr-8 py-2 text-xs bg-white text-[#1C1917] border border-[#D9D1C2] focus:outline-none focus:border-[#D4AF37]"
+                />
+                {editionSearch && (
                   <button
-                    key={c.id}
                     type="button"
-                    onClick={() => {
-                      onCommentaryChange(c.id);
-                      setEditionModalOpen(false);
-                    }}
-                    className={`w-full text-left px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer touch-manipulation ${
-                      active ? 'bg-[#F3EFE6]' : 'bg-white hover:bg-[#FAF8F3]'
-                    }`}
+                    onClick={() => setEditionSearch('')}
+                    aria-label="Clear commentary search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B6257] hover:text-[#1C1917] cursor-pointer"
                   >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-[#1C1917]">{c.name}</p>
-                      <p className="mt-0.5 text-xs text-[#6B6257]">{c.description}</p>
-                    </div>
-                    {active && <Check className="w-4 h-4 text-[#7F5E10] shrink-0" />}
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                );
-              })}
+                )}
+              </div>
+              <div className="mt-1.5 flex items-center justify-between gap-2">
+                <p className="text-[10px] uppercase tracking-[0.1em] text-[#6B6257]">
+                  Showing {filteredEditions.length} of {STUDY_COMMENTARIES.length} commentaries
+                </p>
+                {cSnap.queueingAll || cSnap.activeCommentaryIds.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => stopAllCommentaryDownloads()}
+                    className="text-[10px] uppercase tracking-[0.08em] font-medium text-[#7F5E10] hover:underline cursor-pointer"
+                  >
+                    Pause All ({cSnap.activeCommentaryIds.length})
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void startDownloadAllCommentaries()}
+                    className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.08em] font-medium text-[#7F5E10] hover:underline cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    Save All Offline
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-[#E4DDD0]">
+              {filteredEditions.length === 0 ? (
+                <div className="px-5 py-10 text-center space-y-2">
+                  <p className="text-xs text-[#6B6257]">
+                    No commentary matched “{editionSearch.trim()}”.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setEditionSearch('')}
+                    className="text-xs font-medium text-[#7F5E10] hover:underline cursor-pointer"
+                  >
+                    Show all {STUDY_COMMENTARIES.length} commentaries
+                  </button>
+                </div>
+              ) : (
+                filteredEditions.map((c) => {
+                  const targetActiveId =
+                    pickerTargetVerse !== null
+                      ? verseCommentaryOverrides[pickerTargetVerse]?.commentaryId ??
+                        activeCommentary.id
+                      : activeCommentary.id;
+                  const active = c.id === targetActiveId;
+                  const applicable = isCommentaryApplicableToBook(c, bookMeta.num);
+                  const offlineKey = getCanonicalOfflineKey(c.id);
+                  const isSaved = isCommentaryFullySaved(cSnap, c.id);
+                  const isDownloading = cSnap.activeCommentaryIds.includes(offlineKey);
+                  const savedCount = getCommentarySavedCount(cSnap, c.id);
+                  const prog = cSnap.progressByCommentary[offlineKey];
+                  const activePct =
+                    isDownloading && prog && prog.total > 0
+                      ? Math.min(100, Math.round((prog.completed / prog.total) * 100))
+                      : 0;
+                  return (
+                    <div
+                      key={c.id}
+                      className={`px-4 py-3 flex items-center justify-between gap-2.5 transition-colors ${
+                        active ? 'bg-[#F3EFE6]' : 'bg-white hover:bg-[#FAF8F3]'
+                      } ${!applicable ? 'opacity-65' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (pickerTargetVerse !== null) {
+                            handleSelectVerseCommentary(pickerTargetVerse, c.id);
+                          } else {
+                            onCommentaryChange(c.id);
+                          }
+                          setEditionModalOpen(false);
+                          setPickerTargetVerse(null);
+                        }}
+                        className="flex-1 min-w-0 text-left cursor-pointer touch-manipulation"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-sm font-medium text-[#1C1917]">{c.name}</p>
+                          <span className="text-[10px] uppercase tracking-[0.08em] px-1.5 py-0.5 border border-[#DFD7C8] text-[#6B6257]">
+                            {getCommentaryScopeLabel(c.scope)}
+                          </span>
+                          {!applicable && (
+                            <span className="text-[10px] text-[#9A4A2E]">
+                              Not in {bookMeta.name}
+                            </span>
+                          )}
+                          {active && <Check className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />}
+                        </div>
+                        <p className="mt-0.5 text-xs text-[#6B6257]">{c.description}</p>
+                      </button>
+
+                      {isSaved ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-1 text-[10px] uppercase tracking-[0.06em] font-medium bg-[#2E6B47]/15 text-[#2E6B47] shrink-0">
+                          <Check className="w-3 h-3" />
+                          Saved
+                        </span>
+                      ) : isDownloading ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            stopCommentaryDownload(offlineKey);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium border border-[#D4AF37] bg-[#D4AF37]/15 text-[#7F5E10] tabular-nums shrink-0 cursor-pointer"
+                        >
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>{activePct}%</span>
+                          <Square className="w-2.5 h-2.5 fill-current" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void startCommentaryDownload(offlineKey);
+                          }}
+                          aria-label={`Download ${c.name} offline`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-medium bg-[#D4AF37] text-[#0A0907] hover:bg-[#EED486] transition-colors shrink-0 cursor-pointer touch-manipulation"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>{savedCount > 0 ? 'Resume' : 'Save'}</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

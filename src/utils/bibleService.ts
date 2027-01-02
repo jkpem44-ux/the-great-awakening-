@@ -1,4 +1,11 @@
-import { getBibleVersion, getStudyCommentary, type BibleVersionConfig } from '../data/bibleVersions';
+import {
+  getBibleVersion,
+  getStudyCommentary,
+  isCommentaryApplicableToBook,
+  STUDY_COMMENTARIES,
+  type BibleVersionConfig,
+  type StudyCommentaryConfig,
+} from '../data/bibleVersions';
 import {
   buildKjvBookUrl,
   getBookByNum,
@@ -16,13 +23,17 @@ import {
   findAnyCachedCommentaryForChapter,
   getCachedKeysForVersion,
   getExpectedVersionChapters,
+  getOfflineCommentarySummary,
   getOfflineLibraryStats,
   idbPutChapterBatch,
+  idbPutCommentaryBatch,
   notifyOfflineLibraryUpdated,
   openBibleIdb,
+  readIdbCatenaVerse,
   readIdbCommentary,
   readIdbCrossRefs,
   TOTAL_CANONICAL_CHAPTERS,
+  writeIdbCatenaVerse,
   writeIdbCommentary,
   writeIdbCrossRefs,
   type OfflineDownloadProgress,
@@ -318,8 +329,20 @@ function stripScriptureMarkup(raw: string): string {
     .trim();
 }
 
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+  externalSignal?: AbortSignal
+): Promise<T> {
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
@@ -332,6 +355,9 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = REQUEST_TIMEOUT_
     return (await res.json()) as T;
   } finally {
     window.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -662,18 +688,30 @@ const STOP_WORDS = new Set([
 
 const SEARCH_PAGE_SIZE = 100;
 
-export function extractHighlightTerms(raw: string): string[] {
-  const words = raw
+function normalizeSearchText(raw: string): string {
+  return raw
     .toLowerCase()
-    .replace(/['’]/g, '')
+    .replace(/['’‘`]/g, '')
     .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
-  return Array.from(new Set(words)).slice(0, 6);
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractHighlightTerms(raw: string): string[] {
+  const cleaned = normalizeSearchText(raw);
+  if (!cleaned) return [];
+  const rawTokens = cleaned.split(/\s+/).filter(Boolean);
+  const filtered = rawTokens.filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
+  if (filtered.length > 0) {
+    return Array.from(new Set(filtered)).slice(0, 7);
+  }
+  // If user typed a single short non-stopword (e.g. "ox" or "no"), keep it
+  const fallback = rawTokens.filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+  return Array.from(new Set(fallback.length > 0 ? fallback : rawTokens)).slice(0, 5);
 }
 
 function simplifyQueryToKeywords(raw: string): string {
-  return extractHighlightTerms(raw).slice(0, 4).join(' ');
+  return extractHighlightTerms(raw).slice(0, 5).join(' ');
 }
 
 function resolveSearchTranslationCode(versionId: string): string {
@@ -685,15 +723,44 @@ function resolveSearchTranslationCode(versionId: string): string {
   return 'KJV';
 }
 
+function lightSearchStem(word: string): string {
+  const w = word.toLowerCase();
+  if (w.length <= 4) return w;
+  if (w.endsWith('ness')) return w.slice(0, -4);
+  if (w.endsWith('ment')) return w.slice(0, -4);
+  if (w.endsWith('tion')) return w.slice(0, -3);
+  if (w.endsWith('ing') && w.length >= 6) return w.slice(0, -3);
+  if (w.endsWith('ied')) return `${w.slice(0, -3)}y`;
+  if (w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+  if (w.endsWith('ers')) return w.slice(0, -3);
+  if (w.endsWith('ed') && w.length >= 5) return w.slice(0, -2);
+  if (w.endsWith('es') && w.length >= 5) return w.slice(0, -2);
+  if (w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+  return w;
+}
+
+function isPureReferenceQuery(
+  raw: string,
+  parsedRef: { book: string; chapter: number; verse?: number; endVerse?: number } | null
+): boolean {
+  if (!parsedRef) return false;
+  const trimmed = raw.trim();
+  // Pure scripture reference: e.g. "John 3:16", "1 Cor 13:4-8", "Ps 23"
+  return /^[1-3]?\s*[a-zA-Z][a-zA-Z.\s]{1,22}\s+\d{1,3}(?::\d{1,3}(?:\s*[-–—]\s*\d{1,3})?)?$/.test(
+    trimmed
+  );
+}
+
 async function fetchBollsSearchPage(
   code: string,
   queryText: string,
   page = 1,
-  limit = SEARCH_PAGE_SIZE
+  limit = SEARCH_PAGE_SIZE,
+  matchWhole = true
 ): Promise<{ hits: BibleSearchHit[]; total: number }> {
   const url = `https://bolls.life/v2/find/${encodeURIComponent(code)}?search=${encodeURIComponent(
     queryText
-  )}&limit=${limit}&page=${page}&match_case=false&match_whole=false`;
+  )}&limit=${limit}&page=${page}&match_case=false&match_whole=${matchWhole ? 'true' : 'false'}`;
   const data = await fetchJsonWithTimeout<BollsSearchResponse>(url, 9500);
   const hits: BibleSearchHit[] = [];
   const seen = new Set<string>();
@@ -724,70 +791,163 @@ function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function computeOrderedSpanBonus(tokens: string[], verseTokens: string[]): number {
+  if (tokens.length < 2 || verseTokens.length < 2) return 0;
+  let searchFrom = 0;
+  let firstIdx = -1;
+  let lastIdx = -1;
+  let foundAllInOrder = true;
+  for (const t of tokens) {
+    const stem = lightSearchStem(t);
+    let hitIdx = -1;
+    for (let i = searchFrom; i < verseTokens.length; i += 1) {
+      const vt = verseTokens[i];
+      if (vt === t || (stem.length >= 4 && vt.startsWith(stem))) {
+        hitIdx = i;
+        break;
+      }
+    }
+    if (hitIdx === -1) {
+      foundAllInOrder = false;
+      break;
+    }
+    if (firstIdx === -1) firstIdx = hitIdx;
+    lastIdx = hitIdx;
+    searchFrom = hitIdx + 1;
+  }
+  if (!foundAllInOrder || firstIdx === -1 || lastIdx === -1) return 0;
+  const span = lastIdx - firstIdx + 1;
+  if (span <= tokens.length + 1) return 150;
+  if (span <= tokens.length + 4) return 95;
+  if (span <= tokens.length + 10) return 50;
+  return 25;
+}
+
+function scoreHitPrecision(
+  hit: BibleSearchHit,
+  normalizedPhrase: string,
+  baseTerms: string[],
+  expandedSet: Set<string>,
+  topicRefs: Set<string>
+): { score: number; matchedBaseCount: number; hasStrongMatch: boolean } {
+  const normText = normalizeSearchText(hit.text);
+  const verseTokens = normText.split(' ').filter(Boolean);
+  const verseTokenSet = new Set(verseTokens);
+
+  let score = 0;
+  let matchedBaseCount = 0;
+  let hasExactPhrase = false;
+
+  // 1. Exact whole-phrase match (highest precision tier)
+  if (normalizedPhrase.length >= 3) {
+    const phraseRegex = new RegExp(`\\b${escapeRegex(normalizedPhrase)}\\b`, 'i');
+    if (phraseRegex.test(normText)) {
+      score += 500;
+      hasExactPhrase = true;
+    } else if (baseTerms.length >= 2) {
+      // Ordered proximity match across all non-stopword content terms
+      const spanBonus = computeOrderedSpanBonus(baseTerms, verseTokens);
+      if (spanBonus > 0) {
+        score += 180 + spanBonus;
+      }
+    }
+  }
+
+  // 2. Per-term whole-word & morphological stem scoring (eliminates "sin" matching "since")
+  for (const term of baseTerms) {
+    if (verseTokenSet.has(term)) {
+      score += 68;
+      matchedBaseCount += 1;
+      // Slight bonus for multiple exact occurrences of a single searched word
+      let count = 0;
+      for (const vt of verseTokens) {
+        if (vt === term) count += 1;
+      }
+      if (count > 1) score += Math.min(24, (count - 1) * 10);
+      continue;
+    }
+    const stem = lightSearchStem(term);
+    if (stem.length >= 4) {
+      const stemRegex = new RegExp(`\\b${escapeRegex(stem)}[a-z]{0,5}\\b`, 'i');
+      if (stemRegex.test(normText)) {
+        score += 40;
+        matchedBaseCount += 1;
+      }
+    }
+  }
+
+  // 3. Full keyword coverage boost — verses containing ALL searched words always lead
+  if (baseTerms.length >= 2) {
+    if (matchedBaseCount === baseTerms.length) {
+      score += 160;
+    } else if (matchedBaseCount > 0) {
+      score += Math.round((matchedBaseCount / baseTerms.length) * 55);
+    }
+  }
+
+  // 4. Careful synonym credit (only from curated spiritual synonym table, whole-word only)
+  let synHits = 0;
+  if (matchedBaseCount < baseTerms.length || score === 0) {
+    for (const syn of expandedSet) {
+      if (baseTerms.includes(syn)) continue;
+      if (syn.includes(' ')) {
+        if (new RegExp(`\\b${escapeRegex(syn)}\\b`, 'i').test(normText)) {
+          score += 24;
+          synHits += 1;
+        }
+      } else if (verseTokenSet.has(syn)) {
+        score += 20;
+        synHits += 1;
+      }
+      if (synHits >= 3) break;
+    }
+  }
+
+  // 5. Curated fellowship topic passage boost
+  const isTopicAnchor = topicRefs.has(hit.ref);
+  if (isTopicAnchor) {
+    score += 75;
+  }
+
+  const hasStrongMatch =
+    hasExactPhrase ||
+    (baseTerms.length === 1 && matchedBaseCount === 1) ||
+    (baseTerms.length >= 2 && matchedBaseCount === baseTerms.length) ||
+    isTopicAnchor;
+
+  return { score, matchedBaseCount, hasStrongMatch };
+}
+
 function rankSearchHits(
   hits: BibleSearchHit[],
   rawQuery: string,
-  contentTerms: string[],
+  baseTerms: string[],
+  expandedTerms: string[],
   topicRefs: Set<string>
 ): BibleSearchHit[] {
-  const phraseLower = rawQuery.trim().toLowerCase();
-  const phraseRegex =
-    phraseLower.length >= 3 ? new RegExp(`\\b${escapeRegex(phraseLower)}\\b`, 'i') : null;
-  const termRegexes = contentTerms.map((term) => ({
-    term,
-    exact: new RegExp(`\\b${escapeRegex(term)}\\b`, 'i'),
-    prefix: new RegExp(`\\b${escapeRegex(term)}`, 'i'),
+  const normalizedPhrase = normalizeSearchText(rawQuery);
+  const expandedSet = new Set(expandedTerms.map((t) => normalizeSearchText(t)).filter(Boolean));
+  const safeBaseTerms = baseTerms.length > 0 ? baseTerms : normalizedPhrase ? [normalizedPhrase] : [];
+
+  const scored = hits.map((hit) => ({
+    hit,
+    ...scoreHitPrecision(hit, normalizedPhrase, safeBaseTerms, expandedSet, topicRefs),
   }));
 
-  return [...hits].sort((a, b) => {
-    const aLower = a.text.toLowerCase();
-    const bLower = b.text.toLowerCase();
-    let scoreA = 0;
-    let scoreB = 0;
+  // Precision filter: when we have genuine whole-word / phrase / topic hits, strip unrelated noise
+  const strongCount = scored.filter((s) => s.hasStrongMatch).length;
+  const filtered =
+    strongCount > 0
+      ? scored.filter((s) => s.score >= (strongCount >= 5 ? 40 : 20))
+      : scored.filter((s) => s.score > 0 || scored.length <= 8);
 
-    // Exact whole-phrase match gets the highest precision boost
-    if (phraseRegex) {
-      if (phraseRegex.test(aLower)) scoreA += 160;
-      else if (aLower.includes(phraseLower)) scoreA += 95;
-      if (phraseRegex.test(bLower)) scoreB += 160;
-      else if (bLower.includes(phraseLower)) scoreB += 95;
-    }
-
-    // Whole-word precision & unique keyword coverage (prevents "sin" matching "since")
-    let matchedCountA = 0;
-    let matchedCountB = 0;
-    for (const { exact, prefix } of termRegexes) {
-      if (exact.test(aLower)) {
-        scoreA += 42;
-        matchedCountA += 1;
-      } else if (prefix.test(aLower)) {
-        scoreA += 18;
-        matchedCountA += 1;
-      }
-      if (exact.test(bLower)) {
-        scoreB += 42;
-        matchedCountB += 1;
-      } else if (prefix.test(bLower)) {
-        scoreB += 18;
-        matchedCountB += 1;
-      }
-    }
-
-    // Strong reward when a verse contains ALL the user's searched keywords
-    if (termRegexes.length >= 2) {
-      if (matchedCountA === termRegexes.length) scoreA += 65;
-      if (matchedCountB === termRegexes.length) scoreB += 65;
-    }
-
-    if (topicRefs.has(a.ref)) scoreA += 35;
-    if (topicRefs.has(b.ref)) scoreB += 35;
-
-    // Prefer concise, crisp verses slightly when tied
-    if (scoreA === scoreB) {
-      return a.text.length - b.text.length;
-    }
-    return scoreB - scoreA;
-  });
+  return filtered
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.matchedBaseCount !== a.matchedBaseCount) return b.matchedBaseCount - a.matchedBaseCount;
+      return a.hit.text.length - b.hit.text.length;
+    })
+    .map((s) => s.hit);
 }
 
 function mergeUniqueHits(existing: BibleSearchHit[], incoming: BibleSearchHit[]): BibleSearchHit[] {
@@ -811,6 +971,7 @@ export async function searchWholeBible(
   const version = getBibleVersion(versionId);
   const topics = matchBibleTopics(trimmed);
   const contentTerms = extractHighlightTerms(trimmed);
+  const expandedTerms = expandOfflineSearchTerms(contentTerms);
 
   const searchVersionCode = resolveSearchTranslationCode(versionId);
   const fallbackCode = searchVersionCode === 'BSB' ? 'KJV' : 'BSB';
@@ -831,6 +992,33 @@ export async function searchWholeBible(
     return result;
   }
 
+  // Pure scripture reference (e.g. "John 3:16" or "1 Cor 13:4-8"): fetch exact verse cleanly with zero noisy text search
+  if (isPureReferenceQuery(trimmed, parsedRef) && parsedRef) {
+    try {
+      const ch = await fetchBibleChapter(version.id, parsedRef.book, parsedRef.chapter);
+      const startV = parsedRef.verse ?? 1;
+      const endV = parsedRef.endVerse ?? (parsedRef.verse ? parsedRef.verse : Math.min(3, ch.verses.length));
+      const matched = ch.verses.filter((v) => v.verse >= startV && v.verse <= endV);
+      result.verses = matched.map((v) => ({
+        book: parsedRef.book,
+        chapter: parsedRef.chapter,
+        verse: v.verse,
+        ref: `${parsedRef.book} ${parsedRef.chapter}:${v.verse}`,
+        text: v.text,
+        translation: ch.versionId,
+        source: 'reference',
+      }));
+      result.totalMatches = result.verses.length;
+      result.translation = ch.versionId;
+      result.sourceMode = typeof navigator !== 'undefined' && !navigator.onLine ? 'offline-full' : 'online';
+      result.precisionPercent = 100;
+      result.hasMore = false;
+      return result;
+    } catch {
+      // Fall through cleanly if chapter isn't cached offline yet
+    }
+  }
+
   const topicRefs = new Set<string>();
   for (const t of topics) {
     for (const p of t.passages) {
@@ -847,16 +1035,20 @@ export async function searchWholeBible(
     precisionPercent: number;
     versionLabel: string;
   }> => {
-    const lowerQuery = trimmed.toLowerCase();
-    const baseTerms = contentTerms.length > 0 ? contentTerms : [lowerQuery];
-    const expandedTerms = expandOfflineSearchTerms(baseTerms);
-    const termRegexes = expandedTerms
-      .filter((t) => t.length >= 3)
-      .map((t) => ({
-        term: t,
-        isBase: baseTerms.includes(t),
-        exact: new RegExp(`\\b${escapeRegex(t)}\\b`, 'i'),
-      }));
+    const normalizedPhrase = normalizeSearchText(trimmed);
+    const baseTerms = contentTerms.length > 0 ? contentTerms : normalizedPhrase ? [normalizedPhrase] : [];
+    const baseWordRegexes = baseTerms
+      .filter((t) => t.length >= 2)
+      .map((t) => {
+        const stem = lightSearchStem(t);
+        return {
+          exact: new RegExp(`\\b${escapeRegex(t)}\\b`, 'i'),
+          stem: stem.length >= 4 ? new RegExp(`\\b${escapeRegex(stem)}[a-z]{0,5}\\b`, 'i') : null,
+        };
+      });
+    const synonymRegexes = expandedTerms
+      .filter((t) => !baseTerms.includes(t) && t.length >= 3)
+      .map((t) => new RegExp(`\\b${escapeRegex(normalizeSearchText(t))}\\b`, 'i'));
 
     const [chapters, stats] = await Promise.all([
       loadAllOfflineChapters(),
@@ -872,18 +1064,28 @@ export async function searchWholeBible(
       const hits: BibleSearchHit[] = [];
       for (const ch of group) {
         for (const v of ch.verses) {
-          const txtLower = v.text.toLowerCase();
-          const matchesPhrase = lowerQuery.length >= 3 && txtLower.includes(lowerQuery);
-          let matchedAny = matchesPhrase;
-          if (!matchedAny) {
-            for (const tr of termRegexes) {
-              if (tr.exact.test(txtLower) || (tr.isBase && txtLower.includes(tr.term))) {
-                matchedAny = true;
+          const normText = normalizeSearchText(v.text);
+          const matchesPhrase =
+            normalizedPhrase.length >= 3 &&
+            new RegExp(`\\b${escapeRegex(normalizedPhrase)}\\b`, 'i').test(normText);
+          let matchedBase = matchesPhrase ? baseWordRegexes.length : 0;
+          if (!matchesPhrase) {
+            for (const br of baseWordRegexes) {
+              if (br.exact.test(normText) || (br.stem && br.stem.test(normText))) {
+                matchedBase += 1;
+              }
+            }
+          }
+          let matchedSyn = false;
+          if (matchedBase === 0 && synonymRegexes.length > 0) {
+            for (const sr of synonymRegexes) {
+              if (sr.test(normText)) {
+                matchedSyn = true;
                 break;
               }
             }
           }
-          if (!matchedAny) continue;
+          if (!matchesPhrase && matchedBase === 0 && !matchedSyn) continue;
           hits.push({
             book: ch.book,
             chapter: ch.chapter,
@@ -912,9 +1114,9 @@ export async function searchWholeBible(
     const isVersionFull = savedForVersion >= expectedForVersion - 10;
     const isAnyFull = isVersionFull || stats.hasFullKjv;
 
-    const ranked = rankSearchHits(merged, trimmed, expandedTerms, topicRefs).slice(
+    const ranked = rankSearchHits(merged, trimmed, contentTerms, expandedTerms, topicRefs).slice(
       0,
-      targetVersionOnly ? 140 : isAnyFull ? 120 : 80
+      targetVersionOnly ? 160 : isAnyFull ? 140 : 90
     );
 
     if (!offlineStatusFallback && targetVersionOnly) {
@@ -930,8 +1132,8 @@ export async function searchWholeBible(
       hits: ranked,
       mode: isAnyFull ? 'offline-full' : 'offline-partial',
       precisionPercent: isAnyFull
-        ? Math.max(92, stats.estimatedPrecisionPercent)
-        : Math.max(70, stats.estimatedPrecisionPercent),
+        ? Math.max(94, stats.estimatedPrecisionPercent)
+        : Math.max(72, stats.estimatedPrecisionPercent),
       versionLabel: isVersionFull ? version.shortName : stats.hasFullKjv ? 'KJV' : version.shortName,
     };
   };
@@ -946,7 +1148,7 @@ export async function searchWholeBible(
     result.modeVersionLabel = offline.versionLabel;
     if (offline.hits.length === 0 && topics.length === 0 && !parsedRef) {
       result.searchError =
-        'No saved chapters matched yet. Connect once or download your chosen Bible version in Books → Offline Bible Library.';
+        'No saved chapters matched yet. Connect once or download your chosen Bible version in Versions.';
     }
     return result;
   }
@@ -975,16 +1177,34 @@ export async function searchWholeBible(
     let collected: BibleSearchHit[] = [];
     let bestTotal = 0;
 
-    // Strategy 1: Exact cleaned query (skip punctuation quirks if pure reference query had no text)
-    const primary = await fetchBollsSearchPage(searchVersionCode, trimmed, 1, SEARCH_PAGE_SIZE);
-    collected = primary.hits;
-    bestTotal = primary.total;
+    const cleanQuery = trimmed.replace(/[“”"'?!.,;:()]/g, ' ').replace(/\s+/g, ' ').trim();
 
-    // Strategy 2: Strip filler words (fixes Bolls returning 0 for e.g. "for god so loved" or "what does bible say about worrying")
-    const simplified = simplifyQueryToKeywords(trimmed);
-    if (simplified && simplified.toLowerCase() !== trimmed.toLowerCase() && collected.length < 15) {
+    // Strategy 1: Strict WHOLE-WORD exact query first (eliminates "sin" → "since", "son" → "person")
+    const primaryWhole = await fetchBollsSearchPage(
+      searchVersionCode,
+      cleanQuery,
+      1,
+      SEARCH_PAGE_SIZE,
+      true
+    );
+    collected = primaryWhole.hits;
+    bestTotal = primaryWhole.total;
+
+    // Strategy 2: Strip filler words with whole-word matching (e.g. "I am worried and anxious" → "worried anxious")
+    const simplified = simplifyQueryToKeywords(cleanQuery);
+    if (
+      simplified &&
+      simplified.toLowerCase() !== cleanQuery.toLowerCase() &&
+      collected.length < 15
+    ) {
       try {
-        const simRes = await fetchBollsSearchPage(searchVersionCode, simplified, 1, SEARCH_PAGE_SIZE);
+        const simRes = await fetchBollsSearchPage(
+          searchVersionCode,
+          simplified,
+          1,
+          SEARCH_PAGE_SIZE,
+          true
+        );
         if (simRes.hits.length > 0) {
           collected = mergeUniqueHits(collected, simRes.hits);
           if (simRes.total > bestTotal) {
@@ -993,15 +1213,15 @@ export async function searchWholeBible(
           }
         }
       } catch {
-        // continue with remaining strategies
+        // continue
       }
     }
 
-    // Strategy 3: Parallel single-keyword search for multi-word phrases that returned very few verses (e.g. "peace storm")
-    if (collected.length < 10 && contentTerms.length >= 2) {
+    // Strategy 3: Parallel whole-word single-keyword queries only if combined query returned very few matches
+    if (collected.length < 8 && contentTerms.length >= 2) {
       const topTerms = [...contentTerms].sort((a, b) => b.length - a.length).slice(0, 3);
       const settled = await Promise.allSettled(
-        topTerms.map((term) => fetchBollsSearchPage(searchVersionCode, term, 1, 45))
+        topTerms.map((term) => fetchBollsSearchPage(searchVersionCode, term, 1, 50, true))
       );
       for (let i = 0; i < settled.length; i += 1) {
         const s = settled[i];
@@ -1009,26 +1229,50 @@ export async function searchWholeBible(
           collected = mergeUniqueHits(collected, s.value.hits);
           if (bestTotal < collected.length) {
             bestTotal = collected.length;
-            if (primary.hits.length === 0) effectiveQuery = topTerms[i];
+            if (primaryWhole.hits.length === 0) effectiveQuery = topTerms[i];
           }
         }
       }
     }
 
-    // Strategy 4: Merge top matched topic's anchor keyword so related scriptures always appear generously
-    if (collected.length < 20 && topics.length > 0) {
+    // Strategy 4: If whole-word returned very few hits, broaden carefully with stem/partial match (still ranked strictly!)
+    if (collected.length < 5) {
+      try {
+        const broadQuery = simplified || cleanQuery;
+        const broadRes = await fetchBollsSearchPage(
+          searchVersionCode,
+          broadQuery,
+          1,
+          SEARCH_PAGE_SIZE,
+          false
+        );
+        if (broadRes.hits.length > 0) {
+          collected = mergeUniqueHits(collected, broadRes.hits);
+          if (broadRes.total > bestTotal) {
+            bestTotal = broadRes.total;
+            effectiveQuery = broadQuery;
+          }
+        }
+      } catch {
+        // continue
+      }
+    }
+
+    // Strategy 5: Merge top matched topic's anchor keyword so natural-language/feeling queries always find rich passages
+    if (collected.length < 18 && topics.length > 0) {
       try {
         const topicRes = await fetchBollsSearchPage(
           searchVersionCode,
           topics[0].searchTerm,
           1,
-          SEARCH_PAGE_SIZE
+          SEARCH_PAGE_SIZE,
+          true
         );
         if (topicRes.hits.length > 0) {
           collected = mergeUniqueHits(collected, topicRes.hits);
           if (topicRes.total > bestTotal) {
             bestTotal = topicRes.total;
-            if (primary.hits.length === 0) effectiveQuery = topics[0].searchTerm;
+            if (primaryWhole.hits.length === 0) effectiveQuery = topics[0].searchTerm;
           }
         }
       } catch {
@@ -1036,10 +1280,10 @@ export async function searchWholeBible(
       }
     }
 
-    // Strategy 5: If selected version still came back empty, retry in BSB/KJV
+    // Strategy 6: Fallback to BSB/KJV whole-word search if selected translation still had 0 results
     if (collected.length === 0) {
-      const retryQuery = simplified || topics[0]?.searchTerm || trimmed;
-      const fbRes = await fetchBollsSearchPage(fallbackCode, retryQuery, 1, SEARCH_PAGE_SIZE);
+      const retryQuery = simplified || topics[0]?.searchTerm || cleanQuery;
+      const fbRes = await fetchBollsSearchPage(fallbackCode, retryQuery, 1, SEARCH_PAGE_SIZE, true);
       if (fbRes.hits.length > 0) {
         collected = fbRes.hits;
         bestTotal = fbRes.total;
@@ -1048,11 +1292,11 @@ export async function searchWholeBible(
       }
     }
 
-    const ranked = rankSearchHits(collected, trimmed, contentTerms, topicRefs);
+    const ranked = rankSearchHits(collected, cleanQuery, contentTerms, expandedTerms, topicRefs);
     result.verses = ranked;
     result.effectiveQuery = effectiveQuery;
-    result.totalMatches = Math.max(bestTotal, ranked.length);
-    result.hasMore = bestTotal > SEARCH_PAGE_SIZE && effectiveQuery.length >= 2;
+    result.totalMatches = Math.max(ranked.length, bestTotal > ranked.length ? bestTotal : ranked.length);
+    result.hasMore = bestTotal > SEARCH_PAGE_SIZE && effectiveQuery.length >= 2 && ranked.length >= 20;
     result.translation = usedCode;
     result.sourceMode = 'online';
     result.precisionPercent = 100;
@@ -1069,7 +1313,7 @@ export async function searchWholeBible(
     result.modeVersionLabel = offline.versionLabel;
     if (offline.hits.length === 0 && topics.length === 0 && !parsedRef) {
       result.searchError =
-        'Showing offline results right now. Browse topics below or download your chosen Bible version in Books → Offline Bible Library.';
+        'Showing offline results right now. Browse topics below or download your chosen Bible version in Versions.';
     }
   }
 
@@ -1081,7 +1325,13 @@ export async function loadMoreBibleSearchHits(
   translationCode: string,
   nextPage: number
 ): Promise<{ hits: BibleSearchHit[]; total: number; hasMore: boolean }> {
-  const res = await fetchBollsSearchPage(translationCode, effectiveQuery, nextPage, SEARCH_PAGE_SIZE);
+  const res = await fetchBollsSearchPage(
+    translationCode,
+    effectiveQuery,
+    nextPage,
+    SEARCH_PAGE_SIZE,
+    true
+  );
   return {
     hits: res.hits,
     total: res.total,
@@ -1315,9 +1565,16 @@ export function selectDiverseRelatedRefs(
 export interface StudyNoteEntry {
   verse: number;
   text: string;
+  coveredVerses?: number[];
+}
+
+export function studyEntryCoversVerse(entry: StudyNoteEntry, verseNum: number): boolean {
+  if (entry.verse === verseNum) return true;
+  return Boolean(entry.coveredVerses && entry.coveredVerses.includes(verseNum));
 }
 
 const commentaryMemoryCache = new Map<string, StudyNoteEntry[]>();
+const commentaryEmptyCache = new Set<string>();
 
 function extractCommentaryText(content: unknown[]): string {
   const parts: string[] = [];
@@ -1336,6 +1593,345 @@ function extractCommentaryText(content: unknown[]): string {
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+interface GetBibleCommentaryResponse {
+  entries?: Array<{
+    verse?: number;
+    verses?: number[];
+    text?: string;
+  }>;
+}
+
+interface CatenaDbVerseResponse {
+  commentaries?: Array<{
+    author?: string;
+    period?: string;
+    content?: string;
+  }>;
+}
+
+interface CatenaDbAuthorEntry {
+  author: string;
+  period: string;
+  content: string;
+}
+
+// Verified paths & prefixes in neuu-org/bible-commentaries-dataset
+const CATENA_DB_BOOK_MAP: Record<number, { path: string; prefix: string }> = {
+  1: { path: 'old_testament/pentateuch/gn', prefix: 'gn' },
+  2: { path: 'old_testament/pentateuch/ex', prefix: 'ex' },
+  3: { path: 'old_testament/pentateuch/lv', prefix: 'lv' },
+  4: { path: 'old_testament/pentateuch/nm', prefix: 'nm' },
+  5: { path: 'old_testament/pentateuch/dt', prefix: 'dt' },
+  6: { path: 'old_testament/historical_books/jo', prefix: 'jo' },
+  7: { path: 'old_testament/historical_books/jgs', prefix: 'jgs' },
+  8: { path: 'old_testament/historical_books/ru', prefix: 'ru' },
+  9: { path: 'old_testament/historical_books/1sm', prefix: '1sm' },
+  10: { path: 'old_testament/historical_books/2sm', prefix: '2sm' },
+  11: { path: 'old_testament/historical_books/1kgs', prefix: '1kgs' },
+  12: { path: 'old_testament/historical_books/2kgs', prefix: '2kgs' },
+  13: { path: 'old_testament/historical_books/1chr', prefix: '1chr' },
+  14: { path: 'old_testament/historical_books/2chr', prefix: '2chr' },
+  15: { path: 'old_testament/historical_books/ezr', prefix: 'ezr' },
+  16: { path: 'old_testament/historical_books/neh', prefix: 'neh' },
+  18: { path: 'old_testament/wisdom_literature/jb', prefix: 'jb' },
+  19: { path: 'old_testament/wisdom_literature/ps', prefix: 'ps' },
+  20: { path: 'old_testament/wisdom_literature/prv', prefix: 'prv' },
+  21: { path: 'old_testament/wisdom_literature/eccl', prefix: 'eccl' },
+  22: { path: 'old_testament/wisdom_literature/sg', prefix: 'sg' },
+  23: { path: 'old_testament/major_prophets/is', prefix: 'is' },
+  24: { path: 'old_testament/major_prophets/jer', prefix: 'jer' },
+  25: { path: 'old_testament/major_prophets/lam', prefix: 'lam' },
+  26: { path: 'old_testament/major_prophets/ez', prefix: 'ez' },
+  27: { path: 'old_testament/major_prophets/dn', prefix: 'dn' },
+  28: { path: 'old_testament/minor_prophets/hos', prefix: 'hos' },
+  29: { path: 'old_testament/minor_prophets/jl', prefix: 'jl' },
+  30: { path: 'old_testament/minor_prophets/am', prefix: 'am' },
+  31: { path: 'old_testament/minor_prophets/ob', prefix: 'ob' },
+  32: { path: 'old_testament/minor_prophets/jon', prefix: 'jon' },
+  33: { path: 'old_testament/minor_prophets/mi', prefix: 'mi' },
+  34: { path: 'old_testament/minor_prophets/na', prefix: 'na' },
+  35: { path: 'old_testament/minor_prophets/hb', prefix: 'hb' },
+  36: { path: 'old_testament/minor_prophets/zep', prefix: 'zep' },
+  37: { path: 'old_testament/minor_prophets/hg', prefix: 'hg' },
+  38: { path: 'old_testament/minor_prophets/zec', prefix: 'zec' },
+  39: { path: 'old_testament/minor_prophets/mal', prefix: 'mal' },
+  40: { path: 'new_testament/gospels/matthew', prefix: 'mt' },
+  41: { path: 'new_testament/gospels/mark', prefix: 'mk' },
+  42: { path: 'new_testament/gospels/luke', prefix: 'lk' },
+  43: { path: 'new_testament/gospels/john', prefix: 'jn' },
+  44: { path: 'new_testament/acts/acts', prefix: 'acts' },
+  45: { path: 'new_testament/pauline_epistles/romans', prefix: 'rom' },
+  46: { path: 'new_testament/pauline_epistles/1corinthians', prefix: '1cor' },
+  47: { path: 'new_testament/pauline_epistles/2corinthians', prefix: '2cor' },
+  48: { path: 'new_testament/pauline_epistles/galatians', prefix: 'gal' },
+  49: { path: 'new_testament/pauline_epistles/ephesians', prefix: 'eph' },
+  50: { path: 'new_testament/pauline_epistles/philippians', prefix: 'phil' },
+  51: { path: 'new_testament/pauline_epistles/colossians', prefix: 'col' },
+  52: { path: 'new_testament/pauline_epistles/1thes', prefix: '1thes' },
+  53: { path: 'new_testament/pauline_epistles/2thes', prefix: '2thes' },
+  54: { path: 'new_testament/pauline_epistles/1timothy', prefix: '1tim' },
+  55: { path: 'new_testament/pauline_epistles/2timothy', prefix: '2tim' },
+  56: { path: 'new_testament/pauline_epistles/titus', prefix: 'tit' },
+  57: { path: 'new_testament/pauline_epistles/philemon', prefix: 'phlm' },
+  58: { path: 'new_testament/general_epistles/hebrews', prefix: 'heb' },
+  59: { path: 'new_testament/general_epistles/james', prefix: 'jas' },
+  60: { path: 'new_testament/general_epistles/1peter', prefix: '1pet' },
+  61: { path: 'new_testament/general_epistles/2peter', prefix: '2pet' },
+  62: { path: 'new_testament/general_epistles/1john', prefix: '1jn' },
+  63: { path: 'new_testament/general_epistles/2john', prefix: '2jn' },
+  64: { path: 'new_testament/general_epistles/3john', prefix: '3jn' },
+  65: { path: 'new_testament/general_epistles/jude', prefix: 'jude' },
+  66: { path: 'new_testament/apocalyptic/revelation', prefix: 'rev' },
+};
+
+const catenaVerseCache = new Map<string, CatenaDbAuthorEntry[] | null>();
+const catenaVerseInflight = new Map<
+  string,
+  Promise<{ entries: CatenaDbAuthorEntry[]; status: 'found' | 'empty' | 'offline-miss' }>
+>();
+
+function fetchPatristicVerseData(
+  bookNum: number,
+  chapter: number,
+  verse: number,
+  signal?: AbortSignal
+): Promise<{ entries: CatenaDbAuthorEntry[]; status: 'found' | 'empty' | 'offline-miss' }> {
+  const map = CATENA_DB_BOOK_MAP[bookNum];
+  if (!map) return Promise.resolve({ entries: [], status: 'empty' });
+
+  const key = `${bookNum}|${chapter}|${verse}`;
+  if (catenaVerseCache.has(key)) {
+    const cached = catenaVerseCache.get(key);
+    return Promise.resolve({
+      entries: cached ?? [],
+      status: cached && cached.length > 0 ? 'found' : 'empty',
+    });
+  }
+
+  const inflight = catenaVerseInflight.get(key);
+  if (inflight) return inflight;
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return Promise.resolve({ entries: [], status: 'offline-miss' });
+  }
+
+  const chStr = String(chapter).padStart(2, '0');
+  const vStr = String(verse).padStart(2, '0');
+  const url = `https://raw.githubusercontent.com/neuu-org/bible-commentaries-dataset/main/data/01_cleaned/catena_bible/${map.path}/verses/${map.prefix}_${chStr}_${vStr}.json`;
+
+  const promise = (async (): Promise<{
+    entries: CatenaDbAuthorEntry[];
+    status: 'found' | 'empty' | 'offline-miss';
+  }> => {
+    const idbKey = `catena|${key}`;
+    const idbCached = await readIdbCatenaVerse<CatenaDbAuthorEntry[]>(idbKey);
+    if (Array.isArray(idbCached)) {
+      catenaVerseCache.set(key, idbCached);
+      catenaVerseInflight.delete(key);
+      return {
+        entries: idbCached,
+        status: idbCached.length > 0 ? 'found' : 'empty',
+      };
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      catenaVerseInflight.delete(key);
+      return { entries: [], status: 'offline-miss' };
+    }
+
+    try {
+      const data = await fetchJsonWithTimeout<CatenaDbVerseResponse>(url, 7000, signal);
+      const list = Array.isArray(data?.commentaries) ? data.commentaries : [];
+      const cleaned: CatenaDbAuthorEntry[] = [];
+      for (const item of list) {
+        if (!item || typeof item.content !== 'string') continue;
+        const content = item.content.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (!content) continue;
+        cleaned.push({
+          author: (item.author ?? 'Early Church Father').trim(),
+          period: (item.period ?? '').trim(),
+          content,
+        });
+      }
+      catenaVerseCache.set(key, cleaned);
+      writeIdbCatenaVerse(idbKey, cleaned);
+      return { entries: cleaned, status: cleaned.length > 0 ? 'found' : 'empty' };
+    } catch (err) {
+      if (signal?.aborted) {
+        return { entries: [], status: 'offline-miss' };
+      }
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('HTTP 404')) {
+        catenaVerseCache.set(key, []);
+        writeIdbCatenaVerse(idbKey, []);
+        return { entries: [], status: 'empty' };
+      }
+      return { entries: [], status: 'offline-miss' };
+    } finally {
+      catenaVerseInflight.delete(key);
+    }
+  })();
+
+  catenaVerseInflight.set(key, promise);
+  return promise;
+}
+
+function formatCatenaEntriesForScholar(
+  entries: CatenaDbAuthorEntry[],
+  commentaryMeta: StudyCommentaryConfig
+): string {
+  const match = (commentaryMeta.authorMatch ?? '').trim().toLowerCase();
+  const filtered = match
+    ? entries.filter((e) => e.author.toLowerCase().includes(match))
+    : entries;
+  if (filtered.length === 0) return '';
+
+  // Deduplicate exact repeated excerpts from the same author
+  const seen = new Set<string>();
+  const blocks: string[] = [];
+  for (const item of filtered) {
+    const dedupeKey = `${item.author.toLowerCase()}|${item.content.slice(0, 80)}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    if (match) {
+      blocks.push(item.content);
+    } else {
+      const header = item.period ? `${item.author} (${item.period})` : item.author;
+      blocks.push(`${header}\n${item.content}`);
+    }
+  }
+  return blocks.join('\n\n').trim();
+}
+
+/**
+ * Fetches exact notes from a single commentary specifically for the requested verse numbers.
+ * Fast for patristic (`catena-db`) scholars because it fetches only those verse files
+ * (and shares one cached JSON per verse across all Church Father entries).
+ */
+export async function fetchVerseCommentaryExact(
+  commentaryId: string,
+  bookName: string,
+  chapter: number,
+  verseNumbers: number[],
+  signal?: AbortSignal
+): Promise<ExactChapterCommentaryResult> {
+  const book = getBookMeta(bookName);
+  if (!book || verseNumbers.length === 0) return { entries: [], status: 'empty' };
+
+  const commentaryMeta = getStudyCommentary(commentaryId);
+  if (!isCommentaryApplicableToBook(commentaryMeta, book.num)) {
+    return { entries: [], status: 'empty' };
+  }
+
+  if (commentaryMeta.provider === 'catena-db') {
+    const results: StudyNoteEntry[] = [];
+    let anyOfflineMiss = false;
+    await Promise.all(
+      verseNumbers.map(async (v) => {
+        const verseRes = await fetchPatristicVerseData(book.num, chapter, v, signal);
+        if (verseRes.status === 'offline-miss') anyOfflineMiss = true;
+        const text = formatCatenaEntriesForScholar(verseRes.entries, commentaryMeta);
+        if (text) results.push({ verse: v, text });
+      })
+    );
+    results.sort((a, b) => a.verse - b.verse);
+    if (results.length > 0) return { entries: results, status: 'found' };
+    return { entries: [], status: anyOfflineMiss ? 'offline-miss' : 'empty' };
+  }
+
+  const chapterRes = await fetchChapterCommentaryExact(commentaryId, book.name, chapter, signal);
+  const matching = chapterRes.entries.filter((entry) =>
+    verseNumbers.some((v) => studyEntryCoversVerse(entry, v))
+  );
+  if (matching.length > 0) return { entries: matching, status: 'found' };
+  return { entries: [], status: chapterRes.status === 'offline-miss' ? 'offline-miss' : 'empty' };
+}
+
+async function fetchCommentaryEntriesFromProvider(
+  commentaryMeta: StudyCommentaryConfig,
+  book: KjvBookMeta,
+  chapter: number,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<StudyNoteEntry[]> {
+  if (commentaryMeta.provider === 'catena-db') {
+    if (!CATENA_DB_BOOK_MAP[book.num]) return [];
+    const chData = await findAnyCachedChapter(book.usfm, chapter);
+    const maxVerses = Math.min(chData?.verses?.length || 36, 48);
+    const verseNums = Array.from({ length: maxVerses }, (_, i) => i + 1);
+    const out: StudyNoteEntry[] = [];
+    const BATCH = 10;
+    for (let i = 0; i < verseNums.length; i += BATCH) {
+      if (signal?.aborted) break;
+      const chunk = verseNums.slice(i, i + BATCH);
+      await Promise.all(
+        chunk.map(async (v) => {
+          const res = await fetchPatristicVerseData(book.num, chapter, v, signal);
+          const text = formatCatenaEntriesForScholar(res.entries, commentaryMeta);
+          if (text) out.push({ verse: v, text });
+        })
+      );
+    }
+    return out.sort((a, b) => a.verse - b.verse);
+  }
+
+  if (commentaryMeta.provider === 'getbible') {
+    const url = `https://commentaries.getbible.net/v1/${encodeURIComponent(
+      commentaryMeta.id
+    )}/${book.num}/${chapter}.json`;
+    const data = await fetchJsonWithTimeout<GetBibleCommentaryResponse>(url, timeoutMs, signal);
+    const rawEntries = data?.entries;
+    if (!Array.isArray(rawEntries)) return [];
+    const entries: StudyNoteEntry[] = [];
+    for (const item of rawEntries) {
+      if (!item || typeof item.text !== 'string') continue;
+      const text = item.text
+        .replace(/\r\n/g, '\n')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      if (!text) continue;
+      const verseNum =
+        typeof item.verse === 'number' && item.verse > 0
+          ? item.verse
+          : Array.isArray(item.verses) && item.verses.length > 0
+          ? item.verses[0]
+          : typeof item.verse === 'number'
+          ? item.verse
+          : 0;
+      const coveredVerses =
+        Array.isArray(item.verses) && item.verses.length > 1
+          ? item.verses.filter((n): n is number => typeof n === 'number' && n > 0)
+          : undefined;
+      entries.push(
+        coveredVerses && coveredVerses.length > 1
+          ? { verse: verseNum, text, coveredVerses }
+          : { verse: verseNum, text }
+      );
+    }
+    return entries;
+  }
+
+  const url = `https://bible.helloao.org/api/c/${encodeURIComponent(
+    commentaryMeta.id
+  )}/${book.usfm}/${chapter}.json`;
+  const data = await fetchJsonWithTimeout<{
+    chapter?: { content?: Array<{ type?: string; number?: number; content?: unknown[] }> };
+  }>(url, timeoutMs, signal);
+
+  const rawContent = data?.chapter?.content;
+  if (!Array.isArray(rawContent)) return [];
+
+  const entries: StudyNoteEntry[] = [];
+  for (const item of rawContent) {
+    if (item && typeof item.number === 'number' && Array.isArray(item.content)) {
+      const text = extractCommentaryText(item.content);
+      if (text) entries.push({ verse: item.number, text });
+    }
+  }
+  return entries;
 }
 
 export async function fetchChapterCommentary(
@@ -1380,22 +1976,7 @@ export async function fetchChapterCommentary(
   }
 
   try {
-    const url = `https://bible.helloao.org/api/c/${encodeURIComponent(commentaryId)}/${book.usfm}/${chapter}.json`;
-    const data = await fetchJsonWithTimeout<{
-      chapter?: { content?: Array<{ type?: string; number?: number; content?: unknown[] }> };
-    }>(url, 8500);
-
-    const rawContent = data?.chapter?.content;
-    if (!Array.isArray(rawContent)) return buildFallback();
-
-    const entries: StudyNoteEntry[] = [];
-    for (const item of rawContent) {
-      if (item && typeof item.number === 'number' && Array.isArray(item.content)) {
-        const text = extractCommentaryText(item.content);
-        if (text) entries.push({ verse: item.number, text });
-      }
-    }
-
+    const entries = await fetchCommentaryEntriesFromProvider(commentaryMeta, book, chapter, 8500);
     if (entries.length > 0) {
       commentaryMemoryCache.set(cacheKey, entries);
       writeIdbCommentary(cacheKey, entries);
@@ -1405,6 +1986,582 @@ export async function fetchChapterCommentary(
   } catch {
     return buildFallback();
   }
+}
+
+export interface ExactChapterCommentaryResult {
+  entries: StudyNoteEntry[];
+  status: 'found' | 'empty' | 'offline-miss';
+}
+
+/**
+ * Fetches ONLY genuine notes for a specific commentary & chapter (never synthetic
+ * placeholders or fallback notes from a different commentary).
+ */
+export async function fetchChapterCommentaryExact(
+  commentaryId: string,
+  bookName: string,
+  chapter: number,
+  signal?: AbortSignal
+): Promise<ExactChapterCommentaryResult> {
+  const book = getBookMeta(bookName);
+  if (!book) return { entries: [], status: 'empty' };
+
+  const commentaryMeta = getStudyCommentary(commentaryId);
+  if (!isCommentaryApplicableToBook(commentaryMeta, book.num)) {
+    return { entries: [], status: 'empty' };
+  }
+
+  const cacheKey = `${commentaryId}|${book.usfm}|${chapter}`;
+  const cached = commentaryMemoryCache.get(cacheKey);
+  if (cached) {
+    return { entries: cached, status: cached.length > 0 ? 'found' : 'empty' };
+  }
+  if (commentaryEmptyCache.has(cacheKey)) {
+    return { entries: [], status: 'empty' };
+  }
+
+  const idbCached = await readIdbCommentary(cacheKey);
+  if (idbCached) {
+    commentaryMemoryCache.set(cacheKey, idbCached);
+    return { entries: idbCached, status: idbCached.length > 0 ? 'found' : 'empty' };
+  }
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { entries: [], status: 'offline-miss' };
+  }
+
+  try {
+    const entries = await fetchCommentaryEntriesFromProvider(
+      commentaryMeta,
+      book,
+      chapter,
+      7000,
+      signal
+    );
+
+    if (entries.length > 0) {
+      commentaryMemoryCache.set(cacheKey, entries);
+      writeIdbCommentary(cacheKey, entries);
+      return { entries, status: 'found' };
+    }
+
+    commentaryEmptyCache.add(cacheKey);
+    return { entries: [], status: 'empty' };
+  } catch (err) {
+    if (signal?.aborted) {
+      return { entries: [], status: 'offline-miss' };
+    }
+    const message = err instanceof Error ? err.message : '';
+    if (message.includes('HTTP 404')) {
+      commentaryEmptyCache.add(cacheKey);
+      return { entries: [], status: 'empty' };
+    }
+    return { entries: [], status: 'offline-miss' };
+  }
+}
+
+export interface VerseCommentaryResult {
+  commentary: StudyCommentaryConfig;
+  status: 'loading' | 'has-notes' | 'empty' | 'offline-miss';
+  entries: StudyNoteEntry[];
+}
+
+/**
+ * Queries all study commentaries applicable to the given book in parallel batches
+ * and streams exact notes for the requested verse number(s) via `onUpdate`.
+ */
+export async function fetchAllCommentariesForVerses(
+  bookName: string,
+  chapter: number,
+  verseNumbers: number[],
+  onUpdate: (results: VerseCommentaryResult[]) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  const book = getBookMeta(bookName);
+  if (!book || verseNumbers.length === 0) {
+    onUpdate([]);
+    return;
+  }
+
+  const applicable = STUDY_COMMENTARIES.filter(
+    (c) =>
+      isCommentaryApplicableToBook(c, book.num) &&
+      (c.provider !== 'catena-db' || Boolean(CATENA_DB_BOOK_MAP[book.num]))
+  );
+
+  const state: VerseCommentaryResult[] = applicable.map((commentary) => ({
+    commentary,
+    status: 'loading',
+    entries: [],
+  }));
+  onUpdate([...state]);
+
+  // Pre-warm the single shared patristic verse JSON once so all Church Father scholars resolve instantly
+  const catenaIndexes: number[] = [];
+  const otherIndexes: number[] = [];
+  applicable.forEach((c, idx) => {
+    if (c.provider === 'catena-db') catenaIndexes.push(idx);
+    else otherIndexes.push(idx);
+  });
+
+  const catenaTask = (async () => {
+    if (catenaIndexes.length === 0 || signal?.aborted) return;
+    const perVerseResults = await Promise.all(
+      verseNumbers.map(async (v) => ({
+        verse: v,
+        res: await fetchPatristicVerseData(book.num, chapter, v, signal),
+      }))
+    );
+    if (signal?.aborted) return;
+    const anyOfflineMiss = perVerseResults.some((x) => x.res.status === 'offline-miss');
+    for (const idx of catenaIndexes) {
+      const commentary = applicable[idx];
+      const matching: StudyNoteEntry[] = [];
+      for (const { verse, res } of perVerseResults) {
+        const text = formatCatenaEntriesForScholar(res.entries, commentary);
+        if (text) matching.push({ verse, text });
+      }
+      matching.sort((a, b) => a.verse - b.verse);
+      if (matching.length > 0) {
+        state[idx] = { commentary, status: 'has-notes', entries: matching };
+      } else if (anyOfflineMiss) {
+        state[idx] = { commentary, status: 'offline-miss', entries: [] };
+      } else {
+        state[idx] = { commentary, status: 'empty', entries: [] };
+      }
+    }
+    onUpdate([...state]);
+  })();
+
+  const BATCH_SIZE = 5;
+  for (let i = 0; i < otherIndexes.length; i += BATCH_SIZE) {
+    if (signal?.aborted) return;
+    const batch = otherIndexes.slice(i, i + BATCH_SIZE);
+    await Promise.all(
+      batch.map(async (idx) => {
+        const commentary = applicable[idx];
+        const result = await fetchChapterCommentaryExact(
+          commentary.id,
+          book.name,
+          chapter,
+          signal
+        );
+        if (signal?.aborted) return;
+
+        const matching = result.entries.filter((entry) =>
+          verseNumbers.some((v) => studyEntryCoversVerse(entry, v))
+        );
+        if (matching.length > 0) {
+          state[idx] = { commentary, status: 'has-notes', entries: matching };
+        } else if (result.status === 'offline-miss') {
+          state[idx] = { commentary, status: 'offline-miss', entries: [] };
+        } else {
+          state[idx] = { commentary, status: 'empty', entries: [] };
+        }
+        onUpdate([...state]);
+      })
+    );
+  }
+
+  await catenaTask;
+}
+
+export interface CommentaryDownloadProgress {
+  commentaryId: string;
+  completed: number;
+  total: number;
+  savedChapters: number;
+  currentLabel: string;
+  phase: 'downloading' | 'done' | 'paused' | 'error';
+  message?: string;
+}
+
+function normalizeGetBibleEntries(
+  rawEntries: Array<{ verse?: number; verses?: number[]; text?: string }> | undefined
+): StudyNoteEntry[] {
+  if (!Array.isArray(rawEntries)) return [];
+  const entries: StudyNoteEntry[] = [];
+  for (const item of rawEntries) {
+    if (!item || typeof item.text !== 'string') continue;
+    const text = item.text
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (!text) continue;
+    const verseNum =
+      typeof item.verse === 'number' && item.verse > 0
+        ? item.verse
+        : Array.isArray(item.verses) && item.verses.length > 0
+        ? item.verses[0]
+        : typeof item.verse === 'number'
+        ? item.verse
+        : 0;
+    const coveredVerses =
+      Array.isArray(item.verses) && item.verses.length > 1
+        ? item.verses.filter((n): n is number => typeof n === 'number' && n > 0)
+        : undefined;
+    entries.push(
+      coveredVerses && coveredVerses.length > 1
+        ? { verse: verseNum, text, coveredVerses }
+        : { verse: verseNum, text }
+    );
+  }
+  return entries;
+}
+
+// High-priority books downloaded first when saving the Early Church Fathers collection
+const CATENA_PRIORITY_BOOKS = [
+  43, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
+  64, 65, 66, 19, 20, 1, 2, 23,
+];
+
+/**
+ * Downloads an entire study commentary for permanent offline use in IndexedDB.
+ * Supports all 3 providers (`helloao`, `getbible`, and shared `catena-db` patristic archive),
+ * skips chapters/verses already saved locally, and reports live progress.
+ */
+export async function downloadCommentaryPack(
+  commentaryId: string,
+  onProgress: (progress: CommentaryDownloadProgress) => void,
+  signal?: AbortSignal
+): Promise<CommentaryDownloadProgress> {
+  const meta = getStudyCommentary(commentaryId);
+  const { cachedKeys } = await getOfflineCommentarySummary();
+
+  // Provider 1: GetBible (1 fast JSON request per book!)
+  if (meta.provider === 'getbible') {
+    const booksRes = await fetchJsonWithTimeout<{
+      books?: Array<{ book: number; name?: string; chapters?: number[] }>;
+    }>(`https://commentaries.getbible.net/v1/${encodeURIComponent(meta.id)}/books.json`, 10000, signal);
+    const books = (booksRes?.books ?? []).filter((b) => typeof b.book === 'number' && b.book >= 1 && b.book <= 66);
+    const total = books.length;
+    if (total === 0) {
+      const done: CommentaryDownloadProgress = {
+        commentaryId: meta.id,
+        completed: 0,
+        total: 0,
+        savedChapters: 0,
+        currentLabel: `${meta.shortName} · No books found`,
+        phase: 'error',
+        message: 'Could not read book list from server.',
+      };
+      onProgress(done);
+      return done;
+    }
+
+    let completed = 0;
+    let savedChapters = 0;
+    const BOOK_BATCH = 4;
+    for (let i = 0; i < books.length; i += BOOK_BATCH) {
+      if (signal?.aborted) {
+        const paused: CommentaryDownloadProgress = {
+          commentaryId: meta.id,
+          completed,
+          total,
+          savedChapters,
+          currentLabel: `${meta.shortName} · Paused (${completed}/${total} books)`,
+          phase: 'paused',
+          message: 'Tap Resume anytime to continue where you stopped.',
+        };
+        onProgress(paused);
+        notifyOfflineLibraryUpdated();
+        return paused;
+      }
+
+      const slice = books.slice(i, i + BOOK_BATCH);
+      const idbBatch: Array<{ key: string; value: StudyNoteEntry[] }> = [];
+
+      await Promise.all(
+        slice.map(async (bInfo) => {
+          const kjvBook = getBookByNum(bInfo.book);
+          if (!kjvBook) {
+            completed++;
+            return;
+          }
+          // Skip book if every canonical chapter (> 0) is already saved locally
+          const chapterNums = (bInfo.chapters ?? []).filter((n) => n > 0);
+          const allSaved =
+            chapterNums.length > 0 &&
+            chapterNums.every((ch) => cachedKeys.has(`${meta.id}|${kjvBook.usfm}|${ch}`));
+          if (allSaved) {
+            savedChapters += chapterNums.length;
+            completed++;
+            return;
+          }
+
+          try {
+            const bookJson = await fetchJsonWithTimeout<{
+              chapters?: Array<{
+                chapter?: number;
+                entries?: Array<{ verse?: number; verses?: number[]; text?: string }>;
+              }>;
+            }>(
+              `https://commentaries.getbible.net/v1/${encodeURIComponent(meta.id)}/${bInfo.book}.json`,
+              18000,
+              signal
+            );
+            for (const ch of bookJson?.chapters ?? []) {
+              if (!ch || typeof ch.chapter !== 'number' || ch.chapter <= 0) continue;
+              const entries = normalizeGetBibleEntries(ch.entries);
+              if (entries.length > 0) {
+                const key = `${meta.id}|${kjvBook.usfm}|${ch.chapter}`;
+                commentaryMemoryCache.set(key, entries);
+                idbBatch.push({ key, value: entries });
+                savedChapters++;
+              }
+            }
+          } catch {
+            // Skip failed book; can resume later
+          } finally {
+            completed++;
+          }
+        })
+      );
+
+      if (idbBatch.length > 0) {
+        await idbPutCommentaryBatch(idbBatch);
+      }
+
+      onProgress({
+        commentaryId: meta.id,
+        completed,
+        total,
+        savedChapters,
+        currentLabel: `${meta.shortName} · ${completed}/${total} books`,
+        phase: 'downloading',
+      });
+    }
+
+    notifyOfflineLibraryUpdated();
+    const done: CommentaryDownloadProgress = {
+      commentaryId: meta.id,
+      completed: total,
+      total,
+      savedChapters,
+      currentLabel: `${meta.shortName} saved offline`,
+      phase: 'done',
+      message: `${savedChapters} chapters ready offline.`,
+    };
+    onProgress(done);
+    return done;
+  }
+
+  // Provider 2: Shared Early Church Fathers archive (`catena-db`)
+  // Saves NT + Psalms + Proverbs + Genesis + Exodus + Isaiah + remaining OT verse notes into IndexedDB
+  if (meta.provider === 'catena-db') {
+    const orderedBookNums = [
+      ...CATENA_PRIORITY_BOOKS,
+      ...KJV_BOOKS.map((b) => b.num).filter((n) => !CATENA_PRIORITY_BOOKS.includes(n)),
+    ].filter((n) => Boolean(CATENA_DB_BOOK_MAP[n]));
+
+    // Build chapter work queue so progress updates cleanly chapter-by-chapter
+    const workChapters: Array<{ bookNum: number; bookName: string; usfm: string; chapter: number; maxVerses: number }> = [];
+    for (const bNum of orderedBookNums) {
+      const kjvBook = getBookByNum(bNum);
+      if (!kjvBook) continue;
+      for (let ch = 1; ch <= kjvBook.chapters; ch++) {
+        const chCached = await findAnyCachedChapter(kjvBook.usfm, ch);
+        workChapters.push({
+          bookNum: bNum,
+          bookName: kjvBook.name,
+          usfm: kjvBook.usfm,
+          chapter: ch,
+          maxVerses: chCached?.verses?.length ?? 30,
+        });
+      }
+    }
+
+    const total = workChapters.length;
+    let completed = 0;
+    let savedVerses = 0;
+
+    for (const item of workChapters) {
+      if (signal?.aborted) {
+        const paused: CommentaryDownloadProgress = {
+          commentaryId: meta.id,
+          completed,
+          total,
+          savedChapters: savedVerses,
+          currentLabel: `Church Fathers · Paused (${completed}/${total} chapters)`,
+          phase: 'paused',
+          message: `${savedVerses} verses saved offline across all 14 Church Father scholars. Resume anytime.`,
+        };
+        onProgress(paused);
+        notifyOfflineLibraryUpdated();
+        return paused;
+      }
+
+      const idbBatch: Array<{ key: string; value: CatenaDbAuthorEntry[] }> = [];
+      const verseNums = Array.from({ length: item.maxVerses }, (_, i) => i + 1);
+      const V_BATCH = 12;
+
+      for (let i = 0; i < verseNums.length; i += V_BATCH) {
+        if (signal?.aborted) break;
+        const chunk = verseNums.slice(i, i + V_BATCH);
+        await Promise.all(
+          chunk.map(async (v) => {
+            const idbKey = `catena|${item.bookNum}|${item.chapter}|${v}`;
+            if (cachedKeys.has(idbKey)) {
+              savedVerses++;
+              return;
+            }
+            const res = await fetchPatristicVerseData(item.bookNum, item.chapter, v, signal);
+            if (res.entries.length > 0) {
+              idbBatch.push({ key: idbKey, value: res.entries });
+              savedVerses++;
+            }
+          })
+        );
+      }
+
+      if (idbBatch.length > 0) {
+        await idbPutCommentaryBatch(idbBatch);
+      }
+      completed++;
+      onProgress({
+        commentaryId: meta.id,
+        completed,
+        total,
+        savedChapters: savedVerses,
+        currentLabel: `Church Fathers · ${item.bookName} ${item.chapter}`,
+        phase: 'downloading',
+      });
+    }
+
+    notifyOfflineLibraryUpdated();
+    const done: CommentaryDownloadProgress = {
+      commentaryId: meta.id,
+      completed: total,
+      total,
+      savedChapters: savedVerses,
+      currentLabel: 'All 14 Church Fathers saved offline',
+      phase: 'done',
+      message: `${savedVerses} verse commentaries cached for offline study.`,
+    };
+    onProgress(done);
+    return done;
+  }
+
+  // Provider 3: HelloAO (fetch exact books.json list, then parallel chapter batches)
+  const booksRes = await fetchJsonWithTimeout<{
+    books?: Array<{ id: string; commonName?: string; numberOfChapters?: number }>;
+  }>(`https://bible.helloao.org/api/c/${encodeURIComponent(meta.id)}/books.json`, 10000, signal);
+
+  const chapterTasks: Array<{ usfm: string; name: string; chapter: number }> = [];
+  for (const b of booksRes?.books ?? []) {
+    const kjvBook = getBookByUsfm(b.id);
+    if (!kjvBook) continue;
+    const chCount = Math.min(b.numberOfChapters ?? kjvBook.chapters, kjvBook.chapters);
+    for (let ch = 1; ch <= chCount; ch++) {
+      chapterTasks.push({ usfm: kjvBook.usfm, name: kjvBook.name, chapter: ch });
+    }
+  }
+
+  const total = chapterTasks.length;
+  if (total === 0) {
+    const errRes: CommentaryDownloadProgress = {
+      commentaryId: meta.id,
+      completed: 0,
+      total: 0,
+      savedChapters: 0,
+      currentLabel: `${meta.shortName} · Unavailable`,
+      phase: 'error',
+      message: 'Could not load chapter index right now.',
+    };
+    onProgress(errRes);
+    return errRes;
+  }
+
+  let completed = 0;
+  let savedChapters = 0;
+  const CH_BATCH = 10;
+
+  for (let i = 0; i < chapterTasks.length; i += CH_BATCH) {
+    if (signal?.aborted) {
+      const paused: CommentaryDownloadProgress = {
+        commentaryId: meta.id,
+        completed,
+        total,
+        savedChapters,
+        currentLabel: `${meta.shortName} · Paused (${completed}/${total} ch)`,
+        phase: 'paused',
+        message: 'Tap Resume anytime to continue where you stopped.',
+      };
+      onProgress(paused);
+      notifyOfflineLibraryUpdated();
+      return paused;
+    }
+
+    const slice = chapterTasks.slice(i, i + CH_BATCH);
+    const idbBatch: Array<{ key: string; value: StudyNoteEntry[] }> = [];
+
+    await Promise.all(
+      slice.map(async (task) => {
+        const key = `${meta.id}|${task.usfm}|${task.chapter}`;
+        if (cachedKeys.has(key)) {
+          savedChapters++;
+          completed++;
+          return;
+        }
+        try {
+          const data = await fetchJsonWithTimeout<{
+            chapter?: { content?: Array<{ type?: string; number?: number; content?: unknown[] }> };
+          }>(
+            `https://bible.helloao.org/api/c/${encodeURIComponent(meta.id)}/${task.usfm}/${task.chapter}.json`,
+            9000,
+            signal
+          );
+          const rawContent = data?.chapter?.content;
+          if (Array.isArray(rawContent)) {
+            const entries: StudyNoteEntry[] = [];
+            for (const item of rawContent) {
+              if (item && typeof item.number === 'number' && Array.isArray(item.content)) {
+                const text = extractCommentaryText(item.content);
+                if (text) entries.push({ verse: item.number, text });
+              }
+            }
+            if (entries.length > 0) {
+              commentaryMemoryCache.set(key, entries);
+              idbBatch.push({ key, value: entries });
+              savedChapters++;
+            }
+          }
+        } catch {
+          // Skip missing/transient chapter; resumable on retry
+        } finally {
+          completed++;
+        }
+      })
+    );
+
+    if (idbBatch.length > 0) {
+      await idbPutCommentaryBatch(idbBatch);
+    }
+
+    const lastTask = slice[slice.length - 1];
+    onProgress({
+      commentaryId: meta.id,
+      completed,
+      total,
+      savedChapters,
+      currentLabel: `${meta.shortName} · ${lastTask.name} ${lastTask.chapter}`,
+      phase: 'downloading',
+    });
+  }
+
+  notifyOfflineLibraryUpdated();
+  const done: CommentaryDownloadProgress = {
+    commentaryId: meta.id,
+    completed: total,
+    total,
+    savedChapters,
+    currentLabel: `${meta.shortName} saved offline`,
+    phase: 'done',
+    message: `${savedChapters} chapters ready offline.`,
+  };
+  onProgress(done);
+  return done;
 }
 
 /**
@@ -1561,7 +2718,7 @@ export async function downloadBibleVersionPack(
       const controller = new AbortController();
       const abortRelay = () => controller.abort();
       signal?.addEventListener('abort', abortRelay, { once: true });
-      const timer = window.setTimeout(() => controller.abort(), 20_000);
+      const timer = window.setTimeout(() => controller.abort(), 45_000);
 
       try {
         const res = await fetch(
@@ -1688,7 +2845,7 @@ export async function downloadBibleVersionPack(
   const missing = allTargets.filter((t) => !existingKeys.has(t.cacheKey));
   let completed = total - missing.length;
   let failed = 0;
-  const BATCH_SIZE = 8;
+  const BATCH_SIZE = 10;
 
   for (let i = 0; i < missing.length; i += BATCH_SIZE) {
     if (signal?.aborted) {

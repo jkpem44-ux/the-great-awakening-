@@ -39,6 +39,7 @@ import {
 } from './components/AppOnboardingGate';
 import { WebsiteEditorialModal } from './components/WebsiteEditorialModal';
 import { detectDeviceContext, IOS_WEBAPP_MODE_EVENT } from './utils/deviceAndClipboard';
+import { runInsidePopstateClose } from './utils/backNavigation';
 import {
   checkForApkUpdate,
   detectAndAnnounceAppliedUpdate,
@@ -447,10 +448,12 @@ export default function App() {
       }
       const prevHash = prevHashRef.current || '';
       const hashAtPop = window.location.hash || '';
-      overlayClosedByPopRef.current = true;
-      const handled = tryCloseTopOverlayRef.current();
+      const handled = runInsidePopstateClose(() => tryCloseTopOverlayRef.current());
       if (handled) {
-        overlayPushedRef.current = false;
+        if (!hasAnyOverlayOpenRef.current) {
+          overlayClosedByPopRef.current = true;
+          overlayPushedRef.current = false;
+        }
         if (hashAtPop !== prevHash) {
           window.history.pushState(
             null,
@@ -509,6 +512,8 @@ export default function App() {
     drawerOpen ||
     Boolean(appSheet) ||
     Boolean(webModal);
+  const hasAnyOverlayOpenRef = useRef(hasAnyOverlayOpen);
+  hasAnyOverlayOpenRef.current = hasAnyOverlayOpen;
 
   useEffect(() => {
     if (isNativeAndroid) return;
@@ -749,34 +754,50 @@ export default function App() {
       return true;
     }
     if (s.adminOpen) {
+      overlayClosedByPopRef.current = true;
+      overlayPushedRef.current = false;
       s.closeAdminModal();
       return true;
     }
     if (s.settingsOpen) {
+      overlayClosedByPopRef.current = true;
+      overlayPushedRef.current = false;
       setSettingsOpen(false);
       return true;
     }
     if (s.tourOpen) {
+      overlayClosedByPopRef.current = true;
+      overlayPushedRef.current = false;
       setTourOpen(false);
       return true;
     }
     if (s.pdfOpen) {
+      overlayClosedByPopRef.current = true;
+      overlayPushedRef.current = false;
       setPdfOpen(false);
       return true;
     }
     if (s.seasonModalOpen) {
+      overlayClosedByPopRef.current = true;
+      overlayPushedRef.current = false;
       s.handleCloseSeasonModal();
       return true;
     }
     if (s.drawerOpen) {
+      overlayClosedByPopRef.current = true;
+      overlayPushedRef.current = false;
       setDrawerOpen(false);
       return true;
     }
     if (s.appSheet) {
+      overlayClosedByPopRef.current = true;
+      overlayPushedRef.current = false;
       setAppSheet(null);
       return true;
     }
     if (s.webModal) {
+      overlayClosedByPopRef.current = true;
+      overlayPushedRef.current = false;
       setWebModal(null);
       return true;
     }
@@ -1232,6 +1253,7 @@ export default function App() {
             onClose={closeAdminModal}
             onApprovedChanged={() => void loadApprovedTestimonies()}
             onOpenAppPreview={openAdminAppPreview}
+            isAppContext={isAppExperience}
           />
         </Suspense>
         <OfflineIndicator />

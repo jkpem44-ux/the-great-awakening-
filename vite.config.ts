@@ -83,10 +83,15 @@ export default defineConfig(() => {
               urlPattern: ({ request }) => request.mode === 'navigate',
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'pages-network-first-v4',
+                cacheName: 'pages-network-first-v5',
                 networkTimeoutSeconds: 3,
                 cacheableResponse: {statuses: [0, 200]},
               },
+            },
+            {
+              // Never serve stale version manifests from the service worker cache
+              urlPattern: /\/version\.json(?:\?.*)?$/i,
+              handler: 'NetworkOnly',
             },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -118,12 +123,12 @@ export default defineConfig(() => {
               },
             },
             {
-              // Keep recent logo/emblem/share images cached without bloating phone storage
+              // Keep logos/emblems/share images instant offline while refreshing seamlessly in background
               urlPattern: /\.(?:png|jpg|jpeg|webp)$/i,
-              handler: 'CacheFirst',
+              handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'fellowship-images-cache-v4',
-                expiration: {maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 30},
+                cacheName: 'fellowship-images-cache-v5',
+                expiration: {maxEntries: 48, maxAgeSeconds: 60 * 60 * 24 * 7},
                 cacheableResponse: {statuses: [0, 200]},
               },
             },

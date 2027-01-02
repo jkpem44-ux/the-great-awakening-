@@ -86,6 +86,7 @@ import {
   fetchVerseSnippet,
   RELATED_FILTER_OPTIONS,
   selectDiverseRelatedRefs,
+  studyEntryCoversVerse,
   type BibleChapterData,
   type CrossReferenceItem,
   type RelatedFilterMode,
@@ -105,8 +106,17 @@ import {
 } from '../utils/bibleStudyStorage';
 import {
   BIBLE_OFFLINE_UPDATED_EVENT,
+  getExpectedVersionChapters,
   getOfflineLibraryStats,
 } from '../utils/bibleOfflineDb';
+import {
+  getVersionSavedPercent,
+  isVersionFullySaved,
+  startFullVersionDownload,
+  stopVersionDownload,
+  subscribeBibleDownloads,
+  type BibleDownloadSnapshot,
+} from '../utils/bibleDownloadManager';
 import {
   deleteCloudHighlight,
   deleteCloudNote,
@@ -137,7 +147,14 @@ import { BibleExplorePanel, type ExplorePanelTab } from './bible/BibleExplorePan
 import { BibleStandaloneStudySection } from './bible/BibleStandaloneStudySection';
 import { BibleGrowSection } from './bible/BibleGrowSection';
 import { BibleCompareModal } from './bible/BibleCompareModal';
+import { BibleAllCommentariesModal } from './bible/BibleAllCommentariesModal';
 import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
+import {
+  adoptOverlayHistoryStep,
+  consumeHistoryStepEvent,
+  pushHistoryStepEvent,
+  useOverlayHistoryStep,
+} from '../utils/backNavigation';
 
 interface BibleReaderPageProps {
   initialRef?: string | null;
@@ -190,14 +207,20 @@ export function BibleReaderPage({
     if (!initialRef) return null;
     return parseScriptureReference(initialRef)?.verse ?? null;
   });
-  const [spotlightVerse, setSpotlightVerse] = useState<number | null>(null);
+  const [downloadSnap, setDownloadSnap] = useState<BibleDownloadSnapshot>({
+    activeVersionIds: [],
+    progressByVersion: {},
+    stats: null,
+  });
+  const [spotlightVerses, setSpotlightVerses] = useState<number[]>([]);
 
   interface BibleNavSnapshot {
     section: ReaderSection;
     book: string;
     chapter: number;
+    versionId: string;
     targetVerse: number | null;
-    spotlightVerse: number | null;
+    spotlightVerses: number[];
     booksSelectedBookName: string | null;
   }
   const bibleNavHistoryRef = useRef<BibleNavSnapshot[]>([]);
@@ -247,6 +270,8 @@ export function BibleReaderPage({
   const [shareImageFeedback, setShareImageFeedback] = useState<string | null>(null);
   const [iosPreview, setIosPreview] = useState<{ url: string; filename: string } | null>(null);
   const [compareModalOpen, setCompareModalOpen] = useState(false);
+  const [compareVersesOverride, setCompareVersesOverride] = useState<number[] | null>(null);
+  const [allCommentariesVerses, setAllCommentariesVerses] = useState<number[] | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [audioBarOpen, setAudioBarOpen] = useState(false);
@@ -306,6 +331,10 @@ export function BibleReaderPage({
   }, [iosPreview]);
 
   useEffect(() => {
+    return subscribeBibleDownloads(setDownloadSnap);
+  }, []);
+
+  useEffect(() => {
     const refreshOffline = () => {
       void getOfflineLibraryStats()
         .then((stats) => setOfflineVersionIds(new Set(stats.downloadedVersionIds)))
@@ -318,13 +347,14 @@ export function BibleReaderPage({
     return () => window.removeEventListener(BIBLE_OFFLINE_UPDATED_EVENT, refreshOffline);
   }, [versionModalOpen]);
 
-  const pushBibleHistory = useCallback(() => {
+  const pushBibleHistory = useCallback((opts?: { skipBrowserPush?: boolean }) => {
     const snap: BibleNavSnapshot = {
       section,
       book: location.book,
       chapter: location.chapter,
+      versionId: version.id,
       targetVerse,
-      spotlightVerse,
+      spotlightVerses,
       booksSelectedBookName,
     };
     if (section === 'search') {
@@ -332,28 +362,25 @@ export function BibleReaderPage({
     }
     bibleNavHistoryRef.current.push(snap);
     if (bibleNavHistoryRef.current.length > 35) bibleNavHistoryRef.current.shift();
-    try {
-      window.dispatchEvent(new CustomEvent('ga-push-history-step'));
-    } catch {
-      // non-fatal
+    if (!opts?.skipBrowserPush) {
+      pushHistoryStepEvent();
     }
-  }, [section, location.book, location.chapter, targetVerse, spotlightVerse, booksSelectedBookName]);
+  }, [section, location.book, location.chapter, version.id, targetVerse, spotlightVerses, booksSelectedBookName]);
 
   const goBackOneBibleStep = useCallback(
     (opts?: { fromUiButton?: boolean }): boolean => {
       const prev = bibleNavHistoryRef.current.pop();
       if (prev) {
         if (opts?.fromUiButton) {
-          try {
-            window.dispatchEvent(new CustomEvent('ga-consume-history-step'));
-          } catch {
-            // non-fatal
-          }
+          consumeHistoryStepEvent();
         }
         setSection(prev.section);
         setLocation({ book: prev.book, chapter: prev.chapter });
+        if (prev.versionId && prev.versionId !== version.id) {
+          updateUiPrefs((curr) => ({ ...curr, preferredVersion: prev.versionId }));
+        }
         setTargetVerse(prev.targetVerse);
-        setSpotlightVerse(prev.spotlightVerse);
+        setSpotlightVerses(prev.spotlightVerses);
         setSelectedVerses([]);
         setBooksSelectedBookName(prev.booksSelectedBookName);
         if (prev.section === 'search') {
@@ -369,13 +396,25 @@ export function BibleReaderPage({
       }
       if (section !== 'read') {
         setSection('read');
-        setSpotlightVerse(null);
+        setSpotlightVerses([]);
         return true;
       }
       return false;
     },
-    [booksSelectedBookName, section]
+    [booksSelectedBookName, section, version.id, updateUiPrefs]
   );
+
+  // Track internal modal/drawer overlays in browser history so phone Back always closes them first
+  const isMobileExploreOpen =
+    exploreOpen && typeof window !== 'undefined' && window.innerWidth < 1280;
+  useOverlayHistoryStep(Boolean(iosPreview));
+  useOverlayHistoryStep(compareModalOpen);
+  useOverlayHistoryStep(noteModalOpen);
+  useOverlayHistoryStep(Boolean(shareModalData));
+  useOverlayHistoryStep(versionModalOpen);
+  useOverlayHistoryStep(mobileToolsOpen);
+  useOverlayHistoryStep(mobileNavOpen);
+  useOverlayHistoryStep(isMobileExploreOpen);
 
   useEffect(() => {
     const hasModalOpen =
@@ -398,8 +437,13 @@ export function BibleReaderPage({
         });
         return true;
       }
+      if (allCommentariesVerses) {
+        setAllCommentariesVerses(null);
+        return true;
+      }
       if (compareModalOpen) {
         setCompareModalOpen(false);
+        setCompareVersesOverride(null);
         return true;
       }
       if (noteModalOpen) {
@@ -431,11 +475,6 @@ export function BibleReaderPage({
         setExploreOpen(false);
         return true;
       }
-      if (spotlightVerse !== null && section === 'read') {
-        setSpotlightVerse(null);
-        setTargetVerse(null);
-        return true;
-      }
       return goBackOneBibleStep();
     };
 
@@ -453,6 +492,7 @@ export function BibleReaderPage({
     };
   }, [
     iosPreview,
+    allCommentariesVerses,
     compareModalOpen,
     noteModalOpen,
     shareModalData,
@@ -461,8 +501,6 @@ export function BibleReaderPage({
     mobileToolsOpen,
     mobileNavOpen,
     exploreOpen,
-    spotlightVerse,
-    section,
     goBackOneBibleStep,
   ]);
 
@@ -770,20 +808,25 @@ export function BibleReaderPage({
     book: string,
     chapter: number,
     verse?: number,
-    opts?: { switchVersion?: string; spotlight?: boolean }
+    opts?: {
+      switchVersion?: string;
+      spotlight?: boolean;
+      spotlightList?: number[];
+      skipBrowserPush?: boolean;
+    }
   ) => {
     const meta = getBookMeta(book);
     if (!meta) return;
     const safeCh = Math.max(1, Math.min(meta.chapters, chapter));
     const nextTarget = verse ?? null;
     const moved =
-      Boolean(opts?.switchVersion) ||
+      Boolean(opts?.switchVersion && opts.switchVersion !== version.id) ||
       section !== 'read' ||
       meta.name !== location.book ||
       safeCh !== location.chapter ||
       nextTarget !== targetVerse;
     if (moved) {
-      pushBibleHistory();
+      pushBibleHistory({ skipBrowserPush: opts?.skipBrowserPush });
     }
     if (opts?.switchVersion) {
       updateUiPrefs((prev) => ({ ...prev, preferredVersion: opts.switchVersion! }));
@@ -791,11 +834,14 @@ export function BibleReaderPage({
     setSection('read');
     setLocation({ book: meta.name, chapter: safeCh });
     setTargetVerse(nextTarget);
-    if (opts?.spotlight && verse) {
-      setSpotlightVerse(verse);
+    if (opts?.spotlightList && opts.spotlightList.length > 0) {
+      setSpotlightVerses(opts.spotlightList);
+      setSelectedVerses([]);
+    } else if (opts?.spotlight && verse) {
+      setSpotlightVerses([verse]);
       setSelectedVerses([]);
     } else {
-      setSpotlightVerse(null);
+      setSpotlightVerses([]);
       setSelectedVerses(verse ? [verse] : []);
     }
     setMobileNavOpen(false);
@@ -809,7 +855,7 @@ export function BibleReaderPage({
     if (next !== section) {
       pushBibleHistory();
     }
-    setSpotlightVerse(null);
+    setSpotlightVerses([]);
     if (next !== 'books') {
       setBooksSelectedBookName(null);
     }
@@ -851,7 +897,7 @@ export function BibleReaderPage({
     if (section !== 'search') {
       pushBibleHistory();
     }
-    setSpotlightVerse(null);
+    setSpotlightVerses([]);
     setSearchSeed(queryText);
     setSearchNonce((n) => n + 1);
     setSection('search');
@@ -1490,7 +1536,7 @@ export function BibleReaderPage({
   return (
     <div
       onClickCapture={(e) => {
-        if (section === 'read' && spotlightVerse !== null) {
+        if (section === 'read' && spotlightVerses.length > 0) {
           const target = e.target as HTMLElement | null;
           if (
             target &&
@@ -1498,7 +1544,7 @@ export function BibleReaderPage({
           ) {
             e.preventDefault();
             e.stopPropagation();
-            setSpotlightVerse(null);
+            setSpotlightVerses([]);
             setTargetVerse(null);
           }
         }
@@ -1901,6 +1947,16 @@ export function BibleReaderPage({
                   onOpenBooks={() => openSection('books', { returnToStudy: true })}
                   onOpenInBible={(v) => navigateTo(location.book, location.chapter, v)}
                   onNavigateVerse={(b, c, v) => navigateTo(b, c, v)}
+                  onOpenAllCommentaries={(targetVerses) => {
+                    const fallback = chapterData?.verses?.[0]?.verse ?? 1;
+                    setAllCommentariesVerses(
+                      targetVerses && targetVerses.length > 0 ? targetVerses : [fallback]
+                    );
+                  }}
+                  onCompareVerse={(v) => {
+                    setCompareVersesOverride([v]);
+                    setCompareModalOpen(true);
+                  }}
                 />
               )}
 
@@ -2133,8 +2189,8 @@ export function BibleReaderPage({
                             isSelected &&
                             selectedVerses[selectedVerses.length - 1] === v.verse;
                           const isTarget = targetVerse === v.verse;
-                          const isSpotlight = spotlightVerse === v.verse;
-                          const isDimmedBySpotlight = spotlightVerse !== null && !isSpotlight;
+                          const isSpotlight = spotlightVerses.includes(v.verse);
+                          const isDimmedBySpotlight = spotlightVerses.length > 0 && !isSpotlight;
 
                           const bgClass = isSpokenVerse
                             ? isNight
@@ -2160,7 +2216,9 @@ export function BibleReaderPage({
                                 .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
                             : [];
                           const inlineStudyEntries = isLastSelected
-                            ? chapterCommentary.filter((entry) => selectedVerses.includes(entry.verse))
+                            ? chapterCommentary.filter((entry) =>
+                                selectedVerses.some((num) => studyEntryCoversVerse(entry, num))
+                              )
                             : [];
                           const activeStudyMeta = getStudyCommentary(commentaryId);
 
@@ -2273,27 +2331,46 @@ export function BibleReaderPage({
                                         </div>
                                         <div className="flex items-center gap-2">
                                           {inlineCardTab === 'study' && (
-                                            <select
-                                              aria-label="Study Bible edition"
-                                              value={commentaryId}
-                                              onChange={(e) =>
-                                                updateUiPrefs((prev) => ({
-                                                  ...prev,
-                                                  preferredCommentary: e.target.value,
-                                                }))
-                                              }
-                                              className={`px-2 py-1 text-[11px] border focus:outline-none focus:border-[#D4AF37] cursor-pointer ${
-                                                isNight
-                                                  ? 'bg-[#1C1912] border-[#332E26] text-[#EED486]'
-                                                  : 'bg-white border-[#D9D1C2] text-[#1C1917]'
-                                              }`}
-                                            >
-                                              {STUDY_COMMENTARIES.map((c) => (
-                                                <option key={c.id} value={c.id}>
-                                                  {c.shortName}
-                                                </option>
-                                              ))}
-                                            </select>
+                                            <>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setAllCommentariesVerses(
+                                                    selectedVerses.length > 0
+                                                      ? [...selectedVerses].sort((a, b) => a - b)
+                                                      : [chapterData?.verses?.[0]?.verse ?? 1]
+                                                  )
+                                                }
+                                                className={`px-2 py-1 text-[11px] font-medium border transition-colors cursor-pointer touch-manipulation ${
+                                                  isNight
+                                                    ? 'bg-[#1F1A11] border-[#D4AF37]/45 text-[#EED486] hover:border-[#D4AF37]'
+                                                    : 'bg-[#FAF8F3] border-[#D4AF37]/55 text-[#7F5E10] hover:border-[#7F5E10]'
+                                                }`}
+                                              >
+                                                All
+                                              </button>
+                                              <select
+                                                aria-label="Study Bible edition"
+                                                value={commentaryId}
+                                                onChange={(e) =>
+                                                  updateUiPrefs((prev) => ({
+                                                    ...prev,
+                                                    preferredCommentary: e.target.value,
+                                                  }))
+                                                }
+                                                className={`px-2 py-1 text-[11px] border focus:outline-none focus:border-[#D4AF37] cursor-pointer ${
+                                                  isNight
+                                                    ? 'bg-[#1C1912] border-[#332E26] text-[#EED486]'
+                                                    : 'bg-white border-[#D9D1C2] text-[#1C1917]'
+                                                }`}
+                                              >
+                                                {STUDY_COMMENTARIES.map((c) => (
+                                                  <option key={c.id} value={c.id}>
+                                                    {c.shortName}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </>
                                           )}
                                           <button
                                             type="button"
@@ -2361,11 +2438,25 @@ export function BibleReaderPage({
                                               ))}
                                             </div>
                                           ) : (
-                                            <p className={`text-xs ${muted}`}>
-                                              No {activeStudyMeta.shortName} commentary specifically for{' '}
-                                              {selectedRefLabel}. Switch edition above or open the full
-                                              Study page.
-                                            </p>
+                                            <div className="space-y-1.5">
+                                              <p className={`text-xs ${muted}`}>
+                                                No {activeStudyMeta.shortName} commentary specifically for{' '}
+                                                {selectedRefLabel}.
+                                              </p>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setAllCommentariesVerses(
+                                                    selectedVerses.length > 0
+                                                      ? [...selectedVerses].sort((a, b) => a - b)
+                                                      : [chapterData?.verses?.[0]?.verse ?? 1]
+                                                  )
+                                                }
+                                                className="text-xs font-medium text-[#B08A24] hover:underline cursor-pointer"
+                                              >
+                                                View what all commentaries say →
+                                              </button>
+                                            </div>
                                           )}
 
                                           <div className="pt-1 flex items-center justify-between gap-2 border-t border-[#D4AF37]/20">
@@ -2705,6 +2796,13 @@ export function BibleReaderPage({
                 onQuickSearch={handleQuickSearch}
                 onNavigate={(b, c, v) => navigateTo(b, c, v)}
                 onOpenSection={(s) => openSection(s)}
+                onOpenAllCommentaries={() =>
+                  setAllCommentariesVerses(
+                    selectedVerses.length > 0
+                      ? [...selectedVerses].sort((a, b) => a - b)
+                      : [chapterData?.verses?.[0]?.verse ?? 1]
+                  )
+                }
                 onClose={() => setExploreOpen(false)}
               />
             </div>
@@ -2745,6 +2843,14 @@ export function BibleReaderPage({
                   onOpenSection={(s) => {
                     setExploreOpen(false);
                     openSection(s);
+                  }}
+                  onOpenAllCommentaries={() => {
+                    setExploreOpen(false);
+                    setAllCommentariesVerses(
+                      selectedVerses.length > 0
+                        ? [...selectedVerses].sort((a, b) => a - b)
+                        : [chapterData?.verses?.[0]?.verse ?? 1]
+                    );
                   }}
                   onClose={() => setExploreOpen(false)}
                 />
@@ -3009,25 +3115,72 @@ export function BibleReaderPage({
       )}
 
       {/* Side-by-Side Version Compare Modal */}
-      {selectedVerseObjects.length > 0 && (
-        <BibleCompareModal
-          open={compareModalOpen}
-          book={location.book}
-          chapter={location.chapter}
-          startVerse={selectedVerseObjects[0].verse}
-          endVerse={
-            selectedVerseObjects.length > 1
-              ? selectedVerseObjects[selectedVerseObjects.length - 1].verse
-              : undefined
-          }
-          primaryVersion={version}
-          primaryText={selectedCombinedText}
-          isNight={isNight}
-          onClose={() => setCompareModalOpen(false)}
-        />
-      )}
+      {(() => {
+        const targetObjs =
+          compareVersesOverride && compareVersesOverride.length > 0 && chapterData
+            ? chapterData.verses.filter((v) => compareVersesOverride.includes(v.verse))
+            : selectedVerseObjects;
+        if (targetObjs.length === 0) return null;
+        const primaryTextForCompare =
+          targetObjs.length === 1
+            ? targetObjs[0].text
+            : targetObjs.map((v) => `${v.verse} ${v.text}`).join(' ');
+        return (
+          <BibleCompareModal
+            open={compareModalOpen}
+            book={location.book}
+            chapter={location.chapter}
+            startVerse={targetObjs[0].verse}
+            endVerse={targetObjs.length > 1 ? targetObjs[targetObjs.length - 1].verse : undefined}
+            primaryVersion={version}
+            primaryText={primaryTextForCompare}
+            isNight={isNight}
+            onClose={() => {
+              setCompareModalOpen(false);
+              setCompareVersesOverride(null);
+            }}
+            onSelectVersionChapter={(targetVerId) => {
+              const nums = targetObjs.map((v) => v.verse);
+              const firstVerse = nums[0];
+              adoptOverlayHistoryStep();
+              setCompareModalOpen(false);
+              setCompareVersesOverride(null);
+              navigateTo(location.book, location.chapter, firstVerse, {
+                switchVersion: targetVerId,
+                spotlight: true,
+                spotlightList: nums,
+                skipBrowserPush: true,
+              });
+            }}
+          />
+        );
+      })()}
 
-      {/* Bible Version Picker Modal (32 Free Translations) */}
+      {/* All Study Commentaries Modal */}
+      <BibleAllCommentariesModal
+        open={Boolean(allCommentariesVerses && allCommentariesVerses.length > 0)}
+        book={location.book}
+        chapter={location.chapter}
+        verses={allCommentariesVerses ?? []}
+        verseTextPreview={(() => {
+          if (!allCommentariesVerses || allCommentariesVerses.length === 0 || !chapterData) {
+            return '';
+          }
+          const targetSet = new Set(allCommentariesVerses);
+          return chapterData.verses
+            .filter((v) => targetSet.has(v.verse))
+            .map((v) => v.text)
+            .join(' ');
+        })()}
+        preferredCommentaryId={commentaryId}
+        isNight={isNight}
+        onClose={() => setAllCommentariesVerses(null)}
+        onSelectDefaultCommentary={(id) =>
+          updateUiPrefs((prev) => ({ ...prev, preferredCommentary: id }))
+        }
+      />
+
+      {/* Bible Version Picker Modal (All Free Translations + Side-by-Side Full Offline Download) */}
       {versionModalOpen && (
         <div
           role="dialog"
@@ -3048,7 +3201,7 @@ export function BibleReaderPage({
                   Bible Translations ({BIBLE_VERSIONS.length})
                 </h2>
                 <p className="text-[11px] text-[#A99F8D]">
-                  Choose a translation — applies to Bible &amp; Daily Scripture
+                  Choose a translation or save full versions offline
                 </p>
               </div>
               <button
@@ -3068,22 +3221,35 @@ export function BibleReaderPage({
                 type="text"
                 value={versionFilter}
                 onChange={(e) => setVersionFilter(e.target.value)}
-                placeholder="Filter translations (e.g. KJV, NET, Webster, Darby)..."
+                placeholder="Filter translations (e.g. KJV, BSB, NET, Webster, Darby)..."
                 aria-label="Filter Bible translations"
                 className="w-full px-3 py-2 text-base sm:text-xs bg-[#FAF8F3] border border-[#D9D1C2] focus:outline-none focus:border-[#7F5E10]"
               />
-              <button
-                type="button"
-                onClick={() => {
-                  setVersionModalOpen(false);
-                  setVersionFilter('');
-                  openSection('books');
-                }}
-                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#7F5E10] hover:underline cursor-pointer"
-              >
-                <Download className="w-3 h-3" />
-                Download or manage offline Bible versions →
-              </button>
+              {downloadSnap.activeVersionIds.length > 0 && (
+                <div className="px-3 py-2 text-[11px] bg-[#FAF6E8] border border-[#D4AF37]/50 text-[#7F5E10] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 font-medium">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      <span>
+                        Downloading {downloadSnap.activeVersionIds.length}{' '}
+                        {downloadSnap.activeVersionIds.length === 1 ? 'version' : 'versions'}...
+                      </span>
+                    </span>
+                    <span className="tabular-nums text-[10px] opacity-80">
+                      {downloadSnap.activeVersionIds
+                        .map((id) => {
+                          const p = downloadSnap.progressByVersion[id];
+                          const pct =
+                            p && p.total > 0
+                              ? Math.min(100, Math.round((p.completed / p.total) * 100))
+                              : 0;
+                          return `${id} ${pct}%`;
+                        })
+                        .join(' · ')}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-[#E4DDD0]">
               {BIBLE_VERSIONS.filter((v) => {
@@ -3092,42 +3258,89 @@ export function BibleReaderPage({
                 return `${v.shortName} ${v.name} ${v.styleNote}`.toLowerCase().includes(q);
               }).map((v) => {
                 const active = v.id === version.id;
-                const isSavedOffline = offlineVersionIds.has(v.id);
+                const isSavedFull =
+                  isVersionFullySaved(downloadSnap.stats, v.id) ||
+                  (!downloadSnap.stats && offlineVersionIds.has(v.id));
+                const savedCount = downloadSnap.stats?.chaptersByVersion?.[v.id] ?? 0;
+                const expectedCount = getExpectedVersionChapters(v.testamentScope);
+                const savedPct = getVersionSavedPercent(downloadSnap.stats, v.id);
+                const isThisDownloading = downloadSnap.activeVersionIds.includes(v.id);
+                const itemProgress = downloadSnap.progressByVersion[v.id];
+                const activePct =
+                  isThisDownloading && itemProgress && itemProgress.total > 0
+                    ? Math.min(
+                        100,
+                        Math.round((itemProgress.completed / itemProgress.total) * 100)
+                      )
+                    : savedPct;
+
                 return (
-                  <button
+                  <div
                     key={v.id}
-                    type="button"
-                    onClick={() => {
-                      updateUiPrefs((prev) => ({ ...prev, preferredVersion: v.id }));
-                      setVersionModalOpen(false);
-                      setVersionFilter('');
-                      showToast(`Switched to ${v.name}`);
-                    }}
-                    className={`w-full text-left px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer touch-manipulation ${
+                    className={`w-full px-4 sm:px-5 py-3 flex items-center justify-between gap-2.5 transition-colors ${
                       active ? 'bg-[#F3EFE6]' : 'bg-white hover:bg-[#FAF8F3]'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-[#1C1917]">
-                        <span className="font-display text-[#7F5E10] mr-2">{v.shortName}</span>
-                        {v.name}
-                        {isSavedOffline && (
-                          <span className="ml-2 text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 bg-[#EAE2D1] text-[#7F5E10]">
-                            Offline
-                          </span>
-                        )}
-                      </p>
-                      <p className="mt-0.5 text-xs text-[#6B6257]">
-                        {v.styleNote}
-                        {v.testamentScope === 'OT'
-                          ? ' · Old Testament'
-                          : v.testamentScope === 'NT'
-                            ? ' · New Testament'
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateUiPrefs((prev) => ({ ...prev, preferredVersion: v.id }));
+                        setVersionModalOpen(false);
+                        setVersionFilter('');
+                        showToast(`Switched to ${v.name}`);
+                      }}
+                      className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer touch-manipulation"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-[#1C1917] flex items-center gap-1.5 flex-wrap">
+                          <span className="font-display text-[#7F5E10]">{v.shortName}</span>
+                          <span className="truncate">{v.name}</span>
+                          {active && <Check className="w-3.5 h-3.5 text-[#7F5E10] shrink-0" />}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[#6B6257] truncate">
+                          {v.styleNote}
+                          {savedCount > 0 && !isSavedFull
+                            ? ` · ${savedCount}/${expectedCount} ch`
                             : ''}
-                      </p>
-                    </div>
-                    {active && <Check className="w-4 h-4 text-[#7F5E10] shrink-0" />}
-                  </button>
+                        </p>
+                      </div>
+                    </button>
+
+                    {/* Side-by-side concurrent full-version download control (no delete, no testament-only) */}
+                    {isSavedFull ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] uppercase tracking-[0.06em] font-medium bg-[#EAE2D1] text-[#5C4410] shrink-0">
+                        <Check className="w-3 h-3" />
+                        Offline
+                      </span>
+                    ) : isThisDownloading ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          stopVersionDownload(v.id);
+                        }}
+                        aria-label={`Pause downloading ${v.shortName}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium border border-[#D4AF37] bg-[#FAF6E8] text-[#7F5E10] tabular-nums shrink-0 cursor-pointer touch-manipulation"
+                      >
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>{activePct}%</span>
+                        <Square className="w-2.5 h-2.5 fill-current" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void startFullVersionDownload(v.id, commentaryId);
+                        }}
+                        aria-label={`Download ${v.name} for offline reading`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium border border-[#D4AF37]/70 bg-[#FAF6E8] text-[#7F5E10] hover:bg-[#D4AF37] hover:text-[#0A0907] transition-colors shrink-0 cursor-pointer touch-manipulation"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{savedCount > 0 ? `${savedPct}%` : 'Download'}</span>
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>

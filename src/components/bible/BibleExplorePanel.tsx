@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   STUDY_COMMENTARIES,
+  getCommentaryScopeLabel,
   getStudyCommentary,
   type BibleVersionConfig,
 } from '../../data/bibleVersions';
@@ -21,6 +22,7 @@ import {
   fetchVerseSnippet,
   RELATED_FILTER_OPTIONS,
   selectDiverseRelatedRefs,
+  studyEntryCoversVerse,
   type CrossReferenceItem,
   type RelatedFilterMode,
   type StudyNoteEntry,
@@ -46,6 +48,7 @@ interface BibleExplorePanelProps {
   onQuickSearch: (query: string) => void;
   onNavigate: (book: string, chapter: number, verse?: number) => void;
   onOpenSection: (section: 'books' | 'highlights' | 'notes') => void;
+  onOpenAllCommentaries?: () => void;
   onClose: () => void;
 }
 
@@ -65,9 +68,11 @@ export function BibleExplorePanel({
   onQuickSearch,
   onNavigate,
   onOpenSection,
+  onOpenAllCommentaries,
   onClose,
 }: BibleExplorePanelProps) {
   const [searchInput, setSearchInput] = useState('');
+  const [commentarySearch, setCommentarySearch] = useState('');
   const [snippets, setSnippets] = useState<Record<string, string>>({});
   const [studyNotes, setStudyNotes] = useState<StudyNoteEntry[]>([]);
   const [loadingStudy, setLoadingStudy] = useState(false);
@@ -183,10 +188,25 @@ export function BibleExplorePanel({
   const orderedStudyNotes =
     selectedVerses.length > 0
       ? [
-          ...studyNotes.filter((n) => selectedVerses.includes(n.verse)),
-          ...studyNotes.filter((n) => !selectedVerses.includes(n.verse)),
+          ...studyNotes.filter((n) =>
+            selectedVerses.some((v) => studyEntryCoversVerse(n, v))
+          ),
+          ...studyNotes.filter(
+            (n) => !selectedVerses.some((v) => studyEntryCoversVerse(n, v))
+          ),
         ]
       : studyNotes;
+
+  const filteredCommentaries = STUDY_COMMENTARIES.filter((c) => {
+    const q = commentarySearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      c.name.toLowerCase().includes(q) ||
+      c.shortName.toLowerCase().includes(q) ||
+      c.description.toLowerCase().includes(q) ||
+      getCommentaryScopeLabel(c.scope).toLowerCase().includes(q)
+    );
+  });
 
   const panelBg = isNight ? 'bg-[#12100C] border-[#2E2921] text-[#F1EAE0]' : 'bg-white border-[#DFD7C8] text-[#1C1917]';
   const cardBg = isNight ? 'bg-[#18150F] border-[#2E2921]' : 'bg-[#FAF8F3] border-[#E4DDD0]';
@@ -413,24 +433,86 @@ export function BibleExplorePanel({
         {activeTab === 'study' && (
           <>
             <div className="space-y-2">
-              <label
-                htmlFor="study-commentary-select"
-                className={`block text-[10px] uppercase tracking-[0.14em] ${muted}`}
-              >
-                Study Bible Edition
-              </label>
-              <select
-                id="study-commentary-select"
-                value={activeCommentary.id}
-                onChange={(e) => onCommentaryChange(e.target.value)}
-                className={`w-full px-3 py-2 text-xs border rounded-sm focus:outline-none focus:border-[#D4AF37] cursor-pointer ${cardBg}`}
-              >
-                {STUDY_COMMENTARIES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="study-commentary-select"
+                  className={`block text-[10px] uppercase tracking-[0.14em] ${muted}`}
+                >
+                  Study Bible Edition
+                </label>
+                {onOpenAllCommentaries && (
+                  <button
+                    type="button"
+                    onClick={onOpenAllCommentaries}
+                    className="text-[10px] font-medium uppercase tracking-[0.08em] text-[#B08A24] hover:underline cursor-pointer"
+                  >
+                    All Commentaries
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Search className={`w-3 h-3 absolute left-2.5 top-1/2 -translate-y-1/2 ${muted}`} />
+                <input
+                  type="text"
+                  value={commentarySearch}
+                  onChange={(e) => setCommentarySearch(e.target.value)}
+                  placeholder="Find commentary..."
+                  className={`w-full pl-7 pr-6 py-1.5 text-xs border rounded-sm focus:outline-none focus:border-[#D4AF37] ${cardBg}`}
+                />
+                {commentarySearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCommentarySearch('')}
+                    aria-label="Clear commentary search"
+                    className={`absolute right-2 top-1/2 -translate-y-1/2 ${muted} hover:text-[#D4AF37] cursor-pointer`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+              {commentarySearch.trim() ? (
+                <div className={`max-h-40 overflow-y-auto border divide-y divide-[#D4AF37]/15 ${cardBg}`}>
+                  {filteredCommentaries.length === 0 ? (
+                    <p className={`px-3 py-2 text-[11px] ${muted}`}>No matching commentary.</p>
+                  ) : (
+                    filteredCommentaries.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          onCommentaryChange(c.id);
+                          setCommentarySearch('');
+                        }}
+                        className={`w-full text-left px-3 py-2 text-xs hover:bg-[#D4AF37]/15 cursor-pointer ${
+                          c.id === activeCommentary.id ? 'text-[#B08A24] font-medium' : ''
+                        }`}
+                      >
+                        {c.name}
+                        {c.scope && c.scope !== 'ALL' && (
+                          <span className={`ml-1.5 text-[10px] ${muted}`}>
+                            ({getCommentaryScopeLabel(c.scope)})
+                          </span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <select
+                  id="study-commentary-select"
+                  value={activeCommentary.id}
+                  onChange={(e) => onCommentaryChange(e.target.value)}
+                  className={`w-full px-3 py-2 text-xs border rounded-sm focus:outline-none focus:border-[#D4AF37] cursor-pointer ${cardBg}`}
+                >
+                  {STUDY_COMMENTARIES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.scope && c.scope !== 'ALL'
+                        ? `${c.name} (${getCommentaryScopeLabel(c.scope)})`
+                        : c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <p className={`text-[11px] leading-relaxed ${muted}`}>
                 {activeCommentary.description}
               </p>
@@ -447,14 +529,25 @@ export function BibleExplorePanel({
                   <span>Loading study notes...</span>
                 </div>
               ) : orderedStudyNotes.length === 0 ? (
-                <div className={`p-4 border text-xs leading-relaxed ${cardBg} ${muted}`}>
-                  No {activeCommentary.shortName} notes found for this chapter. Try choosing another
-                  Study Bible edition above.
+                <div className={`p-4 border text-xs leading-relaxed space-y-2.5 ${cardBg} ${muted}`}>
+                  <p>
+                    No {activeCommentary.shortName} notes found for this chapter. Try choosing
+                    another Study Bible edition above.
+                  </p>
+                  {onOpenAllCommentaries && (
+                    <button
+                      type="button"
+                      onClick={onOpenAllCommentaries}
+                      className="text-xs font-medium text-[#B08A24] hover:underline cursor-pointer"
+                    >
+                      Check all commentaries for this verse →
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3">
                   {orderedStudyNotes.map((entry) => {
-                    const isFocused = selectedVerses.includes(entry.verse);
+                    const isFocused = selectedVerses.some((v) => studyEntryCoversVerse(entry, v));
                     return (
                       <div
                         key={`${activeCommentary.id}-${entry.verse}`}

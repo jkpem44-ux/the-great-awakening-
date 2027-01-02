@@ -75,7 +75,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   lessPopups: false,
   gamesEnabled: true,
   backgroundSync: true,
-  autoBackgroundUpdates: false,
+  autoBackgroundUpdates: true,
   autoUpdatePrompted: false,
   wifiOnlyAudio: false,
 };

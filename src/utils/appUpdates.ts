@@ -152,11 +152,38 @@ export function subscribeLiveContentRefresh(cb: () => void): () => void {
   return () => window.removeEventListener(LIVE_CONTENT_REFRESH_EVENT, handler);
 }
 
+export function cleanupUpdateQueryParams(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('_r') || url.searchParams.has('_v')) {
+      url.searchParams.delete('_r');
+      url.searchParams.delete('_v');
+      window.history.replaceState(window.history.state, '', url.toString());
+    }
+  } catch {
+    // ignore URL errors
+  }
+}
+
+function isUserTypingInField(): boolean {
+  if (typeof document === 'undefined') return false;
+  const el = document.activeElement as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName?.toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+  return el.isContentEditable === true;
+}
+
+const AUTO_RELOAD_HASH_KEY = 'ga_auto_reload_target_hash_v1';
+const AUTO_RELOAD_AT_KEY = 'ga_auto_reload_at_v1';
+
 /**
  * Checks whether a newer app version or web bundle has just taken effect since the previous session.
  */
 export function detectAndAnnounceAppliedUpdate(): string | null {
   if (typeof window === 'undefined') return null;
+  cleanupUpdateQueryParams();
   try {
     const prevVersion = window.localStorage.getItem(LAST_APPLIED_VERSION_KEY);
     const prevHash = window.localStorage.getItem(LAST_APPLIED_HASH_KEY);
@@ -179,6 +206,7 @@ export function detectAndAnnounceAppliedUpdate(): string | null {
       if (CURRENT_BUNDLE_HASH) {
         window.localStorage.setItem(LAST_APPLIED_HASH_KEY, CURRENT_BUNDLE_HASH);
       }
+      window.sessionStorage.removeItem(AUTO_RELOAD_HASH_KEY);
       window.dispatchEvent(
         new CustomEvent<{ version: string }>(UPDATE_APPLIED_EVENT, {
           detail: { version: CURRENT_APP_VERSION },
@@ -207,27 +235,63 @@ export function subscribeUpdateApplied(cb: (version: string) => void): () => voi
 }
 
 /**
- * Forces pending Service Worker & stale web-shell caches (while keeping Bible offline storage!)
- * to refresh and reloads cleanly to the latest build.
+ * Forces pending Service Worker & stale web-shell caches (strictly keeping Bible offline storage!)
+ * to refresh and reloads cleanly to the latest build without ever requiring uninstall/reinstall.
  */
-export async function forceApplyWebUpdate(): Promise<void> {
+export async function forceApplyWebUpdate(targetHash?: string | null): Promise<void> {
   if (typeof window === 'undefined') return;
+  try {
+    if (targetHash) {
+      window.sessionStorage.setItem(AUTO_RELOAD_HASH_KEY, targetHash);
+    }
+    window.sessionStorage.setItem(AUTO_RELOAD_AT_KEY, String(Date.now()));
+  } catch {
+    // ignore sessionStorage errors
+  }
+
   try {
     if ('serviceWorker' in navigator) {
       const reg = await Promise.race([
         navigator.serviceWorker.getRegistration(),
         new Promise<undefined>((r) => window.setTimeout(() => r(undefined), 2500)),
       ]);
-      if (reg?.waiting) {
-        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      if (reg) {
+        await Promise.race([
+          reg.update().catch(() => undefined),
+          new Promise<void>((r) => window.setTimeout(r, 2500)),
+        ]);
+        const pending = reg.waiting || reg.installing;
+        if (pending) {
+          pending.postMessage({ type: 'SKIP_WAITING' });
+          await new Promise<void>((resolve) => {
+            const done = () => resolve();
+            const timer = window.setTimeout(done, 1100);
+            const onCtrl = () => {
+              window.clearTimeout(timer);
+              resolve();
+            };
+            navigator.serviceWorker.addEventListener('controllerchange', onCtrl, { once: true });
+            pending.addEventListener('statechange', () => {
+              if (pending.state === 'activated' || pending.state === 'redundant') {
+                window.clearTimeout(timer);
+                resolve();
+              }
+            });
+          });
+        }
       }
-      await reg?.update().catch(() => undefined);
     }
     if ('caches' in window) {
       const names = await window.caches.keys();
       await Promise.all(
         names
-          .filter((name) => !name.includes('bible-scripture'))
+          .filter(
+            (name) =>
+              !name.includes('bible-scripture') &&
+              !name.includes('google-fonts') &&
+              !name.includes('gstatic-fonts') &&
+              !name.includes('fellowship-sounds')
+          )
           .map((name) => window.caches.delete(name))
       );
     }
@@ -236,7 +300,73 @@ export async function forceApplyWebUpdate(): Promise<void> {
   }
   const url = new URL(window.location.href);
   url.searchParams.delete('_v');
+  url.searchParams.set('_r', String(Date.now()));
   window.location.replace(url.toString());
+}
+
+/**
+ * Silent, loop-safe web/PWA update check against live /version.json.
+ * Automatically applies newly deployed builds when online and not mid-typing,
+ * so users never have to clear cache or uninstall/reinstall to get updates.
+ */
+let autoCheckInFlight = false;
+export async function autoCheckAndApplyWebUpdate(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (isApkUpdateSupported()) return false;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+  if (import.meta.env.DEV) return false;
+  if (autoCheckInFlight) return false;
+
+  autoCheckInFlight = true;
+  try {
+    const now = Date.now();
+    // Prevent rapid reload loops even if a CDN briefly serves an older index.html
+    try {
+      const lastReloadAt = Number(window.sessionStorage.getItem(AUTO_RELOAD_AT_KEY) || '0');
+      if (Number.isFinite(lastReloadAt) && now - lastReloadAt < 25_000) {
+        return false;
+      }
+    } catch {
+      // ignore
+    }
+
+    const rawManifest = await fetchJsonAbortable<unknown>(`/version.json?t=${now}`, 5000);
+    const manifest = validateManifestIntegrity(rawManifest);
+    if (!manifest) return false;
+
+    const versionNewer = Boolean(
+      manifest.version && isVersionNewer(manifest.version, CURRENT_APP_VERSION)
+    );
+    const hashChanged = Boolean(
+      manifest.bundleHash && CURRENT_BUNDLE_HASH && manifest.bundleHash !== CURRENT_BUNDLE_HASH
+    );
+
+    if (!versionNewer && !hashChanged) {
+      return false;
+    }
+
+    const targetKey = manifest.bundleHash || manifest.version || '';
+    try {
+      const alreadyTried = window.sessionStorage.getItem(AUTO_RELOAD_HASH_KEY);
+      if (targetKey && alreadyTried === targetKey) {
+        return false;
+      }
+    } catch {
+      // ignore
+    }
+
+    // Never disrupt a user actively typing inside a form/input
+    if (isUserTypingInField()) {
+      return false;
+    }
+
+    await forceApplyWebUpdate(targetKey);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    autoCheckInFlight = false;
+  }
 }
 
 async function fetchJsonAbortable<T>(url: string, timeoutMs = 6000): Promise<T | null> {

@@ -77,6 +77,8 @@ import { auth } from '../lib/firebase';
 import { flushPendingSyncQueue } from '../lib/memberSyncService';
 import { loadFaithGrowthState } from '../utils/faithGrowthStorage';
 import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
+import { LinkGuestAccountCard } from './LinkGuestAccountCard';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 
 type SettingsTab = 'notifications' | 'audio' | 'reading' | 'sync';
 
@@ -119,6 +121,7 @@ export function AppSettingsModal({
   isAdmin,
 }: AppSettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('notifications');
+  const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadUserPreferences());
   const [voices, setVoices] = useState<BibleVoiceOption[]>(() => listEnglishVoices());
   const [fontSize, setFontSize] = useState<BibleFontSize>(() => loadBibleStudyStore().fontSize);
@@ -183,6 +186,8 @@ export function AppSettingsModal({
     );
     setVoices(listEnglishVoices());
     setFeedback(null);
+    setAuthUser(auth.currentUser);
+    const unsubAuth = onAuthStateChanged(auth, (nextUser) => setAuthUser(nextUser));
     void getNotificationPermissionState().then(setPermState);
     void refreshBackgroundStatus();
 
@@ -197,6 +202,7 @@ export function AppSettingsModal({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('ga-close-top-overlay', onBackOverlay);
     return () => {
+      unsubAuth();
       releaseLock();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('ga-close-top-overlay', onBackOverlay);
@@ -310,7 +316,7 @@ export function AppSettingsModal({
   const handleBackgroundCheckAndSync = async () => {
     setBgCheckBusy(true);
     try {
-      if (isAdmin) await checkForApkUpdate();
+      await checkForApkUpdate();
       await syncNotificationsIfEnabled();
       const user = auth.currentUser;
       if (user) {
@@ -784,6 +790,23 @@ export function AppSettingsModal({
 
           {tab === 'sync' && (
             <div className="space-y-4">
+              <LinkGuestAccountCard
+                user={authUser}
+                onLinked={(linkedUser) => {
+                  setAuthUser(linkedUser);
+                  void flushPendingSyncQueue(
+                    linkedUser.uid,
+                    loadUserPreferences(),
+                    loadFaithGrowthState()
+                  ).then((res) => setQueueCount(res.remaining));
+                  flashFeedback('Account linked! Your notes, highlights, and settings are backing up.');
+                }}
+                onManageAccount={() => {
+                  onClose();
+                  onOpenAccount();
+                }}
+              />
+
               <div className="rounded-2xl bg-[#FFFDF8] border border-[#E4DAC6] p-4 space-y-3">
                 <ToggleRow
                   title="Automatic Background Updates"

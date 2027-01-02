@@ -279,9 +279,12 @@ const SUGGESTED_SEARCHES = [
 
 function renderHighlightedText(text: string, terms: string[], isNight: boolean) {
   if (terms.length === 0) return text;
-  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).filter(Boolean);
+  const escaped = terms
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
   if (escaped.length === 0) return text;
-  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const regex = new RegExp(`\\b(${escaped.join('|')})\\b`, 'gi');
   const parts = text.split(regex);
   return parts.map((part, idx) => {
     const isMatch = idx % 2 === 1;

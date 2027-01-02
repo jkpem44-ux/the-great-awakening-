@@ -44,6 +44,7 @@ import {
   loadBibleLocalUiPrefs,
   saveBibleLocalUiPrefs,
 } from '../utils/bibleStudyStorage';
+import { useOverlayHistoryStep } from '../utils/backNavigation';
 import {
   downloadScriptureImage,
   renderScriptureCardBlob,
@@ -192,6 +193,11 @@ export function DailyScripturePage({
       window.removeEventListener(BIBLE_OFFLINE_UPDATED_EVENT, refreshOfflineVersions);
     };
   }, [versionModalOpen]);
+
+  useOverlayHistoryStep(Boolean(iosPreview));
+  useOverlayHistoryStep(versionModalOpen);
+  useOverlayHistoryStep(chapterModalOpen);
+  useOverlayHistoryStep(lightboxOpen);
 
   // Lock scroll & close overlays with Escape key or Android Back
   useEffect(() => {

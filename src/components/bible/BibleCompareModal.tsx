@@ -18,7 +18,16 @@ interface BibleCompareModalProps {
   primaryText: string;
   isNight: boolean;
   onClose: () => void;
+  onSelectVersionChapter?: (versionId: string) => void;
 }
+
+interface CompareEntryState {
+  loading: boolean;
+  text: string;
+  sourceLabel: string | null;
+}
+
+const DEFAULT_COMPARE_ORDER = ['BSB', 'KJV', 'WEB', 'ASV', 'NET', 'LEB', 'YLT'];
 
 export function BibleCompareModal({
   open,
@@ -30,19 +39,23 @@ export function BibleCompareModal({
   primaryText,
   isNight,
   onClose,
+  onSelectVersionChapter,
 }: BibleCompareModalProps) {
-  const defaultCompareId = primaryVersion.id === 'KJV' ? 'BSB' : 'KJV';
-  const [compareVersionId, setCompareVersionId] = useState(defaultCompareId);
+  const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
   const [versionSearch, setVersionSearch] = useState('');
-  const [compareText, setCompareText] = useState('');
-  const [compareSourceLabel, setCompareSourceLabel] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [entries, setEntries] = useState<Record<string, CompareEntryState>>({});
+
+  // Seed default set of popular alternate translations whenever modal opens
+  useEffect(() => {
+    if (!open) return;
+    const defaults = DEFAULT_COMPARE_ORDER.filter((id) => id !== primaryVersion.id).slice(0, 4);
+    setSelectedCompareIds(defaults);
+    setVersionSearch('');
+    setEntries({});
+  }, [open, primaryVersion.id, book, chapter, startVerse, endVerse]);
 
   useEffect(() => {
     if (!open) return;
-    setCompareVersionId((curr) =>
-      curr === primaryVersion.id ? (primaryVersion.id === 'KJV' ? 'BSB' : 'KJV') : curr
-    );
     const releaseLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -58,50 +71,73 @@ export function BibleCompareModal({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('ga-close-top-overlay', onBackOverlay);
     };
-  }, [open, primaryVersion.id, onClose]);
+  }, [open, onClose]);
 
+  // Fetch any requested compare versions that aren't loaded yet
   useEffect(() => {
-    if (!open) return;
+    if (!open || selectedCompareIds.length === 0) return;
     let active = true;
-    setLoading(true);
-    setCompareText('');
-    setCompareSourceLabel(null);
-    void fetchVerseSnippetWithMeta(compareVersionId, book, chapter, startVerse, endVerse)
-      .then((res) => {
-        if (!active) return;
-        setCompareText(
-          res.text ||
-            (typeof navigator !== 'undefined' && !navigator.onLine
-              ? 'Not saved offline yet. Open Books → Offline Bible Library to save the Bible offline.'
-              : 'This passage is not available in the selected version.')
-        );
-        setCompareSourceLabel(res.isOfflineFallback ? res.sourceLabel : null);
-      })
-      .catch(() => {
-        if (!active) return;
-        setCompareText('Could not load this version right now. Check your connection or try another.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+
+    const toFetch = selectedCompareIds.filter((id) => !entries[id]);
+    if (toFetch.length === 0) return;
+
+    setEntries((prev) => {
+      const next = { ...prev };
+      for (const id of toFetch) {
+        next[id] = { loading: true, text: '', sourceLabel: null };
+      }
+      return next;
+    });
+
+    for (const id of toFetch) {
+      void fetchVerseSnippetWithMeta(id, book, chapter, startVerse, endVerse)
+        .then((res) => {
+          if (!active) return;
+          setEntries((prev) => ({
+            ...prev,
+            [id]: {
+              loading: false,
+              text:
+                res.text ||
+                (typeof navigator !== 'undefined' && !navigator.onLine
+                  ? 'Not saved offline yet.'
+                  : 'Not available in this version.'),
+              sourceLabel: res.isOfflineFallback ? res.sourceLabel : null,
+            },
+          }));
+        })
+        .catch(() => {
+          if (!active) return;
+          setEntries((prev) => ({
+            ...prev,
+            [id]: {
+              loading: false,
+              text: 'Could not load this version right now.',
+              sourceLabel: null,
+            },
+          }));
+        });
+    }
+
     return () => {
       active = false;
     };
-  }, [open, compareVersionId, book, chapter, startVerse, endVerse]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, selectedCompareIds, book, chapter, startVerse, endVerse]);
 
   const filteredVersions = useMemo(() => {
     const q = versionSearch.trim().toLowerCase();
     return BIBLE_VERSIONS.filter(
       (v) =>
-        !q ||
-        v.shortName.toLowerCase().includes(q) ||
-        v.name.toLowerCase().includes(q)
+        v.id !== primaryVersion.id &&
+        (!q ||
+          v.shortName.toLowerCase().includes(q) ||
+          v.name.toLowerCase().includes(q))
     );
-  }, [versionSearch]);
+  }, [versionSearch, primaryVersion.id]);
 
   if (!open) return null;
 
-  const compareMeta = getBibleVersion(compareVersionId);
   const refLabel =
     endVerse && endVerse > startVerse
       ? `${book} ${chapter}:${startVerse}–${endVerse}`
@@ -113,12 +149,23 @@ export function BibleCompareModal({
   const cardBg = isNight ? 'bg-[#1A1711] border-[#2E2921]' : 'bg-white border-[#DFD7C8]';
   const muted = isNight ? 'text-[#A99F8D]' : 'text-[#6B6257]';
 
+  const handleToggleChip = (verId: string) => {
+    setSelectedCompareIds((prev) => {
+      if (prev.includes(verId)) {
+        // Keep at least one comparison visible if possible
+        if (prev.length === 1) return prev;
+        return prev.filter((id) => id !== verId);
+      }
+      return [verId, ...prev];
+    });
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`Compare versions for ${refLabel}`}
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -143,41 +190,12 @@ export function BibleCompareModal({
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-4">
-          {/* Side-by-side cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            <div className={`p-4 border space-y-2 ${cardBg}`}>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#B08A24]">
-                {primaryVersion.shortName} · Current
-              </p>
-              <p className="font-serif text-[15px] leading-[1.8]">{primaryText}</p>
-            </div>
-
-            <div className={`p-4 border border-l-2 border-l-[#D4AF37] space-y-2 ${cardBg}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#B08A24]">
-                  {compareMeta.shortName} · Compare
-                </p>
-                {compareSourceLabel && (
-                  <span className={`text-[10px] ${muted}`}>Showing {compareSourceLabel}</span>
-                )}
-              </div>
-              {loading ? (
-                <div className={`py-4 flex items-center gap-2 text-xs ${muted}`}>
-                  <Loader2 className="w-4 h-4 animate-spin text-[#D4AF37]" />
-                  <span>Loading {compareMeta.shortName}...</span>
-                </div>
-              ) : (
-                <p className="font-serif text-[15px] leading-[1.8]">{compareText}</p>
-              )}
-            </div>
-          </div>
-
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
           {/* Quick switcher across all 32 free translations */}
-          <div className="space-y-2 pt-2 border-t border-[#D4AF37]/20">
+          <div className="space-y-2 pb-3 border-b border-[#D4AF37]/20">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className={`text-[10px] uppercase tracking-[0.14em] ${muted}`}>
-                Pick Version to Compare ({BIBLE_VERSIONS.length})
+                Versions ({BIBLE_VERSIONS.length - 1})
               </p>
               <div className="relative">
                 <Search className={`w-3 h-3 absolute left-2.5 top-1/2 -translate-y-1/2 ${muted}`} />
@@ -190,23 +208,77 @@ export function BibleCompareModal({
                 />
               </div>
             </div>
-            <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
-              {filteredVersions.map((v) => (
+            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+              {filteredVersions.map((v) => {
+                const picked = selectedCompareIds.includes(v.id);
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => handleToggleChip(v.id)}
+                    title={v.name}
+                    className={`px-2.5 py-1 text-xs border transition-colors cursor-pointer touch-manipulation ${
+                      picked
+                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
+                        : `${cardBg} hover:border-[#D4AF37]`
+                    }`}
+                  >
+                    {v.shortName}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Current version card */}
+          <div className={`p-4 border space-y-1.5 ${cardBg}`}>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#B08A24]">
+              {primaryVersion.shortName} · Current
+            </p>
+            <p className="font-serif text-[15px] leading-[1.75]">{primaryText}</p>
+          </div>
+
+          {/* Tappable comparison readings */}
+          <div className="space-y-3">
+            {selectedCompareIds.map((verId) => {
+              const meta = getBibleVersion(verId);
+              const entry = entries[verId];
+              const isLoading = !entry || entry.loading;
+              const isSelectable = Boolean(onSelectVersionChapter) && !isLoading;
+
+              return (
                 <button
-                  key={v.id}
+                  key={verId}
                   type="button"
-                  onClick={() => setCompareVersionId(v.id)}
-                  title={v.name}
-                  className={`px-2.5 py-1 text-xs border transition-colors cursor-pointer ${
-                    compareVersionId === v.id
-                      ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0907] font-medium'
-                      : `${cardBg} hover:border-[#D4AF37]`
+                  disabled={!isSelectable}
+                  onClick={() => {
+                    if (onSelectVersionChapter) onSelectVersionChapter(meta.id);
+                  }}
+                  className={`w-full text-left p-4 border border-l-2 border-l-[#D4AF37] space-y-1.5 transition-colors touch-manipulation ${cardBg} ${
+                    isSelectable
+                      ? 'cursor-pointer hover:border-[#D4AF37] focus:outline-none focus:border-[#D4AF37]'
+                      : 'cursor-default'
                   }`}
                 >
-                  {v.shortName}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#B08A24]">
+                      {meta.shortName} <span className={`font-normal normal-case tracking-normal ${muted}`}>· {meta.name}</span>
+                    </p>
+                    {entry?.sourceLabel && (
+                      <span className={`text-[10px] ${muted}`}>{entry.sourceLabel}</span>
+                    )}
+                  </div>
+                  {isLoading ? (
+                    <div className={`py-2 flex items-center gap-2 text-xs ${muted}`}>
+                      <Loader2 className="w-4 h-4 animate-spin text-[#D4AF37]" />
+                      <span>Loading {meta.shortName}...</span>
+                    </div>
+                  ) : (
+                    <p className="font-serif text-[15px] leading-[1.75]">{entry.text}</p>
+                  )}
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
         </div>
       </div>

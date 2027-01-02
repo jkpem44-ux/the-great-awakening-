@@ -143,6 +143,84 @@ export function writeIdbCommentary(cacheKey: string, entries: StudyNoteEntry[]):
   idbPutValue(COMMENTARY_IDB_STORE, cacheKey, entries);
 }
 
+export async function idbPutCommentaryBatch(
+  entries: Array<{ key: string; value: unknown }>
+): Promise<void> {
+  if (entries.length === 0) return;
+  const db = await openBibleIdb();
+  if (!db || !db.objectStoreNames.contains(COMMENTARY_IDB_STORE)) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(COMMENTARY_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(COMMENTARY_IDB_STORE);
+      for (const entry of entries) {
+        store.put(entry.value, entry.key);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function readIdbCatenaVerse<T>(key: string): Promise<T | null> {
+  return idbGetValue<T>(COMMENTARY_IDB_STORE, key);
+}
+
+export function writeIdbCatenaVerse(key: string, value: unknown): void {
+  idbPutValue(COMMENTARY_IDB_STORE, key, value);
+}
+
+export interface OfflineCommentarySummary {
+  savedChaptersByCommentary: Record<string, number>;
+  cachedKeys: Set<string>;
+  catenaSavedVerses: number;
+}
+
+export async function getOfflineCommentarySummary(): Promise<OfflineCommentarySummary> {
+  const savedChaptersByCommentary: Record<string, number> = {};
+  const cachedKeys = new Set<string>();
+  let catenaSavedVerses = 0;
+
+  const db = await openBibleIdb();
+  if (!db || !db.objectStoreNames.contains(COMMENTARY_IDB_STORE)) {
+    return { savedChaptersByCommentary, cachedKeys, catenaSavedVerses };
+  }
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(COMMENTARY_IDB_STORE, 'readonly');
+      const req = tx.objectStore(COMMENTARY_IDB_STORE).openKeyCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const key = String(cursor.key);
+        cachedKeys.add(key);
+        if (key.startsWith('catena|')) {
+          catenaSavedVerses++;
+        } else {
+          const pipeIdx = key.indexOf('|');
+          if (pipeIdx > 0) {
+            const cid = key.slice(0, pipeIdx);
+            savedChaptersByCommentary[cid] = (savedChaptersByCommentary[cid] ?? 0) + 1;
+          }
+        }
+        cursor.continue();
+      };
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+
+  return { savedChaptersByCommentary, cachedKeys, catenaSavedVerses };
+}
+
 export async function findAnyCachedCommentaryForChapter(
   usfm: string,
   chapter: number,

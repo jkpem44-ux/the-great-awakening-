@@ -281,11 +281,19 @@ export function getBibleVersion(id: string | undefined | null): BibleVersionConf
   return BIBLE_VERSIONS.find((v) => v.id === upper) ?? BIBLE_VERSIONS[0];
 }
 
+export type CommentaryScope = 'ALL' | 'OT' | 'NT' | 'GOSPELS' | 'GOSPELS_ACTS' | 'PSALMS';
+
+export type CommentaryProvider = 'helloao' | 'getbible' | 'catena-db';
+
 export interface StudyCommentaryConfig {
   id: string;
   shortName: string;
   name: string;
   description: string;
+  scope?: CommentaryScope;
+  provider?: CommentaryProvider;
+  /** For `catena-db` entries, exact/substring author match (empty = all authors combined). */
+  authorMatch?: string;
 }
 
 export const STUDY_COMMENTARIES: StudyCommentaryConfig[] = [
@@ -294,30 +302,319 @@ export const STUDY_COMMENTARIES: StudyCommentaryConfig[] = [
     shortName: 'Tyndale',
     name: 'Tyndale Open Study Notes',
     description: 'Clear modern Study Bible notes for everyday reading',
+    scope: 'ALL',
   },
   {
     id: 'matthew-henry',
     shortName: 'Matthew Henry',
     name: 'Matthew Henry Commentary',
     description: 'Classic devotional & practical chapter insights',
+    scope: 'ALL',
+  },
+  {
+    id: 'mhc',
+    shortName: 'Henry Complete',
+    name: "Matthew Henry's Complete Commentary",
+    description: 'Full 6-volume verse & chapter exposition with outlines (66 books)',
+    scope: 'ALL',
+    provider: 'getbible',
+  },
+  {
+    id: 'mhcc',
+    shortName: 'Henry Concise',
+    name: "Matthew Henry's Concise Commentary",
+    description: 'Crisp, practical devotional reflections on every passage',
+    scope: 'ALL',
+    provider: 'getbible',
+  },
+  {
+    id: 'wesley',
+    shortName: 'John Wesley',
+    name: "John Wesley's Notes on the Bible",
+    description: 'Concise, warm verse-by-verse pastoral notes across the whole Bible',
+    scope: 'ALL',
+    provider: 'getbible',
   },
   {
     id: 'jamieson-fausset-brown',
     shortName: 'JFB',
     name: 'Jamieson-Fausset-Brown Commentary',
     description: 'Concise verse-by-verse scholarly study notes',
+    scope: 'ALL',
   },
   {
-    id: 'geneva',
-    shortName: 'Geneva',
-    name: 'Geneva Study Bible Notes (1599)',
-    description: 'Historic Reformation margin notes',
+    id: 'john-gill',
+    shortName: 'John Gill',
+    name: "John Gill's Exposition",
+    description: 'Exhaustive verse-by-verse historical & linguistic commentary',
+    scope: 'ALL',
   },
   {
     id: 'adam-clarke',
     shortName: 'Adam Clarke',
     name: "Adam Clarke's Commentary",
     description: 'Deep historical & original-language notes',
+    scope: 'ALL',
+  },
+  {
+    id: 'geneva',
+    shortName: 'Geneva',
+    name: 'Geneva Study Bible Notes (1599)',
+    description: 'Historic Reformation margin notes',
+    scope: 'ALL',
+  },
+  {
+    id: 'scofield',
+    shortName: 'Scofield',
+    name: 'Scofield Reference Notes (1917)',
+    description: 'Classic Study Bible thematic & cross-topic notes',
+    scope: 'ALL',
+  },
+  {
+    id: 'dtn',
+    shortName: 'Darby Notes',
+    name: 'Darby Translation Notes',
+    description: 'Concise original-text & word-level study notes',
+    scope: 'ALL',
+  },
+  {
+    id: 'tsk',
+    shortName: 'TSK',
+    name: 'Treasury of Scripture Knowledge',
+    description: 'Classic cross-reference scripture study notes',
+    scope: 'ALL',
+  },
+  {
+    id: 'quotingpassages',
+    shortName: 'OT Quotes',
+    name: 'Scripture Quoting Scripture',
+    description: 'Tracks quotations and echoes across Old & New Testaments',
+    scope: 'ALL',
+  },
+  {
+    id: 'calvincommentaries',
+    shortName: 'Calvin (Full)',
+    name: "Calvin's Collected Commentaries",
+    description: 'Verse-by-verse Reformation exposition across 48 Bible books',
+    scope: 'ALL',
+  },
+  {
+    id: 'john-calvin',
+    shortName: 'Calvin',
+    name: "John Calvin's Commentaries",
+    description: 'Classic Reformation theological & expository notes',
+    scope: 'ALL',
+  },
+  {
+    id: 'luther',
+    shortName: 'Luther',
+    name: "Luther's Selected Commentaries",
+    description: 'Historic Reformation insights on selected Bible passages',
+    scope: 'ALL',
+  },
+  {
+    id: 'keil-delitzsch',
+    shortName: 'Keil & Delitzsch',
+    name: 'Keil & Delitzsch Old Testament',
+    description: 'Renowned scholarly Old Testament Hebrew commentary',
+    scope: 'OT',
+  },
+  {
+    id: 'barnes',
+    shortName: 'Barnes',
+    name: "Barnes' New Testament Notes",
+    description: 'Clear, practical verse-by-verse New Testament exposition',
+    scope: 'NT',
+  },
+  {
+    id: 'burkitt',
+    shortName: 'Burkitt',
+    name: "Burkitt's Expository Notes",
+    description: 'Pastoral & devotional New Testament study notes',
+    scope: 'NT',
+  },
+  {
+    id: 'pnt',
+    shortName: "People's NT",
+    name: "The People's New Testament",
+    description: 'Plain-language verse-by-verse New Testament notes',
+    scope: 'NT',
+  },
+  {
+    id: 'abbott',
+    shortName: 'Abbott NT',
+    name: 'Illustrated New Testament',
+    description: 'Accessible background & application notes for the NT',
+    scope: 'NT',
+  },
+  {
+    id: 'family',
+    shortName: 'Family NT',
+    name: 'Family Bible Notes',
+    description: 'Brief devotional reflections for everyday household study',
+    scope: 'NT',
+  },
+  {
+    id: 'tfg',
+    shortName: 'Fourfold Gospel',
+    name: 'Fourfold Gospel & Acts',
+    description: 'Harmonized study of the Gospels and early Church',
+    scope: 'GOSPELS_ACTS',
+  },
+  {
+    id: 'catena',
+    shortName: 'Catena Aurea',
+    name: 'Catena Aurea (Thomas Aquinas)',
+    description: 'Early Church Fathers commentary on the four Gospels',
+    scope: 'GOSPELS',
+  },
+  {
+    id: 'lightfoot',
+    shortName: 'Lightfoot',
+    name: 'John Lightfoot Gospel Commentary',
+    description: 'First-century Jewish historical context on the Gospels',
+    scope: 'GOSPELS',
+  },
+  {
+    id: 'tdavid',
+    shortName: 'Spurgeon',
+    name: "C. H. Spurgeon's Treasury of David",
+    description: 'Classic devotional exposition & insights on the Psalms',
+    scope: 'PSALMS',
+    provider: 'getbible',
+  },
+  {
+    id: 'spurious',
+    shortName: 'Tischendorf',
+    name: "Tischendorf's Textual Notes (GNT)",
+    description: 'Manuscript & textual variant notes across 19 New Testament books',
+    scope: 'NT',
+    provider: 'getbible',
+  },
+  {
+    id: 'church-fathers',
+    shortName: 'Church Fathers',
+    name: 'Early Church Fathers Collection',
+    description: 'Over 100 Church Fathers & historic theologians (AD 100–1700)',
+    scope: 'ALL',
+    provider: 'catena-db',
+  },
+  {
+    id: 'augustine',
+    shortName: 'Augustine',
+    name: 'Augustine of Hippo (AD 430)',
+    description: 'Classic theological & spiritual exposition across OT and NT',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'augustine',
+  },
+  {
+    id: 'chrysostom',
+    shortName: 'Chrysostom',
+    name: 'John Chrysostom (AD 407)',
+    description: '"Golden-Mouthed" preacher & greatest early biblical expositor',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'chrysostom',
+  },
+  {
+    id: 'jerome',
+    shortName: 'Jerome',
+    name: 'Jerome (AD 420)',
+    description: 'Translator of the Latin Vulgate & renowned OT/NT scholar',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'jerome',
+  },
+  {
+    id: 'cyril-alexandria',
+    shortName: 'Cyril',
+    name: 'Cyril of Alexandria (AD 444)',
+    description: 'Monumental early Church theology on the Gospels & Epistles',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'cyril of alexandria',
+  },
+  {
+    id: 'aquinas',
+    shortName: 'Aquinas',
+    name: 'Thomas Aquinas (AD 1274)',
+    description: 'Classic medieval theological & doctrinal Bible exposition',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'thomas aquinas',
+  },
+  {
+    id: 'basil',
+    shortName: 'Basil',
+    name: 'Basil the Great (AD 379)',
+    description: 'Cappadocian Father famed for creation, Psalms & moral teaching',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'basil the great',
+  },
+  {
+    id: 'gregory-nyssa',
+    shortName: 'Gregory of Nyssa',
+    name: 'Gregory of Nyssa (AD 395)',
+    description: 'Deep contemplative & theological insights from the Cappadocian Fathers',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'gregory of nyssa',
+  },
+  {
+    id: 'bede',
+    shortName: 'Venerable Bede',
+    name: 'Venerable Bede (AD 735)',
+    description: 'Renowned early English Bible scholar & Church historian',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'bede',
+  },
+  {
+    id: 'ambrosiaster',
+    shortName: 'Ambrosiaster',
+    name: 'Ambrosiaster (AD 384)',
+    description: 'Classic early verse-by-verse commentary on Paul’s Epistles',
+    scope: 'NT',
+    provider: 'catena-db',
+    authorMatch: 'ambrosiaster',
+  },
+  {
+    id: 'clement-alexandria',
+    shortName: 'Clement',
+    name: 'Clement of Alexandria (AD 215)',
+    description: 'Early Christian wisdom & philosophical Scripture reflections',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'clement',
+  },
+  {
+    id: 'haydock',
+    shortName: 'Haydock',
+    name: 'George Leo Haydock Commentary (1849)',
+    description: 'Comprehensive traditional verse-by-verse Bible annotations',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'haydock',
+  },
+  {
+    id: 'lapide',
+    shortName: 'Cornelius a Lapide',
+    name: 'Cornelius a Lapide (1637)',
+    description: 'Classic encyclopedic commentary drawing on the Church Fathers',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'lapide',
+  },
+  {
+    id: 'challoner',
+    shortName: 'Challoner',
+    name: 'Richard Challoner Notes (1752)',
+    description: 'Concise whole-Bible historical & doctrinal study annotations',
+    scope: 'ALL',
+    provider: 'catena-db',
+    authorMatch: 'challoner',
   },
 ];
 
@@ -326,4 +623,35 @@ export const DEFAULT_STUDY_COMMENTARY_ID = 'tyndale';
 export function getStudyCommentary(id: string | undefined | null): StudyCommentaryConfig {
   const lower = (id ?? '').trim().toLowerCase();
   return STUDY_COMMENTARIES.find((c) => c.id === lower) ?? STUDY_COMMENTARIES[0];
+}
+
+export function isCommentaryApplicableToBook(
+  commentary: StudyCommentaryConfig,
+  bookNum: number
+): boolean {
+  const scope = commentary.scope ?? 'ALL';
+  if (scope === 'ALL') return true;
+  if (scope === 'OT') return bookNum >= 1 && bookNum <= 39;
+  if (scope === 'NT') return bookNum >= 40 && bookNum <= 66;
+  if (scope === 'GOSPELS') return bookNum >= 40 && bookNum <= 43;
+  if (scope === 'GOSPELS_ACTS') return bookNum >= 40 && bookNum <= 44;
+  if (scope === 'PSALMS') return bookNum === 19;
+  return true;
+}
+
+export function getCommentaryScopeLabel(scope?: CommentaryScope): string {
+  switch (scope) {
+    case 'OT':
+      return 'Old Testament';
+    case 'NT':
+      return 'New Testament';
+    case 'GOSPELS':
+      return 'Gospels';
+    case 'GOSPELS_ACTS':
+      return 'Gospels & Acts';
+    case 'PSALMS':
+      return 'Psalms';
+    default:
+      return 'Whole Bible';
+  }
 }

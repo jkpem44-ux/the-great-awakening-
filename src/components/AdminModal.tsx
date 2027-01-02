@@ -52,6 +52,7 @@ import { getSyncQueueCount } from '../utils/syncQueue';
 import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 import { copyTextWithFallback, detectDeviceContext } from '../utils/deviceAndClipboard';
 import { MemberAuthForm } from './MemberAuthForm';
+import { LinkGuestAccountCard } from './LinkGuestAccountCard';
 import {
   addAdminMember,
   ADMIN_LIMITS,
@@ -99,6 +100,7 @@ interface AdminModalProps {
   onClose: () => void;
   onApprovedChanged: () => void;
   onOpenAppPreview?: () => void;
+  isAppContext?: boolean;
 }
 
 type AdminTab = 'overview' | 'testimonies' | 'prayers' | 'devotions' | 'archives' | 'admins';
@@ -121,7 +123,13 @@ function detectAppLikeMode(): boolean {
   return detectDeviceContext().isAppMode;
 }
 
-export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview }: AdminModalProps) {
+export function AdminModal({
+  open,
+  onClose,
+  onApprovedChanged,
+  onOpenAppPreview,
+  isAppContext,
+}: AdminModalProps) {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -412,7 +420,7 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
   const filteredTestimonies =
     filter === 'all' ? testimonies : testimonies.filter((t) => t.status === filter);
 
-  const isAppLike = detectAppLikeMode();
+  const isAppLike = isAppContext ?? detectAppLikeMode();
 
   const navigateFromAccount = (hash: string) => {
     window.location.hash = hash;
@@ -1553,7 +1561,8 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
                 </div>
               )}
 
-              {/* Admin-Only Android APK Download Section (Always at Bottom of Admin Desk) */}
+              {/* Admin-Only Android APK Download Section (Website Admin Desk Only) */}
+              {!isAppLike && (
               <section
                 aria-labelledby="admin-apk-download-heading"
                 className="px-4 sm:px-7 pt-6 pb-8 mt-6 border-t border-[#DFD7C8]"
@@ -1576,8 +1585,9 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
                       <p className="text-xs leading-relaxed text-[#CFC7B6] max-w-xl">
                         Download the latest signed <span className="text-[#FAF5E9]">GA-Fellowship.apk</span>{' '}
                         release (<span className="font-mono text-[11px] text-[#EED486]">org.greatawakeningfellowship.app</span>).
-                        Visible exclusively inside the authenticated Admin Desk. Install updates directly
-                        over the existing app to keep saved offline notes and highlights intact.
+                        Visible exclusively inside the Website Admin Desk. Install updates directly
+                        over the existing app — users never need to uninstall first to keep saved
+                        offline Bibles, notes, and highlights intact.
                       </p>
                     </div>
                   </div>
@@ -1618,6 +1628,7 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
                   </div>
                 </div>
               </section>
+              )}
             </div>
           </div>
         </div>
@@ -1774,8 +1785,21 @@ export function AdminModal({ open, onClose, onApprovedChanged, onOpenAppPreview 
                 )}
               </div>
 
+              {/* Guest Linking Provision (when signed in anonymously) */}
+              {user.isAnonymous && (
+                <LinkGuestAccountCard
+                  user={user}
+                  onLinked={(linkedUser) => {
+                    setUser(linkedUser);
+                    setProfileNotice(
+                      `Linked to ${linkedUser.email || 'your account'}. All saved notes, highlights, and progress remain intact.`
+                    );
+                  }}
+                />
+              )}
+
               {/* Email Verification Notice (for unverified email/password accounts) */}
-              {!user.emailVerified && (
+              {!user.isAnonymous && !user.emailVerified && (
                 <div className="p-4 bg-[#FFFBEB] border border-[#FCD34D] space-y-2.5">
                   <p className="text-xs leading-relaxed text-[#78350F]">
                     Your email address is not verified yet. Please check your inbox for the

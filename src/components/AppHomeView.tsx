@@ -249,8 +249,6 @@ export function AppHomeView({
   useEffect(() => {
     let lastCheckedAt = 0;
     const maybeCheck = () => {
-      const prefs = loadUserPreferences();
-      if (!prefs.autoBackgroundUpdates && !prefs.backgroundSync) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       const nowMs = Date.now();
       if (nowMs - lastCheckedAt < 30_000) return;

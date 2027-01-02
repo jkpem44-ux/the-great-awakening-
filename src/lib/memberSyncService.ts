@@ -1,7 +1,10 @@
 import { Capacitor } from '@capacitor/core';
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   GoogleAuthProvider,
+  linkWithCredential,
+  linkWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithCredential,
@@ -185,7 +188,13 @@ function formatMemberAuthErrorFriendly(
       : 'Google Sign-In is not yet authorized for this web address. Add this domain in Firebase Authentication → Authorized domains, or try Email & Password / Continue as Guest.';
   }
   if (code === 'auth/email-already-in-use') {
-    return 'An account with this email already exists. Please switch to Sign In or reset your password.';
+    return 'An account with this email already exists. Switch to Sign In to connect that account — your saved notes and progress on this device will merge safely.';
+  }
+  if (code === 'auth/credential-already-in-use') {
+    return 'That Google account or email is already linked to another Fellowship account. Try signing in directly to that account instead.';
+  }
+  if (code === 'auth/provider-already-linked') {
+    return 'This sign-in method is already linked to your account.';
   }
   if (code === 'auth/account-exists-with-different-credential') {
     return 'An account with this email already exists using a different sign-in method. Please sign in with your original method.';
@@ -417,6 +426,116 @@ export async function sendMemberPasswordReset(email: string): Promise<void> {
 
 export async function resendMemberVerificationEmail(user: User): Promise<void> {
   await sendEmailVerification(user);
+}
+
+// ---------- Guest Account Linking (Google & Email/Password — Preserves Local User Data) ----------
+export function getUserAuthProvidersSummary(user: User | null): {
+  isGuestSession: boolean;
+  hasGoogle: boolean;
+  hasEmailPassword: boolean;
+} {
+  if (!user) {
+    return { isGuestSession: true, hasGoogle: false, hasEmailPassword: false };
+  }
+  const providerIds = new Set((user.providerData || []).map((p) => p.providerId));
+  return {
+    isGuestSession: Boolean(user.isAnonymous) || providerIds.size === 0,
+    hasGoogle: providerIds.has('google.com'),
+    hasEmailPassword: providerIds.has('password'),
+  };
+}
+
+/**
+ * Links a guest session (either Firebase anonymous user or local guest mode) to a Google account
+ * while keeping all saved local notes, highlights, streaks, rewards, and preferences intact.
+ */
+export async function linkGuestAccountWithGoogle(): Promise<User> {
+  const current = auth.currentUser;
+  if (current && current.isAnonymous) {
+    if (isNativeAndroidApp()) {
+      const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+      const result = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
+      const idToken = result.credential?.idToken;
+      if (!idToken) {
+        const err = new Error(NATIVE_GOOGLE_SIGN_IN_MESSAGE) as Error & { code?: string };
+        err.code = 'auth/native-webview-unsupported';
+        throw err;
+      }
+      const cred = GoogleAuthProvider.credential(idToken);
+      const linked = await linkWithCredential(current, cred);
+      setGuestModePreference(false);
+      await saveMemberProfile(linked.user.uid, {
+        displayName: linked.user.displayName || 'Fellowship Member',
+        email: linked.user.email || '',
+        phone: '',
+      }).catch(() => undefined);
+      return linked.user;
+    }
+    const linked = await linkWithPopup(current, googleProvider);
+    setGuestModePreference(false);
+    await saveMemberProfile(linked.user.uid, {
+      displayName: linked.user.displayName || 'Fellowship Member',
+      email: linked.user.email || '',
+      phone: '',
+    }).catch(() => undefined);
+    return linked.user;
+  }
+
+  // Local guest mode (no Firebase UID yet): sign in with Google so App's auth listener
+  // automatically merges all local preferences, streaks, rewards, and queued items to the cloud.
+  return signInMemberWithGoogle();
+}
+
+/**
+ * Links a guest session (either Firebase anonymous user or local guest mode) to an email/password
+ * login while keeping all saved local notes, highlights, streaks, rewards, and preferences intact.
+ */
+export async function linkGuestAccountWithEmail(
+  displayName: string,
+  email: string,
+  password: string,
+  phone = ''
+): Promise<User> {
+  const cleanName = clip(displayName, 80);
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanPhone = clip(phone, 30);
+
+  if (cleanName.length < 2) {
+    throw new Error('Please enter your name (at least 2 characters).');
+  }
+  if (!EMAIL_REGEX.test(cleanEmail)) {
+    const err = new Error('Please enter a valid email address.') as Error & { code?: string };
+    err.code = 'auth/invalid-email';
+    throw err;
+  }
+  if (password.length < 6) {
+    const err = new Error('Please choose a password with at least 6 characters.') as Error & {
+      code?: string;
+    };
+    err.code = 'auth/weak-password';
+    throw err;
+  }
+  if (cleanPhone.length > 0 && !PHONE_REGEX.test(cleanPhone)) {
+    throw new Error('Please enter a valid phone number, or leave it blank.');
+  }
+
+  const current = auth.currentUser;
+  if (current && current.isAnonymous) {
+    const cred = EmailAuthProvider.credential(cleanEmail, password);
+    const linked = await linkWithCredential(current, cred);
+    await updateProfile(linked.user, { displayName: cleanName }).catch(() => undefined);
+    await saveMemberProfile(linked.user.uid, {
+      displayName: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+    }).catch(() => undefined);
+    await sendEmailVerification(linked.user).catch(() => undefined);
+    setGuestModePreference(false);
+    return linked.user;
+  }
+
+  // Local guest mode: create permanent email/password account so App merges local data seamlessly.
+  return createMemberAccountWithEmail(cleanName, cleanEmail, password, cleanPhone);
 }
 
 export async function signOutMember(): Promise<void> {

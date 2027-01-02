@@ -10,6 +10,7 @@ import {
 } from '../lib/memberSyncService';
 import { getSyncQueueCount } from '../utils/syncQueue';
 import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
+import { useOverlayHistoryStep } from '../utils/backNavigation';
 import { MemberAuthForm } from './MemberAuthForm';
 
 interface MemberChoiceBannerProps {
@@ -197,6 +198,8 @@ export function MemberAccountButton({
 }: MemberAccountButtonProps) {
   const [signingOut, setSigningOut] = useState(false);
   const [confirmUnsyncedCount, setConfirmUnsyncedCount] = useState<number | null>(null);
+
+  useOverlayHistoryStep(confirmUnsyncedCount !== null);
 
   useEffect(() => {
     if (confirmUnsyncedCount === null) return;
